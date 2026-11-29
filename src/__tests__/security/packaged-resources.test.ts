@@ -71,20 +71,21 @@ describe('shipped dependency notices', () => {
       fs.writeFileSync(source, modulePath + '/' + file);
     }
 
-    const installerNotices = path.join(root, 'scripts/windows-installer/notices');
-    fs.mkdirSync(installerNotices, { recursive: true });
-    fs.writeFileSync(path.join(installerNotices, 'Squirrel.Windows-COPYING.txt'), 'synthetic installer notice');
+    const noticeSource = 'scripts/windows-installer/wix/notices';
+    const installerNotices = path.join(root, noticeSource);
+    fs.cpSync(noticeSource, installerNotices, { recursive: true });
     notices.stagePackageNotices(root, staging, platform);
     for (const [component, file, modulePath = component] of files) {
       const published = path.join(resources, 'third-party-licenses', component, file);
       expect(fs.readFileSync(published, 'utf8')).toBe(modulePath + '/' + file);
     }
-    const publishedNotice = path.join(resources, 'third-party-licenses/windows-installer/Squirrel.Windows-COPYING.txt');
+    const originalNotice = path.join(installerNotices, 'NOTICE.txt');
+    const publishedNotice = path.join(resources, 'third-party-licenses/windows-installer/NOTICE.txt');
     if (platform === 'win32') {
-      expect(fs.readFileSync(publishedNotice, 'utf8')).toBe('synthetic installer notice');
+      expect(fs.readFileSync(publishedNotice)).toEqual(fs.readFileSync(originalNotice));
       fs.writeFileSync(publishedNotice, 'changed installer notice');
       expect(() => notices.verifyPackageNotices(root, resources, platform)).toThrow(/Changed Windows installer notice/);
-      fs.copyFileSync(path.join(installerNotices, 'Squirrel.Windows-COPYING.txt'), publishedNotice);
+      fs.copyFileSync(originalNotice, publishedNotice);
     } else {
       expect(fs.existsSync(publishedNotice)).toBe(false);
     }

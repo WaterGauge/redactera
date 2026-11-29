@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerDMG } from '@electron-forge/maker-dmg';
 import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerRpm } from '@electron-forge/maker-rpm';
@@ -18,15 +17,6 @@ import pkg from './package.json';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { verifyIcons } = require('./scripts/check-icons.cjs') as { verifyIcons(root: string): unknown };
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { prepareWindowsInstallerIcons } = require('./scripts/prepare-windows-icons.cjs') as {
-  prepareWindowsInstallerIcons(file: string, iconFile: string): Promise<Record<string, unknown>>;
-};
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { verify: verifyWindowsInstaller, installerEvidencePath } = require('./scripts/verify-windows-release.cjs') as {
-  verify(output: string, setup: string, prepared: unknown, launcherTemplate: string): Promise<{ installerSha256: string }>;
-  installerEvidencePath(setupSha256: string): string;
-};
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const { stagePackageNotices } = require('./scripts/package-notices.cjs') as {
   stagePackageNotices(root: string, extractedRuntime: string, platform: string): void;
 };
@@ -37,7 +27,12 @@ const { applicationSource, verify, preparePackageBackend, verifyPackage, package
   preparePackageBackend(root: string, platform: string, arch: string): void;
   packagedAppName(metadata: typeof pkg, platform: string, flavor: string): string;
   macBundleNames(branding: typeof pkg.branding, localization: string, flavor: string): string;
-  verifyPackage(root: string, output: string, platform: string, arch: string, flavor: string): Promise<Record<string, unknown>>;
+  verifyPackage(root: string, output: string, platform: string, arch: string, flavor: string, currentDist?: boolean): Promise<Record<string, unknown>>;
+};
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { sealWindowsPayload } = require('./scripts/application-payload.cjs') as {
+  sealWindowsPayload(root: string, output: string, evidence: Record<string, unknown>): { payloadSha256: string };
 };
 
 const enableNodeCliInspectArguments =
@@ -49,7 +44,6 @@ const appName = packagedAppName(pkg, process.platform, flavor);
 const applicationSourceSha256 = applicationSource(__dirname).sha256;
 const buildDirectory = path.join(__dirname, '.project-state', 'app-build-input');
 const appBuildFile = path.join(buildDirectory, 'app-build.json');
-const windowsInstallerBuild = path.join(__dirname, '.project-state/windows-installer', 'make-' + crypto.randomUUID());
 
 const config: ForgeConfig = {
   outDir: testBuild ? path.join(__dirname, '.project-state/e2e/packages') : undefined,
@@ -128,33 +122,6 @@ const config: ForgeConfig = {
     },
     preMake: async () => {
       if (testBuild) throw new Error('E2E test packages cannot be made into release installers.');
-      if (process.platform === 'win32') {
-        execFileSync(process.env.PDF_BUILD_PYTHON || 'python',
-          [path.join(__dirname, 'scripts/windows-installer/build.py'), windowsInstallerBuild],
-          { cwd: __dirname, stdio: 'inherit', timeout: 900_000 });
-      }
-    },
-    postMake: async (_config, results) => {
-      if (process.platform === 'win32') {
-        const expected = `${pkg.branding.name}-${pkg.version} Setup.exe`;
-        let prepared = 0;
-        for (const result of results) for (const file of result.artifacts) {
-          if (path.basename(file) !== expected) continue;
-          const output = path.resolve(path.dirname(file), '../../..', `${pkg.branding.name}-${result.platform}-${result.arch}`);
-          const updater = JSON.parse(fs.readFileSync(path.join(windowsInstallerBuild, 'build.json'), 'utf8')) as unknown;
-          const proof = await prepareWindowsInstallerIcons(file, path.join(__dirname, 'assets/icon.ico'));
-          const verification = await verifyWindowsInstaller(output, file, updater, path.join(windowsInstallerBuild, 'vendor/Setup.exe'));
-          const receipt = installerEvidencePath(verification.installerSha256);
-          fs.mkdirSync(path.dirname(receipt), { recursive: true });
-          fs.writeFileSync(receipt, JSON.stringify(verification, null, 2));
-          const directory = path.join(__dirname, '.project-state/windows-installer-icons');
-          fs.mkdirSync(directory, { recursive: true });
-          fs.writeFileSync(path.join(directory, String(proof.preparedSha256) + '.json'), JSON.stringify(proof, null, 2));
-          prepared++;
-        }
-        if (!prepared) throw new Error('The expected unsigned Windows installer was not produced.');
-      }
-      return results;
     },
     postPackage: async (_config, result) => {
       for (const output of result.outputPaths) {
@@ -165,15 +132,13 @@ const config: ForgeConfig = {
           delete storedEvidence.resources;
         }
         fs.writeFileSync(path.join(output, 'build-evidence.json'), JSON.stringify(storedEvidence, null, 2));
+        if (!testBuild && result.platform === 'win32' && result.arch === 'x64') {
+          sealWindowsPayload(__dirname, output, storedEvidence);
+        }
       }
     },
   },
   makers: [
-    new MakerSquirrel({ name: pkg.installIdentity.squirrelName, title: pkg.branding.nameZh,
-      description: pkg.branding.nameZh, setupIcon: path.join(__dirname, 'assets', 'icon.ico'),
-      loadingGif: path.join(__dirname, 'assets', 'installer.gif'),
-      vendorDirectory: path.join(windowsInstallerBuild, 'vendor'), noDelta: true, skipUpdateIcon: true,
-      iconUrl: 'https://raw.githubusercontent.com/WaterGauge/redactera/main/assets/icon.ico' }),
     new MakerDMG({ format: 'ULFO', icon: path.join(__dirname, 'assets', 'icon.icns') }, ['darwin']),
     new MakerRpm({}),
     new MakerDeb({}),

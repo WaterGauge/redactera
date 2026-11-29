@@ -68,7 +68,7 @@ jobs:
       - name: Run mypy
         run: |
           cd python-backend
-          python -m mypy --config-file mypy.ini main.py pdf_processor.py request_context.py diagnostics.py paddle_http.py build_info.py build_backend.py windows_lifecycle.py
+          python source_inventory.py --check-types
         shell: bash
 
       - name: Run Python tests
@@ -119,6 +119,7 @@ jobs:
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
       PDF_REQUIRE_RELEASE_RUNTIME: '1'
+      PDF_RELEASE_SOURCE_COMMIT: ${{ github.sha }}
 
     steps:
       - name: Checkout
@@ -182,7 +183,31 @@ jobs:
         env:
           PDF_TESSDATA_DIR: ${{ github.workspace }}/.project-state/ocr-data
 
-      - name: Build Electron app with electron-forge
+      - name: Build normal Windows application payload
+        if: runner.os == 'Windows'
+        run: npm run package
+        shell: bash
+        env:
+          ELECTRON_ENABLE_NODE_CLI_INSPECT_ARGUMENTS: 'false'
+          PDF_TESSDATA_DIR: ${{ github.workspace }}/.project-state/ocr-data
+
+      - name: Set up the .NET SDK for WiX
+        if: runner.os == 'Windows'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.404'
+
+      - name: Make Windows installer from the sealed application payload
+        if: runner.os == 'Windows'
+        run: npm run make -- --from-package
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ELECTRON_ENABLE_NODE_CLI_INSPECT_ARGUMENTS: 'false'
+          PDF_TESSDATA_DIR: ${{ github.workspace }}/.project-state/ocr-data
+
+      - name: Build Electron app with electron-forge (macOS)
+        if: runner.os == 'macOS'
         run: npm run make
         shell: bash
         env:
@@ -193,11 +218,6 @@ jobs:
       - name: Verify manual-install Mac release integrity
         if: runner.os == 'macOS'
         run: node scripts/verify-mac-release.cjs --manual
-        shell: bash
-
-      - name: Verify Windows installer contents and project icons
-        if: runner.os == 'Windows'
-        run: node scripts/verify-windows-release.cjs
         shell: bash
 
       - name: Upload build and E2E evidence
@@ -214,6 +234,7 @@ jobs:
             .project-state/backend-builds/latest.json
             .project-state/backend-builds/run-*/self-check-*.txt
             .project-state/windows-installer/evidence/*.json
+            .project-state/application-payload/*.json
           include-hidden-files: true
 
       - name: Stage macOS installer for joint release
@@ -229,7 +250,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ github.ref_type == 'tag' && 'release-installers-Windows' || 'candidate-installers-Windows' }}
-          path: out/make/squirrel.windows/x64/*Setup.exe
+          path: out/make/wix/x64/*Setup.exe
           if-no-files-found: error
 
   draft_release:

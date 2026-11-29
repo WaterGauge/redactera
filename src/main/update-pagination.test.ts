@@ -12,6 +12,7 @@ function harness() {
   const fetcher = vi.fn<typeof fetch>();
   vi.stubGlobal('fetch', fetcher);
   registerIpcHandlers({
+    updateAuthority: 'github-manual',
     ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
     app: { getVersion: () => '2.0.0' }, shell: { openExternal: vi.fn() }, registerCoreHandlers: vi.fn(),
   } as unknown as Parameters<typeof registerIpcHandlers>[0]);

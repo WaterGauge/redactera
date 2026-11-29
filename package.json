@@ -18,6 +18,7 @@
     "build:backend": "node scripts/build-backend.cjs",
     "package": "node scripts/build-app.cjs package",
     "make": "node scripts/build-app.cjs make",
+    "make:windows:wix": "node scripts/windows-installer/wix/build.cjs",
     "publish": "electron-forge publish",
     "lint": "eslint --ext .ts,.tsx .",
     "set-version": "node scripts/set-version.js",
@@ -35,7 +36,7 @@
     "test:e2e:readiness": "node scripts/run-e2e.cjs --suite readiness",
     "typecheck": "tsc --noEmit && tsc --project tsconfig.e2e.json --noEmit && tsc --project tsconfig.build.json --noEmit",
     "test:e2e:native-dialogs": "node scripts/run-packaged-e2e.cjs --suite native-dialogs",
-    "check:windows-release": "node scripts/verify-windows-release.cjs",
+    "check:windows-release": "node scripts/windows-installer/wix/build.cjs --check",
     "icons:generate": "node scripts/generate-icons.cjs",
     "icons:check": "node scripts/check-icons.cjs",
     "icons:verify": "node scripts/generate-icons.cjs --check"

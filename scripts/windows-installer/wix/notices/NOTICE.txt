@@ -1,0 +1,15 @@
+Redactera Windows Setup
+
+WiX Toolset 7.0.1
+Copyright (c) .NET Foundation and contributors.
+The Burn bootstrapper engine and WiX managed bootstrapper API in this installer
+are distributed under the Microsoft Reciprocal License. The complete upstream
+source for these components is available at
+https://github.com/wixtoolset/wix/tree/642f1a0f7c857ffa4fc9fa3f9d1433aab895dd29 .
+A copy of the license is in WiX-7.0.1-LICENSE.txt.
+
+Microsoft Visual C++ v14 Redistributable (x64) 14.52.37029.0
+Copyright (c) Microsoft Corporation.
+The Windows Setup contains the original, unmodified Microsoft redistributable.
+Microsoft supplies the package under its own license terms.
+https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
