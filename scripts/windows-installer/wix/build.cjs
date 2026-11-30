@@ -6,7 +6,7 @@ const { assertReleaseVersion } = require('../../release-version.cjs');
 const { verifyPackage } = require('../../backend-contract.cjs');
 const { verifyWindowsPayload } = require('../../application-payload.cjs');
 const { branding, installIdentity, productName, version: packageVersion } = require('../../../package.json');
-const { candidateMsiVersion } = require('./version.cjs');
+const { msiVersionForRelease } = require('./version.cjs');
 const { packages, vcRedist: lockedRedist } = require('./toolchain.json');
 const { withToolchain } = require('./prepare.cjs');
 const project = path.resolve(__dirname, '../../..');
@@ -38,7 +38,7 @@ function buildLocationCheck(staging, source) {
     INCLUDE: include.join(';'), LIB: lib.join(';') } });
 }
 
-function buildManagedBootstrapper(apiPackage, staging) {
+function buildManagedBootstrapper(apiPackage, staging, resources) {
   if (hashFile(apiPackage) !== packages.api.sha256) {
     throw new Error('Expected the official WixToolset.BootstrapperApplicationApi 7.0.1 package.');
   }
@@ -48,11 +48,15 @@ function buildManagedBootstrapper(apiPackage, staging) {
   const source = path.join(__dirname, 'wpf');
   buildLocationCheck(staging, source);
   const api = path.join(staging, 'WixToolset.BootstrapperApplicationApi.dll');
+  const notices = path.join(staging, 'third-party-licenses.zip');
+  execFileSync(tar, ['-a', '-cf', notices, '-C', resources, 'third-party-licenses',
+    '-C', path.join(resources, 'dist'), 'python-licenses.zip']);
+  const legal = path.join(project, 'docs', 'legal');
   fs.writeFileSync(api, execFileSync(tar, ['-xOf', apiPackage, 'lib/net462/WixToolset.BootstrapperApplicationApi.dll']));
   fs.writeFileSync(path.join(staging, 'mbanative.dll'),
     execFileSync(tar, ['-xOf', apiPackage, 'runtimes/win-x64/native/mbanative.dll']));
   execFileSync(path.join(framework, 'csc.exe'), [
-    '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
+    '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
     '/out:' + path.join(staging, 'Redactera.Bootstrapper.exe'),
     '/win32manifest:' + path.join(source, 'Bootstrapper.manifest'),
     '/resource:' + path.join(source, 'legacy-releases.json') + ',Redactera.LegacyReleases',
@@ -60,6 +64,11 @@ function buildManagedBootstrapper(apiPackage, staging) {
     '/resource:' + path.join(project, 'assets/redactera-windows.png') + ',Redactera.Brand',
     '/resource:' + path.join(project, 'LICENSE') + ',Redactera.License',
     '/resource:' + path.join(__dirname, 'notices/NOTICE.txt') + ',Redactera.Notices',
+    '/resource:' + notices + ',Redactera.NoticeArchive',
+    ...['zh-CN', 'en'].flatMap(locale => [
+      '/resource:' + path.join(legal, `TERMS_OF_USE.${locale}.md`) + ',Redactera.Terms.' + locale,
+      '/resource:' + path.join(legal, `PRIVACY.${locale}.md`) + ',Redactera.Privacy.' + locale,
+    ]),
     '/reference:' + api,
     '/reference:' + path.join(framework, 'System.Xaml.dll'),
     '/reference:' + path.join(framework, 'System.Web.Extensions.dll'),
@@ -92,7 +101,7 @@ async function buildInstaller(toolchain, vcRedist, appDirectory, apiPackage, sea
   }
   const version = assertReleaseVersion(appBuild.contract.appVersion);
   let msiVersion = version;
-  if (apiPackage) msiVersion = candidateMsiVersion(version);
+  if (apiPackage) msiVersion = msiVersionForRelease(version);
   else {
     const [major, minor, patch] = version.split('.').map(Number);
     if (version.includes('-') || major > 255 || minor > 255 || patch > 65535) {
@@ -114,7 +123,7 @@ async function buildInstaller(toolchain, vcRedist, appDirectory, apiPackage, sea
   ]);
 
   try {
-    if (apiPackage) buildManagedBootstrapper(apiPackage, staging);
+    if (apiPackage) buildManagedBootstrapper(apiPackage, staging, resources);
     const bootstrapper = apiPackage ? ['-d', 'ManagedBootstrapper=1', '-b', `ManagedBA=${staging}`] : [];
     const profile = apiPackage ? [
       '-d', `AppProfile=${productName}`,

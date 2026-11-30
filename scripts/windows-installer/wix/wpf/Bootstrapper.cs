@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -34,6 +36,12 @@ namespace Redactera.Setup
         private StackPanel scopeOptions;
         private StackPanel locationOptions;
         private TextBox locationPath;
+        private Button language;
+        private bool chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+        private Action refreshPage;
+        private CheckBox acceptTerms;
+        private Button licenseNext;
+        private BitmapSource elevationShield;
         private RadioButton forAllUsers;
         private ProgressBar progress;
         private IntPtr windowHandle;
@@ -82,6 +90,7 @@ namespace Redactera.Setup
         {
             using (var markup = Resource("Wizard")) window = (Window)XamlReader.Load(markup);
             ApplyTheme();
+            window.SourceInitialized += FollowSystemTitleBar;
             using (var image = Resource("Brand"))
                 window.Icon = BitmapFrame.Create(image, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
             ((Image)window.FindName("BrandIcon")).Source = window.Icon;
@@ -95,17 +104,30 @@ namespace Redactera.Setup
             scopeOptions = (StackPanel)window.FindName("ScopeOptions");
             locationOptions = (StackPanel)window.FindName("LocationOptions");
             locationPath = (TextBox)window.FindName("LocationPath");
+            language = (Button)window.FindName("Language");
+            acceptTerms = (CheckBox)window.FindName("AcceptTerms");
             forAllUsers = (RadioButton)window.FindName("ForAllUsers");
             progress = (ProgressBar)window.FindName("Progress");
             ((Button)window.FindName("ProjectLicense")).Click += delegate { ViewNotice("GNU AGPL v3", "License"); };
-            ((Button)window.FindName("ThirdParty")).Click += delegate { ViewNotice("Third-party notices", "Notices"); };
+            ((Button)window.FindName("Terms")).Click += delegate { ViewNotice(L("使用条款", "Terms of Use"), L("Terms.zh-CN", "Terms.en")); };
+            ((Button)window.FindName("Privacy")).Click += delegate { ViewNotice(L("隐私说明", "Privacy Notice"), L("Privacy.zh-CN", "Privacy.en")); };
+            ((Button)window.FindName("ThirdParty")).Click += delegate { ViewNotice(L("第三方组件许可", "Third-party licenses"), "Notices", true); };
+            acceptTerms.Checked += delegate { if (licenseNext != null) licenseNext.IsEnabled = true; };
+            acceptTerms.Unchecked += delegate { if (licenseNext != null) licenseNext.IsEnabled = false; };
             ((Button)window.FindName("Browse")).Click += delegate { ChooseLocation(); };
             ((RadioButton)window.FindName("ForMe")).Checked += delegate { ResetLocation(); };
             forAllUsers.Checked += delegate { ResetLocation(); };
             if (command.Scope == BundleScope.PerMachine) forAllUsers.IsChecked = true;
             ResetLocation();
 
-            AddButton("Cancel", RequestCancel);
+            language.Click += delegate
+            {
+                chinese = !chinese;
+                LocalizeWindow();
+                if (refreshPage != null) refreshPage();
+                language.Focus();
+            };
+            LocalizeWindow();
             var workArea = SystemParameters.WorkArea;
             window.MinWidth = Math.Min(window.MinWidth, workArea.Width);
             window.MinHeight = Math.Min(window.MinHeight, workArea.Height);
@@ -136,6 +158,40 @@ namespace Redactera.Setup
             return typeof(Bootstrapper).Assembly.GetManifestResourceStream("Redactera." + name);
         }
 
+        private string L(string zh, string en) { return chinese ? zh : en; }
+
+        private void LocalizeWindow()
+        {
+            window.Language = XmlLanguage.GetLanguage(L("zh-CN", "en"));
+            window.Title = L("页隐安装向导", "Redactera Setup");
+            ((TextBlock)window.FindName("BrandName")).Text = L("页隐", "Redactera");
+            language.Content = L("English", "简体中文");
+            AutomationProperties.SetName(language, L("切换为英文", "Switch to Simplified Chinese"));
+            var stepLabels = new[] { L("欢迎", "Welcome"), L("许可与隐私", "License"), L("选项", "Options"),
+                L("确认", "Review"), L("安装", "Install"), L("完成", "Finish") };
+            for (int index = 0; index < stepLabels.Length; index++) ((TextBlock)steps.Children[index]).Text = stepLabels[index];
+            ((Button)window.FindName("Terms")).Content = L("使用条款", "Terms of Use");
+            ((Button)window.FindName("Privacy")).Content = L("隐私说明", "Privacy Notice");
+            ((Button)window.FindName("ThirdParty")).Content = L("第三方组件许可", "Third-party licenses");
+            var consent = L("我已阅读上述文件，并同意适用的使用条款。",
+                "I have read the documents above and agree to the applicable Terms of Use.");
+            ((TextBlock)window.FindName("AcceptTermsText")).Text = consent;
+            AutomationProperties.SetName(acceptTerms, consent);
+            ((RadioButton)window.FindName("ForMe")).Content = L("仅为我安装", "Install just for me");
+            forAllUsers.Content = L("为所有用户安装", "Install for all users");
+            var location = L("安装目录", "Install folder");
+            ((TextBlock)window.FindName("LocationLabel")).Text = location;
+            AutomationProperties.SetName(locationPath, location);
+            ((Button)window.FindName("Browse")).Content = L("选择文件夹…", "Choose folder…");
+            AutomationProperties.SetName(progress, L("安装进度", "Setup progress"));
+            if (stage == Stage.Detecting)
+            {
+                heading.Text = L("正在检查此电脑", "Checking this computer");
+                actions.Children.Clear();
+                AddButton(L("取消", "Cancel"), RequestCancel);
+            }
+        }
+
         private void ApplyTheme()
         {
             bool dark;
@@ -155,30 +211,119 @@ namespace Redactera.Setup
             color("OnAccent", "#FFFFFF", "#101827", SystemColors.HighlightTextBrush);
         }
 
-        private void ViewNotice(string title, string resource)
+        [DllImport("dwmapi.dll", ExactSpelling = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int size);
+
+        private static void FollowSystemTitleBar(object sender, EventArgs args)
+        {
+            const int useImmersiveDarkMode = 20;
+            int followTheme = SystemParameters.HighContrast ? 0 : 1;
+            DwmSetWindowAttribute(new WindowInteropHelper((Window)sender).Handle, useImmersiveDarkMode, ref followTheme, sizeof(int));
+        }
+
+        private void ViewNotice(string title, string resource, bool thirdParty = false)
         {
             string text;
             using (var reader = new StreamReader(Resource(resource))) text = reader.ReadToEnd();
+            if (thirdParty)
+                text = L("完整许可可保存为 ZIP 文件，在安装前解压阅读。\n\n",
+                    "Save the complete licenses as a ZIP file to read them before installing.\n\n") + text;
             var document = new TextBox { Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12),
                 Background = window.Background, Foreground = window.Foreground, Margin = new Thickness(0, 0, 0, 12) };
             var content = new DockPanel { Margin = new Thickness(20) };
-            var close = new Button { Content = "Close", IsCancel = true, MinWidth = 88, MinHeight = 32,
-                HorizontalAlignment = HorizontalAlignment.Right };
-            DockPanel.SetDock(close, Dock.Bottom);
-            content.Children.Add(close);
+            var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            var close = new Button { Content = L("关闭", "Close"), IsCancel = true, Style = (Style)window.FindResource(typeof(Button)) };
+            if (thirdParty)
+            {
+                var save = new Button { Content = L("保存完整许可…", "Save complete licenses…"),
+                    Style = close.Style, Margin = new Thickness(0, 0, 8, 0) };
+                save.Click += delegate { SaveLicenseArchive(Window.GetWindow(save)); };
+                footer.Children.Add(save);
+            }
+            footer.Children.Add(close);
+            DockPanel.SetDock(footer, Dock.Bottom);
+            content.Children.Add(footer);
             content.Children.Add(document);
-            new Window { Owner = window, Title = title, Width = window.ActualWidth, Height = window.ActualHeight,
+            var noticeWindow = new Window { Owner = window, Title = title, Width = window.ActualWidth, Height = window.ActualHeight,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = window.Background,
-                Foreground = window.Foreground, FontFamily = window.FontFamily, FontSize = 14, Content = content }.ShowDialog();
+                Foreground = window.Foreground, FontFamily = window.FontFamily, Language = window.Language,
+                FontSize = 14, Resources = new ResourceDictionary { MergedDictionaries = { window.Resources } }, Content = content };
+            noticeWindow.SourceInitialized += FollowSystemTitleBar;
+            noticeWindow.ShowDialog();
         }
 
-        private void AddButton(string label, Action invoke, bool primary = false)
+        private void SaveLicenseArchive(Window owner)
+        {
+            var dialog = new SaveFileDialog { FileName = "Redactera Third-party Licenses.zip", Filter = "ZIP (*.zip)|*.zip" };
+            if (dialog.ShowDialog(owner) != true) return;
+            try
+            {
+                using (var source = Resource("NoticeArchive"))
+                using (var destination = File.Create(dialog.FileName)) source.CopyTo(destination);
+            }
+            catch (IOException) { ShowLicenseSaveError(owner); }
+            catch (UnauthorizedAccessException) { ShowLicenseSaveError(owner); }
+        }
+
+        private void ShowLicenseSaveError(Window owner)
+        {
+            MessageBox.Show(owner, L("无法保存许可文件。请选择其他位置。", "Could not save the licenses. Choose a different folder."),
+                owner.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private Button AddButton(string label, Action invoke, bool primary = false, bool elevate = false)
         {
             var button = new Button { Content = label, IsDefault = primary, Margin = new Thickness(8, 0, 0, 0) };
             if (primary) button.Style = (Style)window.FindResource("PrimaryAction");
+            if (elevate)
+            {
+                if (elevationShield == null) elevationShield = StockShield();
+                if (elevationShield != null)
+                {
+                    var content = new StackPanel { Orientation = Orientation.Horizontal };
+                    content.Children.Add(new Image { Source = elevationShield, Width = 16, Height = 16, Margin = new Thickness(0, 0, 6, 0) });
+                    content.Children.Add(new TextBlock { Text = label });
+                    button.Content = content;
+                }
+                AutomationProperties.SetName(button, label);
+                AutomationProperties.SetHelpText(button, L("需要管理员授权", "Requires administrator approval"));
+            }
             button.Click += delegate { invoke(); };
             actions.Children.Add(button);
+            return button;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct StockIconInfo
+        {
+            public uint Size;
+            public IntPtr Icon;
+            public int SystemImageIndex;
+            public int IconIndex;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Path;
+        }
+
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        private static extern int SHGetStockIconInfo(int icon, uint flags, ref StockIconInfo info);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DestroyIcon(IntPtr icon);
+
+        private static BitmapSource StockShield()
+        {
+            const int siidShield = 77;
+            const uint shgsiSmallIcon = 0x101;
+            var info = new StockIconInfo { Size = (uint)Marshal.SizeOf(typeof(StockIconInfo)) };
+            if (SHGetStockIconInfo(siidShield, shgsiSmallIcon, ref info) != 0) return null;
+            try
+            {
+                var image = Imaging.CreateBitmapSourceFromHIcon(info.Icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                image.Freeze();
+                return image;
+            }
+            finally { DestroyIcon(info.Icon); }
         }
 
         private BundleScope SelectedScope()
@@ -195,7 +340,7 @@ namespace Redactera.Setup
         {
             using (var picker = new System.Windows.Forms.FolderBrowserDialog
             {
-                Description = "Choose a parent folder for the Redactera installation.",
+                Description = L("选择安装目录的上一级文件夹。", "Choose a parent folder for the Redactera installation."),
                 SelectedPath = Path.GetDirectoryName(DefaultLocation(SelectedScope())),
                 ShowNewFolderButton = false
             })
@@ -214,13 +359,15 @@ namespace Redactera.Setup
             {
                 case 0: return true;
                 case 3:
-                    SetStatus("This folder can be changed by other accounts. Choose a folder with permissions for the selected installation scope.");
+                    SetStatus(L("其他账户可以修改这个文件夹。请选择权限与安装范围相符的文件夹。",
+                        "Other accounts can change this folder. Choose a folder with permissions that match the installation scope."));
                     return false;
                 case 4:
-                    SetStatus("A Redactera folder already exists at this location. Choose a different parent folder.");
+                    SetStatus(L("此处已有 Redactera 文件夹。请选择其他位置。",
+                        "A Redactera folder already exists here. Choose a different location."));
                     return false;
                 default:
-                    SetStatus("Choose an accessible folder on a local fixed drive.");
+                    SetStatus(L("请选择本机固定磁盘上可访问的文件夹。", "Choose an accessible folder on a local fixed drive."));
                     return false;
             }
         }
@@ -258,17 +405,18 @@ namespace Redactera.Setup
             {
                 if (args.Status < 0)
                 {
-                    Finish(args.Status, "Setup could not check this computer.");
+                    Finish(args.Status, L("无法检查此电脑。", "Setup could not check this computer."));
                     return;
                 }
                 if (cancelRequested)
                 {
-                    Finish(1602, "Setup was canceled.");
+                    Finish(1602, L("安装已取消。", "Setup was canceled."));
                     return;
                 }
                 if (multipleScopes && !registered && command.Action == LaunchAction.Install)
                 {
-                    Finish(1638, "Redactera is already installed in more than one scope.");
+                    Finish(1638, L("此电脑上有多份页隐。请先在 Windows 设置中确认现有安装。",
+                        "Several copies of Redactera are installed. Check the installed apps in Windows Settings."));
                     return;
                 }
                 if (!registered && command.Action == LaunchAction.Install)
@@ -278,7 +426,8 @@ namespace Redactera.Setup
                     {
                         if (Engine.CompareVersions(earlier, version) >= 0)
                         {
-                            Finish(1638, "This version or a newer version is already installed. Use the existing maintenance entry.");
+                            Finish(1638, L("已安装此版本或更新版本。请从 Windows 设置维护现有安装。",
+                                "This version or a newer version is installed. Use Windows Settings to maintain it."));
                             return;
                         }
                     }
@@ -286,21 +435,21 @@ namespace Redactera.Setup
                 var detectedScope = registered ? InstalledScope() : relatedScope;
                 if (detectedScope != BundleScope.Default && command.Scope != BundleScope.Default && command.Scope != detectedScope)
                 {
-                    Finish(1638, "This installation already uses a different scope. Keep its scope when performing maintenance.");
+                    Finish(1638, L("请使用原安装方式进行升级。", "Keep the original installation scope when updating."));
                     return;
                 }
                 if (!registered && command.Action == LaunchAction.Install && Engine.GetVariableNumeric("LegacySquirrelRegistered") != 0)
                 {
                     if (command.Display != Display.Full)
                     {
-                        Finish(1638, "Open Setup interactively to migrate the earlier installation.");
+                        Finish(1638, L("请打开安装向导以迁移旧版本。", "Open the setup wizard to migrate the earlier version."));
                         return;
                     }
                     migration = new LegacyMigration(Engine.GetVariableString("LegacySquirrelName"), Engine.GetVariableString("LegacyAppProfile"));
                     legacyVersion = migration.CurrentVersion();
                     if (String.IsNullOrEmpty(legacyVersion) || Engine.CompareVersions(legacyVersion, Engine.GetVariableVersion("WixBundleVersion")) > 0)
                     {
-                        Finish(1638, "Use an installer for this version of Redactera or later.");
+                        Finish(1638, L("请使用当前版本或更新版本的安装程序。", "Use an installer for this version of Redactera or later."));
                         return;
                     }
                 }
@@ -318,21 +467,21 @@ namespace Redactera.Setup
                                 Engine.GetVariableString("AppProductCode")))
                             {
                                 migration = pending;
-                                ShowMigrationCompletion("Redactera is installed. Continue the pending migration when you are ready.");
+                                ShowMigrationCompletion(() => L("新版已安装。您可以继续清理旧版本。", "The new version is installed. You can continue removing the earlier version."));
                                 return;
                             }
                         }
                         catch (IOException)
                         {
                             pending.Dispose();
-                            Finish(1603, "Setup could not open the pending migration from this account.");
+                            Finish(1603, L("无法继续迁移。请使用原安装账户重试。", "Could not continue the migration. Retry from the original account."));
                             return;
                         }
                     }
                 }
                 stage = Stage.Ready;
                 if (command.Display == Display.Full) ShowActions();
-                else if (registered && command.Action == LaunchAction.Install) Finish(0, "Redactera is already installed.");
+                else if (registered && command.Action == LaunchAction.Install) Finish(0, L("页隐已经安装。", "Redactera is already installed."));
                 else Begin(command.Action);
             });
         }
@@ -347,34 +496,33 @@ namespace Redactera.Setup
 
         private void ShowActions()
         {
+            refreshPage = ShowActions;
+            bool machine = registered && InstalledScope() == BundleScope.PerMachine;
+            bool repairRuntime = (registered || command.Action == LaunchAction.Repair) && NeedsRuntime();
             switch (command.Action)
             {
                 case LaunchAction.Help:
-                    Finish(0, "Open Setup to install Redactera. Use /repair or /uninstall to maintain it.");
+                    Finish(0, L("打开向导以安装页隐。使用 /repair 修复，或使用 /uninstall 卸载。",
+                        "Open Setup to install Redactera. Use /repair to repair or /uninstall to remove it."));
                     return;
                 case LaunchAction.Layout:
-                    ShowPage("Options", "Prepare offline files", "Setup will extract the files that are already in this installer.");
-                    AddButton("Prepare", delegate { Begin(LaunchAction.Layout); }, true);
+                    ShowPage("Options", L("提取离线文件", "Extract offline files"), "");
+                    AddButton(L("提取", "Extract"), delegate { Begin(LaunchAction.Layout); }, true);
                     break;
                 case LaunchAction.Uninstall:
-                    ShowPage("Options", "Remove Redactera", "Your settings and credentials will be kept.");
-                    AddButton("Uninstall", delegate { Begin(LaunchAction.Uninstall); });
+                    ShowPage("Options", L("卸载页隐", "Uninstall Redactera"), L("将保留您的设置和凭据。", "Your settings and credentials will be kept."));
+                    AddButton(L("卸载", "Uninstall"), delegate { Begin(LaunchAction.Uninstall); }, elevate: machine);
                     break;
                 case LaunchAction.Repair:
-                    ShowPage("Options", "Repair Redactera", "Setup will restore missing or damaged application files.");
-                    AddButton("Repair", delegate { Begin(LaunchAction.Repair); }, true);
+                    ShowPage("Options", L("修复页隐", "Repair Redactera"), repairRuntime ? RuntimeNotice() : "");
+                    AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine || repairRuntime);
                     break;
                 default:
                     if (registered)
                     {
-                        ShowPage("Options", "Maintain Redactera", "Repair or remove the installed copy.");
-                        AddButton("Repair", delegate { Begin(LaunchAction.Repair); }, true);
-                        AddButton("Uninstall", delegate { Begin(LaunchAction.Uninstall); });
-                    }
-                    else if (relatedScope != BundleScope.Default)
-                    {
-                        ShowPage("Review", "Update Redactera", "Setup will keep your current installation scope and folder.");
-                        AddButton("Install", delegate { Begin(LaunchAction.Install); }, true);
+                        ShowPage("Options", L("维护页隐", "Maintain Redactera"), L("卸载会保留您的设置和凭据。", "Uninstalling keeps your settings and credentials."));
+                        AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine || repairRuntime);
+                        AddButton(L("卸载", "Uninstall"), delegate { Begin(LaunchAction.Uninstall); }, elevate: machine);
                     }
                     else
                     {
@@ -384,12 +532,13 @@ namespace Redactera.Setup
                     }
                     break;
             }
-            AddButton("Cancel", RequestCancel);
+            AddButton(L("取消", "Cancel"), RequestCancel);
         }
 
         private void ShowPage(string step, string title, string message)
         {
             heading.Text = title;
+            language.IsEnabled = stage == Stage.Ready;
             SetStatus(message);
             pageContent.ScrollToTop();
             licenseOptions.Visibility = Visibility.Collapsed;
@@ -400,7 +549,7 @@ namespace Redactera.Setup
             actions.Children.Clear();
             foreach (TextBlock item in steps.Children)
             {
-                bool current = item.Text == step;
+                bool current = Equals(item.Tag, step);
                 item.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
                 item.SetResourceReference(TextBlock.ForegroundProperty, current ? "Ink" : "SecondaryInk");
             }
@@ -417,58 +566,68 @@ namespace Redactera.Setup
 
         private void ShowWelcome()
         {
-            ShowPage("Welcome", migration == null ? "Install Redactera" : "Move to the new version",
-                migration == null ? "This installer includes everything Redactera needs and can run offline."
-                : "Setup will keep the earlier installation until it has checked the new copy and you choose to remove the earlier one.");
-            AddButton("Cancel", RequestCancel);
-            AddButton("Continue", ShowLicense, true);
+            refreshPage = ShowWelcome;
+            bool upgrading = migration != null || relatedScope != BundleScope.Default;
+            ShowPage("Welcome", upgrading ? L("升级页隐", "Update Redactera") : L("安装页隐", "Install Redactera"),
+                upgrading ? L("本向导将引导您升级页隐。", "This wizard will guide you through updating Redactera.")
+                    : L("本向导将引导您完成页隐的安装。", "This wizard will guide you through installing Redactera."));
+            AddButton(L("取消", "Cancel"), RequestCancel);
+            AddButton(L("继续", "Continue"), ShowLicense, true);
         }
 
         private void ShowLicense()
         {
-            ShowPage("License", "License and notices", "Redactera is open-source software. The installer includes its license and third-party notices.");
+            refreshPage = ShowLicense;
+            ShowPage("License", L("许可与隐私", "License and privacy"), L("请参阅以下许可及法律文件，尤其是使用条款第三条和第六条。",
+                "Please read these licenses and legal documents, especially sections 3 and 6 of the Terms of Use."));
             licenseOptions.Visibility = Visibility.Visible;
-            AddButton("Back", ShowWelcome);
-            AddButton("Cancel", RequestCancel);
-            AddButton("Continue", ShowOptions, true);
+            AddButton(L("上一步", "Back"), ShowWelcome);
+            AddButton(L("取消", "Cancel"), RequestCancel);
+            licenseNext = AddButton(L("继续", "Continue"), ShowOptions, true);
+            licenseNext.IsEnabled = acceptTerms.IsChecked == true;
         }
 
         private void ShowOptions()
         {
-            ShowPage("Options", "Installation options", "Choose who can use Redactera and where it will be installed.");
-            scopeOptions.Visibility = Visibility.Visible;
-            locationOptions.Visibility = Visibility.Visible;
-            AddButton("Back", ShowLicense);
-            AddButton("Cancel", RequestCancel);
-            AddButton("Continue", delegate
+            refreshPage = ShowOptions;
+            bool keepLocation = relatedScope != BundleScope.Default;
+            ShowPage("Options", L("安装选项", "Installation options"), keepLocation ? KeepLocationNotice() : "");
+            if (!keepLocation) scopeOptions.Visibility = locationOptions.Visibility = Visibility.Visible;
+            AddButton(L("上一步", "Back"), ShowLicense);
+            AddButton(L("取消", "Cancel"), RequestCancel);
+            AddButton(L("继续", "Continue"), delegate
             {
                 var scope = SelectedScope();
-                if (!String.Equals(locationPath.Text, DefaultLocation(scope), StringComparison.OrdinalIgnoreCase) &&
+                if (!keepLocation && !String.Equals(locationPath.Text, DefaultLocation(scope), StringComparison.OrdinalIgnoreCase) &&
                     !ApproveLocation(locationPath.Text, scope)) return;
                 ShowReview();
             }, true);
         }
 
+        private string KeepLocationNotice() { return L("保留现有安装位置。", "Setup will keep the current install folder."); }
+        private bool NeedsRuntime() { return !Engine.EvaluateCondition(Engine.GetVariableString("VcReadyCondition")); }
+        private string RuntimeNotice() { return L("需要安装 Microsoft Visual C++ 运行库。", "The Microsoft Visual C++ runtime needs to be installed."); }
+
         private void ShowReview()
         {
-            bool allUsers = SelectedScope() == BundleScope.PerMachine;
-            bool needsRuntime = !Engine.EvaluateCondition(Engine.GetVariableString("VcReadyCondition"));
-            var summary = (allUsers ? "Install for all users" : "Install just for me") + Environment.NewLine + locationPath.Text;
-            if (needsRuntime)
-                summary += Environment.NewLine + Environment.NewLine + "Windows may ask for administrator approval to install the shared Microsoft Visual C++ runtime.";
-            else if (allUsers)
-                summary += Environment.NewLine + Environment.NewLine + "Windows may ask for administrator approval to install Redactera for all users.";
-            ShowPage("Review", "Ready to install", summary);
-            AddButton("Back", ShowOptions);
-            AddButton("Cancel", RequestCancel);
-            AddButton("Install", delegate { Begin(LaunchAction.Install); }, true);
+            refreshPage = ShowReview;
+            bool keepLocation = relatedScope != BundleScope.Default;
+            bool allUsers = (keepLocation ? relatedScope : SelectedScope()) == BundleScope.PerMachine;
+            bool needsRuntime = NeedsRuntime();
+            var summary = (allUsers ? L("为所有用户安装", "Install for all users") : L("仅为我安装", "Install just for me"))
+                + Environment.NewLine + (keepLocation ? KeepLocationNotice() : locationPath.Text);
+            if (needsRuntime) summary += Environment.NewLine + Environment.NewLine + RuntimeNotice();
+            ShowPage("Review", L("确认安装", "Ready to install"), summary);
+            AddButton(L("上一步", "Back"), ShowOptions);
+            AddButton(L("取消", "Cancel"), RequestCancel);
+            AddButton(L("安装", "Install"), delegate { Begin(LaunchAction.Install); }, true, allUsers || needsRuntime);
         }
 
         private async void Begin(LaunchAction action)
         {
             if (action != LaunchAction.Install && action != LaunchAction.Repair && action != LaunchAction.Uninstall && action != LaunchAction.Layout)
             {
-                Finish(action == LaunchAction.Help ? 0 : 1639, "Choose a supported setup action.");
+                Finish(action == LaunchAction.Help ? 0 : 1639, L("请选择支持的安装操作。", "Choose a supported setup action."));
                 return;
             }
             var scope = BundleScope.Default;
@@ -490,50 +649,70 @@ namespace Redactera.Setup
             operation = action;
             if (window != null)
             {
-                var title = action == LaunchAction.Uninstall ? "Removing Redactera" :
-                    action == LaunchAction.Repair ? "Repairing Redactera" :
-                    action == LaunchAction.Layout ? "Preparing offline files" : "Installing Redactera";
-                ShowPage("Install", title, "Preparing the requested change…");
+                ShowPage("Install", OperationTitle(), L("正在准备安装……", "Preparing setup…"));
                 progress.Visibility = Visibility.Visible;
                 progress.IsIndeterminate = true;
-                AddButton("Cancel", RequestCancel);
+                AddButton(L("取消", "Cancel"), RequestCancel);
             }
             try
             {
                 if (location != null) Engine.SetVariableString("CustomInstallFolder", location, false);
                 if (migration != null && action == LaunchAction.Install)
                 {
-                    SetStatus("Preparing recovery files for your earlier installation…");
+                    SetStatus(L("正在准备升级……", "Preparing the upgrade…"));
                     var version = Engine.GetVariableVersion("WixBundleVersion");
                     var digest = Engine.GetVariableString("AppExeSha256");
                     var productCode = Engine.GetVariableString("AppProductCode");
                     await Task.Run(delegate { migration.Prepare(legacyVersion, scope, version, digest, productCode,
                         location ?? DefaultLocation(scope)); });
                 }
-                if (cancelRequested) Finish(1602, "Setup was canceled.");
+                if (cancelRequested) Finish(1602, L("安装已取消。", "Setup was canceled."));
                 else Engine.Plan(action, scope);
             }
             catch (System.Runtime.InteropServices.COMException error)
             {
-                Finish(error.ErrorCode, "Setup could not communicate with Windows Installer.");
+                Finish(error.ErrorCode, L("无法连接 Windows Installer。", "Setup could not communicate with Windows Installer."));
             }
             catch (IOException error)
             {
                 Engine.Log(LogLevel.Error, "Redactera migration preparation failed: " + error.GetType().Name + " 0x" + error.HResult.ToString("X8"));
-                Finish(1603, "Setup could not prepare the earlier installation. Close Redactera and check that its recovery files are present.");
+                Finish(1603, L("无法准备升级。请退出旧版页隐，确认旧版仍可运行后重试。",
+                    "Could not prepare the upgrade. Verify the earlier version opens, then close it and retry."));
             }
             catch (UnauthorizedAccessException)
             {
-                Finish(1603, "Setup could not access the recovery files as the current user.");
+                Finish(1603, L("无法访问恢复文件。请使用原安装账户重试。", "Could not access the recovery files. Retry from the original account."));
             }
             catch (Win32Exception error)
             {
                 Engine.Log(LogLevel.Error, "Redactera migration preparation failed: Windows error " + error.NativeErrorCode);
-                Finish(1603, "Windows could not check that the earlier installation is ready.");
+                Finish(1603, L("Windows 无法检查旧版安装。请退出旧版页隐后重试。", "Windows could not check the earlier installation. Close it and retry."));
             }
             catch (ArgumentException)
             {
-                Finish(1603, "The earlier installation has an invalid location.");
+                Finish(1603, L("旧版安装位置无效。请检查原安装目录。", "The earlier installation location is invalid. Check the original folder."));
+            }
+        }
+
+        private string OperationTitle()
+        {
+            switch (operation)
+            {
+                case LaunchAction.Uninstall: return L("卸载页隐", "Uninstall Redactera");
+                case LaunchAction.Repair: return L("修复页隐", "Repair Redactera");
+                case LaunchAction.Layout: return L("提取离线文件", "Extract offline files");
+                default: return L("安装页隐", "Install Redactera");
+            }
+        }
+
+        private string OperationProgress()
+        {
+            switch (operation)
+            {
+                case LaunchAction.Uninstall: return L("正在卸载……", "Uninstalling…");
+                case LaunchAction.Repair: return L("正在修复……", "Repairing…");
+                case LaunchAction.Layout: return L("正在提取文件……", "Extracting files…");
+                default: return L("正在安装……", "Installing…");
             }
         }
 
@@ -552,12 +731,12 @@ namespace Redactera.Setup
         {
             Dispatch(delegate
             {
-                if (args.Status < 0) Finish(args.Status, "Setup could not prepare the requested change.");
-                else if (cancelRequested) Finish(1602, "Setup was canceled.");
+                if (args.Status < 0) Finish(args.Status, L("安装准备失败。请重新运行安装程序。", "Could not prepare setup. Run the installer again."));
+                else if (cancelRequested) Finish(1602, L("安装已取消。", "Setup was canceled."));
                 else
                 {
                     stage = Stage.Applying;
-                    if (window != null) SetStatus("Applying the requested change…");
+                    if (window != null) SetStatus(OperationProgress());
                     Engine.Apply(windowHandle);
                 }
             });
@@ -571,10 +750,9 @@ namespace Redactera.Setup
             Dispatch(delegate
             {
                 if (window == null || cancelRequested) return;
-                SetStatus(!execute ? "Rolling back changes…" :
-                    package == "VcRedistX64" ? "Installing the Microsoft Visual C++ runtime…" :
-                    operation == LaunchAction.Uninstall ? "Removing Redactera…" :
-                    operation == LaunchAction.Repair ? "Repairing Redactera…" : "Installing Redactera…");
+                SetStatus(!execute ? L("正在撤销更改……", "Rolling back changes…") :
+                    package == "VcRedistX64" ? L("正在安装 Microsoft Visual C++ 运行库……", "Installing the Microsoft Visual C++ runtime…")
+                        : OperationProgress());
             });
         }
 
@@ -598,63 +776,72 @@ namespace Redactera.Setup
                 if (args.Status < 0)
                 {
                     int code = ExitCode(args.Status);
-                    Finish(args.Status, code == 1602 || code == 1223 ? "Setup was canceled." : "Setup could not finish the requested change.");
+                    Finish(args.Status, code == 1602 || code == 1223 ? L("操作已取消。", "The operation was canceled.")
+                        : L("操作未完成。请重新运行安装程序。", "The operation did not finish. Run the installer again."));
                 }
                 else if (args.Restart != ApplyRestart.None)
-                    Finish(args.Restart == ApplyRestart.RestartInitiated ? 1641 : 3010, "Restart Windows to finish setup.");
+                    Finish(args.Restart == ApplyRestart.RestartInitiated ? 1641 : 3010,
+                        L("请重启 Windows 以完成操作。", "Restart Windows to finish setup."));
                 else if (migration != null && operation == LaunchAction.Install)
                 {
                     stage = Stage.Verifying;
-                    SetStatus("Checking that the new copy can read your settings and credentials…");
+                    SetStatus(L("正在验证安装……", "Verifying the installation…"));
                     actions.IsEnabled = false;
                     try
                     {
                         await Task.Run(delegate { migration.VerifyInstalled(); });
-                        ShowMigrationCompletion("The new copy was installed and verified. Remove the earlier installation when you are ready.");
+                        ShowMigrationCompletion(() => L("新版已安装并可使用。是否移除旧版本？",
+                            "The new version is ready to use. Remove the earlier version?"));
                     }
                     catch (Exception error)
                     {
                         Engine.Log(LogLevel.Error, "Redactera migration readback failed: " + error.GetType().Name);
-                        Finish(1603, "The new copy could not verify your settings. You can still open the earlier copy.");
+                        Finish(1603, L("新版无法读取原设置。您仍可打开旧版本。", "The new version could not read your settings. You can still open the earlier version."));
                     }
                 }
-                else Finish(args.Status, operation == LaunchAction.Uninstall ? "Redactera was removed." : "Setup completed.");
+                else Finish(args.Status, operation == LaunchAction.Uninstall ? L("页隐已卸载。", "Redactera was uninstalled.")
+                    : operation == LaunchAction.Repair ? L("修复完成。", "Repair complete.")
+                    : operation == LaunchAction.Layout ? L("文件已提取。", "Files extracted.")
+                    : L("安装完成。", "Installation complete."));
             });
         }
 
-        private void ShowMigrationCompletion(string message)
+        private void ShowMigrationCompletion(Func<string> message)
         {
             stage = Stage.Ready;
             exitCode = 0;
-            ShowPage("Finish", "The new version is installed", message);
-            AddButton("Remove earlier version", delegate { CompleteMigration(false); });
+            refreshPage = () => ShowMigrationCompletion(message);
+            ShowPage("Finish", L("升级成功", "Upgrade complete"), message());
+            AddButton(L("移除旧版本", "Remove earlier version"), delegate { CompleteMigration(false); });
             if (migration.CleanupStarted)
-                AddButton("Restore earlier version", delegate { CompleteMigration(true); });
-            AddButton("Close", window.Close);
+                AddButton(L("恢复旧版本", "Restore earlier version"), delegate { CompleteMigration(true); });
+            AddButton(L("关闭", "Close"), window.Close);
         }
 
         private async void CompleteMigration(bool restore)
         {
             stage = Stage.Verifying;
-            SetStatus(restore ? "Restoring the earlier installation…" : "Verifying the new copy and removing the earlier installation…");
+            language.IsEnabled = false;
+            SetStatus(restore ? L("正在恢复旧版本……", "Restoring the earlier version…")
+                : L("正在验证新版并移除旧版本……", "Verifying the new version and removing the earlier one…"));
             actions.IsEnabled = false;
             try
             {
                 if (restore)
                 {
                     await Task.Run(delegate { migration.RestoreEarlier(); });
-                    ShowMigrationCompletion("The earlier installation has been restored. Both installations are available.");
+                    ShowMigrationCompletion(() => L("旧版本已恢复，两个版本都可使用。", "The earlier version was restored. Both versions are available."));
                 }
                 else
                 {
                     await Task.Run(delegate { migration.RetireEarlier(); });
-                    Finish(0, "The migration is complete. Open Redactera from the Start menu.");
+                    Finish(0, L("升级完成。可从开始菜单打开页隐。", "Upgrade complete. Open Redactera from the Start menu."));
                 }
             }
             catch (Exception error)
             {
                 Engine.Log(LogLevel.Error, "Redactera migration finalization failed: " + error.GetType().Name);
-                ShowMigrationCompletion("Setup could not finish this action. You can retry from this window.");
+                ShowMigrationCompletion(() => L("操作未完成，可在此重试。", "The operation did not finish. You can retry here."));
                 exitCode = 1603;
             }
         }
@@ -667,7 +854,7 @@ namespace Redactera.Setup
                 return;
             }
             cancelRequested = true;
-            SetStatus("Waiting for Windows Installer to cancel…");
+            SetStatus(L("正在取消……", "Canceling…"));
             actions.IsEnabled = false;
         }
 
@@ -681,11 +868,11 @@ namespace Redactera.Setup
             else
             {
                 var code = ExitCode(result);
-                var title = code == 0 ? "Setup complete" : code == 3010 || code == 1641 ? "Restart required" :
-                    code == 1602 || code == 1223 ? "Setup canceled" : "Setup needs attention";
+                var title = code == 0 ? L("完成", "Complete") : code == 3010 || code == 1641 ? L("需要重启", "Restart required") :
+                    code == 1602 || code == 1223 ? L("已取消", "Canceled") : L("操作未完成", "Setup could not finish");
                 ShowPage("Finish", title, result < 0 && code != 1602 && code != 1223
-                    ? message + " Error 0x" + result.ToString("X8") + "." : message);
-                AddButton("Close", window.Close, true);
+                    ? message + L(" 错误代码 ", " Error ") + "0x" + result.ToString("X8") : message);
+                AddButton(L("关闭", "Close"), window.Close, true);
             }
         }
 
@@ -696,7 +883,7 @@ namespace Redactera.Setup
                 try { action(); }
                 catch (System.Runtime.InteropServices.COMException error)
                 {
-                    Finish(error.ErrorCode, "Setup could not communicate with Windows Installer.");
+                    Finish(error.ErrorCode, L("无法连接 Windows Installer。", "Setup could not communicate with Windows Installer."));
                 }
             }));
         }

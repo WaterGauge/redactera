@@ -81,6 +81,12 @@ async function verify(app, dmg, mode = 'manual') {
         const actual = directorySnapshot(contained).sha256;
         if (actual !== expected || !signature(contained).verified) throw Error('The DMG contains a different or invalid app');
         report.containedAppTreeSha256 = actual;
+        const legal = path.join(root, 'docs', 'legal');
+        for (const name of fs.readdirSync(legal)) {
+          if (hash(path.join(mount, 'Legal Notices', name)) !== hash(path.join(legal, name))) {
+            throw Error('A legal document in the DMG differs from the source: ' + name);
+          }
+        }
         const volumeIcon = path.join(mount, '.VolumeIcon.icns');
         if (!fs.lstatSync(volumeIcon, { throwIfNoEntry: false })?.isFile() ||
             hash(volumeIcon) !== hash(path.join(root, 'assets', 'icon.icns'))) {

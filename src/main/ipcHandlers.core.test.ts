@@ -138,7 +138,7 @@ describe('registerCoreHandlers', () => {
 
     const processResult = await handlers.get('pdf:process')?.({}, { action: 'desensitize', payload: { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'] } });
     expect(processResult).toEqual({ output_path: '/tmp/report.pdf' });
-    expect(dependencies.pythonProcessManager.send).toHaveBeenCalledWith('desensitize', { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'], settings: {} });
+    expect(dependencies.pythonProcessManager.send).toHaveBeenCalledWith('desensitize', { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'], settings: expect.objectContaining({ ocr_mode: 'local' }) });
     expect(dependencies.pathValidator.addAllowedPath).toHaveBeenCalledWith('/tmp/report.pdf');
   });
 
@@ -151,12 +151,12 @@ describe('registerCoreHandlers', () => {
     expect(dependencies.settingsManager.readPreferences).toHaveBeenCalledOnce();
 
     const newSettings = createValidSettings({ developer_mode: true });
-    expect(handlers.get('settings:save')?.({}, newSettings)).toEqual({
+    await expect(handlers.get('settings:save')?.({}, newSettings)).resolves.toEqual({
       success: true,
     });
-    expect(dependencies.settingsManager.writeSettings).toHaveBeenCalledWith(newSettings);
-    handlers.get('settings:save')?.({}, newSettings, false);
-    expect(dependencies.settingsManager.writePreferences).toHaveBeenCalledWith(newSettings);
+    expect(dependencies.settingsManager.writeSettings).toHaveBeenCalledWith(newSettings, undefined);
+    await handlers.get('settings:save')?.({}, newSettings, false);
+    expect(dependencies.settingsManager.writePreferences).toHaveBeenCalledWith(newSettings, undefined);
 
     dependencies.settingsManager.validateBaiduKeys.mockResolvedValueOnce(false);
     await expect(

@@ -103,7 +103,7 @@ describe('SettingsModal', () => {
     expect(screen.getByRole('radiogroup', { name: '文字识别' })).toHaveAccessibleDescription(
       '云端识别发生在打码前。数据如何使用、保存和删除，由服务方决定。'
     );
-    expect(screen.getByText('将原始 PDF 上传至配置的服务')).toBeInTheDocument();
+    expect(screen.getByText('将含打码前原文的 PDF 副本上传至配置的服务')).toBeInTheDocument();
     expect(screen.getByLabelText('服务地址（HTTPS）')).toBeInTheDocument();
 
     fireEvent.click(options[2]);

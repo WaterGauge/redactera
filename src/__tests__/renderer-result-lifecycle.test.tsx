@@ -162,34 +162,26 @@ describe('credential loading follows the OCR operation', () => {
     }), expect.any(String));
   });
 
-  it.each(['paddle', 'baidu'] as const)('loads only the selected %s credentials at processing time', async ocr_mode => {
-    const preferences = { ...DEFAULT_SETTINGS, ocr_mode, paddle_api_url: 'https://example.invalid/ocr' };
-    const saved = { ...preferences, paddle_token: 'synthetic-paddle',
-      baidu_api_key: 'synthetic-baidu-key', baidu_secret_key: 'synthetic-baidu-secret' };
-    api.getSettings.mockImplementation(async (includeCredentials?: boolean) =>
-      includeCredentials === false ? preferences : saved);
+  it.each(['paddle', 'baidu'] as const)('requests authorized %s processing without reading credentials in the renderer', async ocr_mode => {
+    api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, ocr_mode, cloud_ocr_authorized: true,
+      paddle_api_url: 'https://example.invalid/ocr' });
     await ready();
     expect(api.getSettings.mock.calls).toEqual([[false]]);
     await act(async () => { fireEvent.click(start()); });
-    expect(api.getSettings.mock.calls).toEqual([[false], []]);
+    expect(api.getSettings.mock.calls).toEqual([[false]]);
     expect(api.processAction).toHaveBeenCalledWith('desensitize', expect.objectContaining({
-      settings: expect.objectContaining({
-        ocr_mode,
-        paddle_token: ocr_mode === 'paddle' ? saved.paddle_token : '',
-        baidu_api_key: ocr_mode === 'baidu' ? saved.baidu_api_key : '',
-        baidu_secret_key: ocr_mode === 'baidu' ? saved.baidu_secret_key : '',
-      }),
+      settings: expect.objectContaining({ ocr_mode }),
     }), expect.any(String));
+    expect(api.processAction.mock.calls.find(([action]) => action === 'desensitize')?.[1].settings).not.toHaveProperty('paddle_token');
   });
 
-  it('keeps processing local to the app when saved cloud credentials cannot be unlocked', async () => {
-    const preferences = { ...DEFAULT_SETTINGS, ocr_mode: 'paddle' as const };
-    api.getSettings.mockImplementation(async (includeCredentials?: boolean) =>
-      includeCredentials === false ? preferences : { ...preferences, credential_storage_status: 'locked' });
+  it('uses local OCR for an older profile without consent', async () => {
+    api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, ocr_mode: 'paddle', cloud_ocr_authorized: false });
     await ready();
     await act(async () => { fireEvent.click(start()); });
-    expect(api.processAction.mock.calls.some(([action]) => action === 'desensitize')).toBe(false);
-    expect(status()).toContain('已保存的凭证未载入');
+    expect(api.processAction).toHaveBeenCalledWith('desensitize', expect.objectContaining({
+      settings: expect.objectContaining({ ocr_mode: 'local' }),
+    }), expect.any(String));
   });
 });
 
@@ -736,7 +728,7 @@ describe('CR-004 result lifecycle through the real App', () => {
   it('does not use default settings while initial settings are pending or apply a superseded settings read', async () => {
     const initial = deferred<typeof DEFAULT_SETTINGS>(); api.getSettings.mockReturnValueOnce(initial.promise);
     await mount(); await select(); add('SECRET'); expect(start()).toBeDisabled();
-    api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, ocr_mode: 'baidu' });
+    api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, ocr_mode: 'baidu', cloud_ocr_authorized: true });
     await closeSettings();
     await act(async () => { initial.resolve({ ...DEFAULT_SETTINGS }); });
     await act(async () => { fireEvent.click(start()); });

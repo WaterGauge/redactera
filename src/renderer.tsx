@@ -9,7 +9,7 @@ import { parseReviewReport, type ReviewReport, type ProcessingProgress } from '.
 import { PdfPreview } from './components/PdfPreview';
 import { ExportDialog, type ExportOptions } from './components/ExportDialog';
 import type { AppSettings, DesensitizationWarning, SanitizationSummary } from './types/settings';
-import { CREDENTIAL_STORAGE_MESSAGES, credentialStorageBlocked, DEFAULT_SETTINGS } from './types/settings';
+import { DEFAULT_SETTINGS, effectiveOcrMode } from './types/settings';
 import { userError } from './utils/userError';
 import { backendStartupFailure } from './utils/backendStartupFailure';
 import { readKeywords, keywordMaskCount, needsExportDecision, exportName } from './workflow';
@@ -135,7 +135,7 @@ function App() {
       const settings = { ...DEFAULT_SETTINGS, ...await window.electronAPI.getSettings(false) };
       if (!mounted.current || request !== settingsSequence.current) return;
       const current = sessionRef.current;
-      const changed = credentialsEdited || (Object.keys(DEFAULT_SETTINGS) as (keyof AppSettings)[])
+      const changed = credentialsEdited || current.input.settings.cloud_ocr_authorized !== settings.cloud_ocr_authorized || (Object.keys(DEFAULT_SETTINGS) as (keyof AppSettings)[])
         .some(key => current.input.settings[key] !== settings[key]);
       commit(changed ? {
         ...current, input: { ...current.input, settings, version: current.input.version + 1 },
@@ -362,23 +362,10 @@ function App() {
     try {
       let result = current.result;
       if (!resultReady(current) || !result) {
-        const settings = { ...operation.input.settings };
-        if (settings.ocr_mode !== 'local') {
-          const saved = await window.electronAPI.getSettings();
-          if (!isCurrentOperation(operation)) return;
-          const status = saved.credential_storage_status;
-          if (status && credentialStorageBlocked(status)) throw new Error(CREDENTIAL_STORAGE_MESSAGES[status]);
-          if (saved.ocr_mode !== settings.ocr_mode ||
-              (settings.ocr_mode === 'paddle' && saved.paddle_api_url !== settings.paddle_api_url)) {
-            throw new Error('识别设置已变更，请确认设置后再处理。');
-          }
-          if (settings.ocr_mode === 'paddle') {
-            settings.paddle_token = saved.paddle_token;
-          } else {
-            settings.baidu_api_key = saved.baidu_api_key;
-            settings.baidu_secret_key = saved.baidu_secret_key;
-          }
-        }
+        const { paddle_api_url, ocr_language, export_dpi, fuzzy_match_enabled,
+          fuzzy_match_threshold, redaction_scope } = operation.input.settings;
+        const settings = { ocr_mode: effectiveOcrMode(operation.input.settings), paddle_api_url,
+          ocr_language, export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope };
         const response = await runBackend(operation, 'desensitize', {
           file_path: operation.input.filePath, keywords: [...operation.input.keywords], settings,
         }) as { output_path: string; warnings?: DesensitizationWarning[]; sanitization?: SanitizationSummary; review?: unknown };
@@ -428,6 +415,7 @@ function App() {
   };
 
   const { filePath, fileName, keywords, settings: currentSettings } = session.input;
+  const ocrMode = effectiveOcrMode(currentSettings);
   const { status, settingsOpen: showSettings } = session;
   const isProcessing = !!session.operation || !!session.backend;
   const inputsLocked = !!session.operation?.writing;
@@ -499,7 +487,7 @@ function App() {
       <a className="skip-link" href="#document-panel">跳到文档预览</a>
       <header className="topbar">
         <div className="topbar-left"><h1 className="app-title">{pkg.branding.nameZh}</h1>
-          <span className="ocr-badge">{OCR_MODE_LABELS[currentSettings.ocr_mode] ?? currentSettings.ocr_mode}</span>
+          <span className="ocr-badge">{OCR_MODE_LABELS[ocrMode]}</span>
         </div>
         <div className="topbar-actions">
           <button className="settings-btn" onClick={openSettings} disabled={inputsLocked}><SettingsIcon />设置</button>
@@ -544,11 +532,12 @@ function App() {
             <details className="sidebar-section rule-details">
               <summary>识别与打码设置</summary>
               <dl className="rule-summary">
-                <div><dt>识别方式</dt><dd>{OCR_MODE_LABELS[currentSettings.ocr_mode]}</dd></div>
+                <div><dt>识别方式</dt><dd>{OCR_MODE_LABELS[ocrMode]}</dd></div>
                 <div><dt>匹配方式</dt><dd>{currentSettings.fuzzy_match_enabled ? '精确及近似匹配' : '精确匹配'}</dd></div>
                 <div><dt>打码范围</dt><dd>{scopeLabels[currentSettings.redaction_scope]}</dd></div>
               </dl>
-              <p className="muted-text">{currentSettings.ocr_mode === 'local' ? '文档在本机处理。' : currentSettings.ocr_mode === 'paddle' ? '文档将上传至配置的 PaddleOCR 服务。' : '页面图像将上传至百度 OCR。'}</p>
+              <p className="muted-text">{ocrMode === 'local' ? '文档在本机处理。' : ocrMode === 'paddle' ? '需要识别时，含打码前原文的 PDF 副本将发送至配置的服务。' : '打码前需要识别的页面图像将发送至百度 OCR。'}</p>
+              {ocrMode !== currentSettings.ocr_mode && <p className="muted-text">云识别尚未授权。可在设置中启用。</p>}
               <button className="btn-link-inline" onClick={openSettings} disabled={inputsLocked}>修改设置</button>
             </details>
             {currentResult && <ReviewRegions key={currentResult.path} report={currentResult.review} keywords={keywords}

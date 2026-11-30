@@ -22,6 +22,7 @@ function applicationSource(root, releaseCommit = process.env.PDF_REQUIRE_RELEASE
   const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx', '.cjs', '.mjs', '.json', '.css', '.html', '.py', '.svg'];
   for (const directory of ['src', 'e2e', 'scripts']) collect(path.join(root, directory), sourceExtensions);
   collect(path.join(root, 'scripts/windows-installer'), ['.config', '.cpp', '.cs', '.manifest', '.patch', '.txt', '.wxs', '.xaml', '.xml']);
+  collect(path.join(root, 'docs/legal'), ['.md']);
   // The packagers consume the final platform files, not local iconset intermediates.
   files.push(...backendFiles(root).map(name => path.join(root, name)));
   const configuration = ['package.json', 'package-lock.json', 'forge.config.ts', 'webpack.main.config.ts',

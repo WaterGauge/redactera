@@ -6,7 +6,7 @@
 
 交互升级保留安装范围和目录。早期 Squirrel 版本需要打开向导，由原账户完成读回并确认何时移除旧版。
 
-现有 WiX 安装可以用 Setup 的静默维护入口。卸载优先使用系统登记的入口，同样可以在登记命令后附加 `-quiet -norestart`。安装到全机及安装缺失的运行库仍按 Windows 权限要求取得管理员授权。
+以下命令可用于静默安装、修复和卸载。卸载也可从 Windows 设置中启动。安装到全机或补装运行库时，Windows 会请求管理员授权。
 
 ```cmd
 "Redactera-<version> Setup.exe" -quiet -norestart
@@ -26,7 +26,7 @@ npm run make:windows:wix -- <wix-toolchain> <vc_redist.x64.exe> [app-directory]
 
 `app-directory` 默认为 `out/Redactera-win32-x64`。WiX 7.0.1 工具目录使用 `cli`、`ba`、`util` 子目录，分别存放 WiX CLI、BootstrapperApplications 扩展和 Util 扩展。`WIX_DOTNET` 可指定原生 `dotnet.exe`，默认使用 `PATH` 中的 `dotnet`。VC++ 参数使用已核准的微软 x64 可再发行包。
 
-成品位于 `out/make/wix/x64`，公开版本来自冻结后端随普通应用包写入的 `app-build.json`。WixStdBA 入口使用 MSI 三段式版本。WPF 开发入口使用候选内部编码，按 `alpha`、`beta`、`rc`、正式版依次排序，保留公开版本显示。候选编码定版须经负责人确认。默认按当前用户安装，Windows Installer 按所选范围设置 `Redactera` 安装目录及开始菜单入口。
+成品位于 `out/make/wix/x64`，公开版本来自随普通应用包写入的 `app-build.json`。WixStdBA 开发入口使用 MSI 三段式版本。WPF 使用内部 MSI 编码，按 `alpha`、`beta`、`rc`、正式版依次排序，保留公开版本显示。2.1.0 对应 MSI 版本 2.1.255。默认按当前用户安装，Windows Installer 按所选范围设置 `Redactera` 安装目录及开始菜单入口。
 
 WixStdBA 开发包适用于独立测试环境内的全新安装。向导发现当前账户的旧版 Squirrel 登记时，会提示继续使用原安装。
 
@@ -38,7 +38,7 @@ WPF 开发入口在上述参数后附上普通应用包目录和官方 [WixTools
 npm run make:windows:wix -- --sealed <wix-toolchain> <vc_redist.x64.exe> out/Redactera-win32-x64 <wix-ba-api.nupkg>
 ```
 
-该入口核对 Forge 生成的共同应用记录和锁定的 VC++ 输入，生成 `out/make/wix/x64/Redactera-<version> Setup.exe`。WiX 提取并核对离线容器中的 MSI 和运行库后，按 Setup 的 SHA-256 将构建回执写入 `.project-state/windows-installer/evidence`。内部 MSI 版本编码沿用待定版的方案。
+该入口核对 Forge 生成的共同应用记录和锁定的 VC++ 输入，生成 `out/make/wix/x64/Redactera-<version> Setup.exe`。WiX 提取并核对离线容器中的 MSI 和运行库后，按 Setup 的 SHA-256 将构建回执写入 `.project-state/windows-installer/evidence`。
 
 WPF 自选位置使用本机现有 MSVC v143 14.44 和 Windows SDK 10.0.26100.0 构建的同一检查模块。向导选择本地固定磁盘的父文件夹，预览专用 `Redactera` 子目录。MSI 在写入文件前按实际安装范围复核目录，主要升级读取现有 MSI 登记的位置。
 

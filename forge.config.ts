@@ -139,7 +139,13 @@ const config: ForgeConfig = {
     },
   },
   makers: [
-    new MakerDMG({ format: 'ULFO', icon: path.join(__dirname, 'assets', 'icon.icns') }, ['darwin']),
+    new MakerDMG({ format: 'ULFO', icon: path.join(__dirname, 'assets', 'icon.icns'),
+      contents: ({ appPath }) => [
+        { x: 192, y: 344, type: 'file', path: appPath },
+        { x: 448, y: 344, type: 'link', path: '/Applications' },
+        { x: 320, y: 184, type: 'file', path: path.join(__dirname, 'docs', 'legal'), name: 'Legal Notices' },
+      ],
+    }, ['darwin']),
     new MakerRpm({}),
     new MakerDeb({}),
   ],

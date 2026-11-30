@@ -14,7 +14,7 @@ declare global {
       readPdfPreview(filePath: string): Promise<Uint8Array>;
       importDroppedFile(file: File): Promise<string | null>;
       getSettings(includeCredentials?: boolean): Promise<AppSettings>;
-      saveSettings(settings: AppSettings, includeCredentials?: boolean): Promise<{ success: boolean }>;
+      saveSettings(settings: AppSettings, includeCredentials?: boolean, requestCloudConsent?: boolean): Promise<{ success: boolean; cancelled?: boolean }>;
       getAppVersion(): Promise<string>;
       getChangelog(): Promise<{ currentVersion: string; entries: Array<{ version: string; publishedAt: string; summary: string }> }>;
       checkForUpdates(options: { includePrerelease: boolean }): Promise<unknown>;
@@ -89,8 +89,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('settings:get', includeCredentials);
   },
 
-  saveSettings(settings: AppSettings, includeCredentials = true): Promise<{ success: boolean }> {
-    return ipcRenderer.invoke('settings:save', settings, includeCredentials);
+  saveSettings(settings: AppSettings, includeCredentials = true, requestCloudConsent = false): Promise<{ success: boolean; cancelled?: boolean }> {
+    return ipcRenderer.invoke('settings:save', settings, includeCredentials, requestCloudConsent);
   },
 
   async getAppVersion(): Promise<string> {
