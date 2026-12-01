@@ -6,12 +6,11 @@
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <?ifdef ManagedBootstrapper?>
     <Property Id="INSTALLFOLDER" Secure="yes" />
-    <Property Id="REDACTERA_CHECK_FOLDER" Secure="yes" />
     <Binary Id="InstallLocationCheck" SourceFile="!(bindpath.ManagedBA)\Redactera.InstallLocation.dll" />
     <SetProperty Id="CheckUserLocation" Value="[INSTALLFOLDER]" Before="InstallInitialize" Sequence="execute"
-                 Condition="REDACTERA_CHECK_FOLDER AND NOT Installed AND ALLUSERS &lt;&gt; 1" />
+                 Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS &lt;&gt; 1" />
     <SetProperty Id="CheckMachineLocation" Value="[INSTALLFOLDER]" Before="InstallInitialize" Sequence="execute"
-                 Condition="REDACTERA_CHECK_FOLDER AND NOT Installed AND ALLUSERS = 1" />
+                 Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS = 1" />
     <CustomAction Id="CheckUserLocation" BinaryRef="InstallLocationCheck" DllEntry="CheckUserLocation"
                   Execute="deferred" Impersonate="yes" Return="check" HideTarget="yes" />
     <CustomAction Id="CheckMachineLocation" BinaryRef="InstallLocationCheck" DllEntry="CheckMachineLocation"
@@ -22,9 +21,9 @@
       <Custom Action="InheritUpgradeLocation" After="FindRelatedProducts"
               Condition="WIX_UPGRADE_DETECTED AND NOT Installed" />
       <Custom Action="CheckUserLocation" Before="CheckMachineLocation"
-              Condition="REDACTERA_CHECK_FOLDER AND NOT Installed AND ALLUSERS &lt;&gt; 1" />
+              Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS &lt;&gt; 1" />
       <Custom Action="CheckMachineLocation" Before="ProcessComponents"
-              Condition="REDACTERA_CHECK_FOLDER AND NOT Installed AND ALLUSERS = 1" />
+              Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS = 1" />
     </InstallExecuteSequence>
     <?endif?>
     <StandardDirectory Id="ProgramFiles64Folder">

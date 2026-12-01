@@ -123,6 +123,7 @@ namespace
         // A fixed volume root cannot be replaced like an ordinary directory.
         // Its ACL and direct children still need protection from other accounts.
         LocationResult result = CheckDirectory(path.substr(0, 3), user, installer, ChangeVolumeRoot, false);
+        bool missingParent = false;
         for (size_t start = 3; result == Safe && start <= leaf;)
         {
             const auto end = path.find(L'\\', start);
@@ -133,8 +134,17 @@ namespace
                 break;
             }
             const bool parent = end == leaf;
-            result = CheckDirectory(path.substr(0, end), user, installer, parent ? ModifyDirectory : ReplaceDirectory,
+            const auto directory = path.substr(0, end);
+            result = CheckDirectory(directory, user, installer, parent ? ModifyDirectory : ReplaceDirectory,
                 parent && !machine);
+            // The per-user Programs folder can be absent on a new profile.
+            // Check the existing parent whose permissions the new folder will inherit.
+            if (parent && !machine && !inherit && start > 3 && result == Inaccessible &&
+                GetFileAttributesW(directory.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND)
+            {
+                missingParent = true;
+                result = CheckDirectory(path.substr(0, start - 1), user, installer, ModifyDirectory, true);
+            }
             start = end + 1;
         }
         if (result == Safe)
@@ -142,8 +152,12 @@ namespace
             const DWORD exists = GetFileAttributesW(path.c_str());
             if (exists != INVALID_FILE_ATTRIBUTES)
                 result = inherit ? CheckDirectory(path, user, installer, ModifyDirectory, !machine) : Occupied;
-            else if (inherit || GetLastError() != ERROR_FILE_NOT_FOUND)
-                result = Inaccessible;
+            else
+            {
+                const auto error = GetLastError();
+                if (inherit || error != (missingParent ? ERROR_PATH_NOT_FOUND : ERROR_FILE_NOT_FOUND))
+                    result = Inaccessible;
+            }
         }
         LocalFree(installer);
         return result;

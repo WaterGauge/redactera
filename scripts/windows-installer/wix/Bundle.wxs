@@ -57,7 +57,6 @@
       <MsiPackage Id="RedacteraMsi" SourceFile="Redactera.msi" Visible="no" Vital="yes" Compressed="yes">
         <?ifdef ManagedBootstrapper?>
         <MsiProperty Name="INSTALLFOLDER" Value="[CustomInstallFolder]" Condition="CustomInstallFolder" />
-        <MsiProperty Name="REDACTERA_CHECK_FOLDER" Value="1" Condition="CustomInstallFolder" />
         <?endif?>
       </MsiPackage>
     </Chain>

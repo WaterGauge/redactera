@@ -21,6 +21,6 @@
 
 公开发行从 Redactera 2.0.0 开始。2.0.0 及后续版本通过 [WaterGauge/redactera 的公开 Releases](https://github.com/WaterGauge/redactera/releases) 检查更新和下载。测试者可使用获授权的账号下载私有验证产物。
 
-1.x 用户请从同一 Releases 页面下载 2.0.0 的 DMG 或 Setup.exe，核对 SHA256 后手动安装。Windows 使用覆盖升级流程。macOS 从旧名应用升级时按 [安装指南](handbook/mac-signing-notarization.md#从旧名版本升级)操作。
+从旧版升级时，请从同一 Releases 页面下载对应平台的安装包，核对 SHA-256 后手动安装。Windows 2.1 向导可从 1.2.0、2.0.0 或 2.0.1 迁移。新版核对原账户的设置和凭据后，可立即移除旧版，也可稍后重新打开向导再移除。macOS 从旧名应用升级时按 [安装指南](handbook/mac-signing-notarization.md#从旧名版本升级)操作。
 
 发布过的标签和安装包对应同一组字节。修复发布问题使用新的修订版或候选号。需要回退时说明已验证的目标版本与设置兼容性。涉及敏感信息残留时，发布说明应写明过去的输出是否需要复查或重新处理。

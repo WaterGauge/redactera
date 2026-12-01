@@ -165,13 +165,18 @@ namespace Redactera.Setup
             RequireOrdinary(directory, true);
             if (Digest(executable) != record.AppExeSha256)
                 throw new IOException("The installed copy differs from the selected setup package.");
-            var cleanupStarted = CleanupStarted;
-            if (!cleanupStarted)
+            var firstVerification = record.Status != "verified" && !CleanupStarted;
+            // Once the original profile has been verified, the user can keep
+            // working and save preferences before coming back to remove Squirrel.
+            var revision = firstVerification ? record.SettingsRevision : SettingsRevision();
+            if (revision == "missing" && record.SettingsRevision != "missing")
+                throw new IOException("The previously verified settings file is missing.");
+            if (firstVerification)
             {
                 record.Status = "verify-intent";
                 Save();
             }
-            using (var app = Process.Start(new ProcessStartInfo(executable, "--installer-verify-profile=" + record.SettingsRevision)
+            using (var app = Process.Start(new ProcessStartInfo(executable, "--installer-verify-profile=" + revision)
             {
                 UseShellExecute = false,
                 WorkingDirectory = directory
@@ -184,34 +189,34 @@ namespace Redactera.Setup
                     throw new IOException("The new copy took too long to verify your settings.");
                 }
                 if (app.ExitCode != 0)
-                    throw new IOException("The new copy could not read the same settings and credentials.");
+                    throw new IOException("The new copy could not verify the settings and credentials.");
             }
-            if (!cleanupStarted)
+            if (firstVerification)
             {
                 record.Status = "verified";
                 Save();
             }
         }
 
-        public void RetireEarlier()
+        public void RetireEarlier(Action stillRunning)
         {
             VerifyInstalled();
             var release = OfficialRelease(record.LegacyVersion);
             VerifyRecovery(release);
 
             var oldDirectory = Path.Combine(localAppData, productFolder);
+            var updater = Path.Combine(oldDirectory, "Update.exe");
+            RequireOldAppClosed(oldDirectory, updater, record.LegacyVersion, RecoveryUpdater());
             if (CurrentVersion() != null || OldApplicationExists(oldDirectory, record.LegacyVersion))
             {
                 if (CurrentVersion() != null) oldDirectory = RegisteredLegacyDirectory(record.LegacyVersion);
                 else if (!CleanupStarted) throw new IOException("The earlier registration changed before cleanup.");
-                var updater = Path.Combine(oldDirectory, "Update.exe");
                 if (DirectoryId(oldDirectory) != record.LegacyDirectoryId || Digest(updater) != release.UpdaterSha256)
                     throw new IOException("The earlier installation changed after preparing recovery.");
-                RequireOldAppClosed(oldDirectory, updater, record.LegacyVersion);
                 RequireOwnedTree(oldDirectory);
                 record.Status = "cleanup-intent";
                 Save();
-                RunUpdater(updater, "--uninstall", oldDirectory);
+                RunUpdater(updater, "--uninstall", oldDirectory, stillRunning);
             }
             // Squirrel can leave its .dead marker and an empty version directory.
             if (CurrentVersion() != null || OldApplicationExists(oldDirectory, record.LegacyVersion))
@@ -220,9 +225,12 @@ namespace Redactera.Setup
             Save();
         }
 
-        public void RestoreEarlier()
+        public void RestoreEarlier(Action stillRunning)
         {
             if (!CleanupStarted) throw new IOException("The earlier installation has not been touched.");
+            var oldDirectory = Path.Combine(localAppData, productFolder);
+            var updater = RecoveryUpdater();
+            RequireOldAppClosed(oldDirectory, Path.Combine(oldDirectory, "Update.exe"), record.LegacyVersion, updater);
             var release = OfficialRelease(record.LegacyVersion);
             var recovery = VerifyRecovery(release);
             var packageName = PackageName(record.LegacyVersion);
@@ -245,27 +253,41 @@ namespace Redactera.Setup
                 using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
                     writer.WriteLine(releaseEntry);
             }
-            var oldDirectory = Path.Combine(localAppData, productFolder);
             if (Directory.Exists(oldDirectory))
             {
                 if (DirectoryId(oldDirectory) != record.LegacyDirectoryId)
                     throw new IOException("The earlier path now contains a different installation.");
-                RequireOldAppClosed(oldDirectory, Path.Combine(oldDirectory, "Update.exe"), record.LegacyVersion);
                 RequireOwnedTree(oldDirectory);
             }
-            var launcher = Path.Combine(localAppData, "Redactera-Recovery-" + Guid.NewGuid().ToString("N"));
+            var launcher = Path.GetDirectoryName(updater);
             Directory.CreateDirectory(launcher);
+            RequireOrdinary(launcher, true);
+            // Squirrel installs to the parent of the folder containing Update.exe.
+            // Reuse this migration's path so a reopened Setup can detect a running launcher.
+            var ready = File.Exists(updater);
+            if (ready && Digest(updater) != release.UpdaterSha256)
+                throw new IOException("The earlier installer's recovery launcher has changed.");
+            var staging = updater + ".pending";
             try
             {
-                // Squirrel installs to the parent of the folder containing Update.exe.
-                var updater = Path.Combine(launcher, "Update.exe");
-                CopyVerified(Path.Combine(recovery, "Update.exe"), updater, release.UpdaterSha256);
-                RunUpdater(updater, "--install=\"" + recovery + "\" --silent", recovery);
+                if (!ready)
+                {
+                    File.Delete(staging);
+                    CopyVerified(Path.Combine(recovery, "Update.exe"), staging, release.UpdaterSha256);
+                    File.Move(staging, updater);
+                    ready = true;
+                }
+                RunUpdater(updater, "--install=\"" + recovery + "\" --silent", recovery, stillRunning);
             }
             finally
             {
                 // A Windows handle can briefly keep the launcher directory open after Update.exe exits.
-                try { Directory.Delete(launcher, true); }
+                try
+                {
+                    if (ready) File.Delete(updater);
+                    File.Delete(staging);
+                    Directory.Delete(launcher);
+                }
                 catch (IOException) { }
             }
             var restoredDirectory = RegisteredLegacyDirectory(record.LegacyVersion);
@@ -339,19 +361,25 @@ namespace Redactera.Setup
 
         private string PackageName(string version) { return productFolder + "-" + version + "-full.nupkg"; }
         private string SettingsRevision() { return File.Exists(settingsFile) ? Digest(settingsFile) : "missing"; }
+        private string RecoveryUpdater() { return Path.Combine(localAppData, "Redactera-Recovery-" + record.Id, "Update.exe"); }
 
         private static string Owner()
         {
             using (var identity = WindowsIdentity.GetCurrent()) return identity.User.Value;
         }
 
-        private static void RunUpdater(string executable, string arguments, string directory)
+        private static void RunUpdater(string executable, string arguments, string directory, Action stillRunning)
         {
             using (var updater = Process.Start(new ProcessStartInfo(executable, arguments) {
                 UseShellExecute = false, WorkingDirectory = directory
             }))
             {
-                if (!updater.WaitForExit(120000) || updater.ExitCode != 0)
+                if (!updater.WaitForExit(120000))
+                {
+                    stillRunning();
+                    updater.WaitForExit();
+                }
+                if (updater.ExitCode != 0)
                     throw new IOException("The earlier installer did not complete. Its recovery files are available.");
             }
         }
@@ -433,12 +461,13 @@ namespace Redactera.Setup
             }
         }
 
-        private static void RequireOldAppClosed(string directory, string updater, string version)
+        private static void RequireOldAppClosed(string directory, string updater, string version, string recoveryUpdater = null)
         {
             var app = Path.Combine(directory, "app-" + version);
             if (Directory.Exists(app)) RequireOrdinary(app, true);
             var files = new List<string>();
             if (File.Exists(updater)) files.Add(updater);
+            if (File.Exists(recoveryUpdater)) files.Add(recoveryUpdater);
             foreach (var name in new[] { "Redactera.exe", "PDF Desensitization.exe" })
             {
                 var candidate = Path.Combine(app, name);
@@ -457,7 +486,8 @@ namespace Redactera.Setup
                 if (error != 0) throw new Win32Exception(error);
                 uint needed, count = 0, reasons = 0;
                 error = RmGetList(session, out needed, ref count, IntPtr.Zero, ref reasons);
-                if (error == 234 || needed != 0) throw new IOException("Save your work and close the earlier Redactera before continuing.");
+                if (error == 234 || needed != 0)
+                    throw new IOException("Close the earlier Redactera and wait for any earlier installer to finish before continuing.");
                 if (error != 0) throw new Win32Exception(error);
             }
             finally

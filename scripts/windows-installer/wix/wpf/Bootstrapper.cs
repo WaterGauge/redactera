@@ -467,7 +467,7 @@ namespace Redactera.Setup
                                 Engine.GetVariableString("AppProductCode")))
                             {
                                 migration = pending;
-                                ShowMigrationCompletion(() => L("新版已安装。您可以继续清理旧版本。", "The new version is installed. You can continue removing the earlier version."));
+                                VerifyMigration();
                                 return;
                             }
                         }
@@ -598,8 +598,7 @@ namespace Redactera.Setup
             AddButton(L("继续", "Continue"), delegate
             {
                 var scope = SelectedScope();
-                if (!keepLocation && !String.Equals(locationPath.Text, DefaultLocation(scope), StringComparison.OrdinalIgnoreCase) &&
-                    !ApproveLocation(locationPath.Text, scope)) return;
+                if (!keepLocation && !ApproveLocation(locationPath.Text, scope)) return;
                 ShowReview();
             }, true);
         }
@@ -771,7 +770,7 @@ namespace Redactera.Setup
         protected override void OnApplyComplete(ApplyCompleteEventArgs args)
         {
             args.Action = BOOTSTRAPPER_APPLYCOMPLETE_ACTION.None;
-            Dispatch(async delegate
+            Dispatch(delegate
             {
                 if (args.Status < 0)
                 {
@@ -783,22 +782,7 @@ namespace Redactera.Setup
                     Finish(args.Restart == ApplyRestart.RestartInitiated ? 1641 : 3010,
                         L("请重启 Windows 以完成操作。", "Restart Windows to finish setup."));
                 else if (migration != null && operation == LaunchAction.Install)
-                {
-                    stage = Stage.Verifying;
-                    SetStatus(L("正在验证安装……", "Verifying the installation…"));
-                    actions.IsEnabled = false;
-                    try
-                    {
-                        await Task.Run(delegate { migration.VerifyInstalled(); });
-                        ShowMigrationCompletion(() => L("新版已安装并可使用。是否移除旧版本？",
-                            "The new version is ready to use. Remove the earlier version?"));
-                    }
-                    catch (Exception error)
-                    {
-                        Engine.Log(LogLevel.Error, "Redactera migration readback failed: " + error.GetType().Name);
-                        Finish(1603, L("新版无法读取原设置。您仍可打开旧版本。", "The new version could not read your settings. You can still open the earlier version."));
-                    }
-                }
+                    VerifyMigration();
                 else Finish(args.Status, operation == LaunchAction.Uninstall ? L("页隐已卸载。", "Redactera was uninstalled.")
                     : operation == LaunchAction.Repair ? L("修复完成。", "Repair complete.")
                     : operation == LaunchAction.Layout ? L("文件已提取。", "Files extracted.")
@@ -806,13 +790,35 @@ namespace Redactera.Setup
             });
         }
 
-        private void ShowMigrationCompletion(Func<string> message)
+        private async void VerifyMigration(Func<string> successMessage = null)
+        {
+            stage = Stage.Verifying;
+            ShowPage("Finish", L("正在验证安装", "Verifying the installation"),
+                L("正在检查新版能否读取设置和凭据……", "Checking that the new version can read your settings and credentials…"));
+            try
+            {
+                await Task.Run(delegate { migration.VerifyInstalled(); });
+                ShowMigrationCompletion(successMessage ?? (() => L("新版已安装并可使用。是否移除旧版本？",
+                    "The new version is ready to use. Remove the earlier version?")), true);
+            }
+            catch (Exception error)
+            {
+                Engine.Log(LogLevel.Error, "Redactera migration readback failed: " + error.GetType().Name);
+                ShowMigrationCompletion(() => L("无法验证新版的设置和凭据。请检查设置后重试。",
+                    "Setup could not verify your settings and credentials. Check your settings and try again."), false);
+            }
+        }
+
+        private void ShowMigrationCompletion(Func<string> message, bool verified)
         {
             stage = Stage.Ready;
-            exitCode = 0;
-            refreshPage = () => ShowMigrationCompletion(message);
-            ShowPage("Finish", L("升级成功", "Upgrade complete"), message());
-            AddButton(L("移除旧版本", "Remove earlier version"), delegate { CompleteMigration(false); });
+            exitCode = verified ? 0 : 1603;
+            refreshPage = () => ShowMigrationCompletion(message, verified);
+            ShowPage("Finish", verified ? L("升级成功", "Upgrade complete") : L("升级待完成", "Upgrade pending"), message());
+            if (verified)
+                AddButton(L("移除旧版本", "Remove earlier version"), delegate { CompleteMigration(false); });
+            else
+                AddButton(L("重新验证", "Verify again"), delegate { VerifyMigration(); });
             if (migration.CleanupStarted)
                 AddButton(L("恢复旧版本", "Restore earlier version"), delegate { CompleteMigration(true); });
             AddButton(L("关闭", "Close"), window.Close);
@@ -829,21 +835,26 @@ namespace Redactera.Setup
             {
                 if (restore)
                 {
-                    await Task.Run(delegate { migration.RestoreEarlier(); });
-                    ShowMigrationCompletion(() => L("旧版本已恢复，两个版本都可使用。", "The earlier version was restored. Both versions are available."));
+                    await Task.Run(delegate { migration.RestoreEarlier(ShowLegacyInstallerWaiting); });
+                    VerifyMigration(() => L("旧版本已恢复，两个版本都可使用。", "The earlier version was restored. Both versions are available."));
                 }
                 else
                 {
-                    await Task.Run(delegate { migration.RetireEarlier(); });
+                    await Task.Run(delegate { migration.RetireEarlier(ShowLegacyInstallerWaiting); });
                     Finish(0, L("升级完成。可从开始菜单打开页隐。", "Upgrade complete. Open Redactera from the Start menu."));
                 }
             }
             catch (Exception error)
             {
                 Engine.Log(LogLevel.Error, "Redactera migration finalization failed: " + error.GetType().Name);
-                ShowMigrationCompletion(() => L("操作未完成，可在此重试。", "The operation did not finish. You can retry here."));
-                exitCode = 1603;
+                ShowMigrationCompletion(() => L("操作未完成。请关闭旧版页隐，等待旧版安装程序结束后重试。",
+                    "The operation did not finish. Close the earlier Redactera and let any earlier installer finish before trying again."), false);
             }
+        }
+
+        private void ShowLegacyInstallerWaiting()
+        {
+            Dispatch(delegate { SetStatus(L("旧版安装程序仍在运行，请等待它完成。", "The earlier installer is still running. Wait for it to finish.")); });
         }
 
         private void RequestCancel()
