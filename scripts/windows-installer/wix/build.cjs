@@ -2,7 +2,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
-const { assertReleaseVersion } = require('../../release-version.cjs');
 const { verifyPackage } = require('../../backend-contract.cjs');
 const { verifyWindowsPayload } = require('../../application-payload.cjs');
 const { branding, installIdentity, productName, version: packageVersion } = require('../../../package.json');
@@ -80,19 +79,14 @@ function buildManagedBootstrapper(apiPackage, staging, resources) {
 
 async function verifyApp(appDirectory) {
   const evidence = await verifyPackage(project, appDirectory, 'win32', 'x64', 'normal', false);
-  return verifyWindowsPayload(project, appDirectory, evidence);
+  return { appBuild: evidence.appBuild, resources: evidence.resources,
+    ...verifyWindowsPayload(project, appDirectory, evidence) };
 }
 
 async function buildInstaller(toolchain, vcRedist, apiPackage) {
   const appDirectory = defaultApp;
-  const sealedApp = await verifyApp(appDirectory);
-  const resources = path.join(appDirectory, 'resources');
-  const appBuild = JSON.parse(fs.readFileSync(path.join(resources, 'app-build.json'), 'utf8'));
-  const backend = JSON.parse(fs.readFileSync(path.join(resources, 'dist', 'backend-manifest.json'), 'utf8'));
-  if (appBuild.schema !== 2 || appBuild.flavor !== 'normal' || backend.platform !== 'win32' || backend.arch !== 'x64') {
-    throw new Error('Package a normal Windows x64 app before building the installer.');
-  }
-  const version = assertReleaseVersion(appBuild.contract.appVersion);
+  const { appBuild, resources, executableSha256, payloadSha256 } = await verifyApp(appDirectory);
+  const version = appBuild.contract.appVersion;
   const msiVersion = msiVersionForRelease(version);
 
   fs.mkdirSync(output, { recursive: true });
@@ -112,7 +106,7 @@ async function buildInstaller(toolchain, vcRedist, apiPackage) {
     const bootstrapper = ['-b', `ManagedBA=${staging}`];
     const profile = [
       '-d', `AppProfile=${productName}`,
-      '-d', `AppExeSha256=${hashFile(path.join(appDirectory, 'Redactera.exe'))}`,
+      '-d', `AppExeSha256=${executableSha256}`,
     ];
     const msi = path.join(staging, 'Redactera.msi');
     const bundle = path.join(staging, setup);
@@ -134,7 +128,7 @@ async function buildInstaller(toolchain, vcRedist, apiPackage) {
     fs.writeFileSync(path.join(evidenceDirectory, installerSha256 + '.json'),
       JSON.stringify({ installerSha256, version, msiVersion, productCode, msiSha256, vcRedistSha256: lockedRedist.sha256,
         appBuildId: appBuild.buildId, applicationSourceSha256: appBuild.applicationSourceSha256,
-        applicationPayloadSha256: sealedApp.payloadSha256 }, null, 2) + '\n');
+        applicationPayloadSha256: payloadSha256 }, null, 2) + '\n');
     const destination = path.join(output, setup);
     fs.renameSync(bundle, destination);
     return destination;

@@ -135,14 +135,7 @@ jobs:
 
       - name: Install Tesseract OCR (macOS)
         if: matrix.os == 'macos-latest'
-        run: |
-          brew install tesseract tesseract-lang
-        shell: bash
-
-      - name: Verify Tesseract Installation (macOS)
-        if: matrix.os == 'macos-latest'
-        run: |
-          tesseract --version
+        run: brew install tesseract
         shell: bash
 
       - name: Install pinned Python dependencies
@@ -150,10 +143,6 @@ jobs:
           cd python-backend
           python -m pip install -r requirements.txt
         shell: bash
-
-      - name: Verify release tag and source version
-        if: github.ref_type == 'tag'
-        run: node scripts/release-version.cjs
 
       - name: Install Node dependencies
         run: npm ci

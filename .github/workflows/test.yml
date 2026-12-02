@@ -26,6 +26,8 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - name: Install dependencies
         run: npm ci
+      - name: Prepare pinned release Python
+        run: node scripts/prepare-release-python.cjs
       - name: Run unit tests with coverage (macOS)
         if: matrix.os == 'macos-latest'
         run: npm run test:coverage

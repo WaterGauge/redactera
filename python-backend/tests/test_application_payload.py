@@ -58,6 +58,7 @@ def test_receipt_is_external_deterministic_and_covers_every_file(build):
     document = json.loads(saved.read_bytes())
     assert result == run(build, 'verify')
     assert result['payloadSha256'] == hashlib.sha256(payload.canonical(document['payload'])).hexdigest()
+    assert result['executableSha256'] == document['payload']['files']['Redactera.exe']['sha256']
     assert document['payload']['files']['unlisted.dll']['sha256'] == hashlib.sha256(b'unlisted.dll').hexdigest()
     assert document['payload']['directories'] == sorted(document['payload']['directories'])
     assert 'empty' in document['payload']['directories']

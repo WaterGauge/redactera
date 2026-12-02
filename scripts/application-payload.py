@@ -169,7 +169,8 @@ def receipt(project, output, proof, mode):
         ordinary_directory(state)
         _, _, saved = file_value(state / (build['buildId'] + '.json'), True)
         require(saved == raw + b'\n', 'Application payload receipt differs from the verified build; rebuild the application')
-    return {'payloadSha256': result['payloadSha256'], 'files': len(files), 'directories': len(content['directories'])}
+    return {'payloadSha256': result['payloadSha256'], 'executableSha256': files['Redactera.exe']['sha256'],
+            'files': len(files), 'directories': len(content['directories'])}
 
 
 if __name__ == '__main__':

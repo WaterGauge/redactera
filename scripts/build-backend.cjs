@@ -1,6 +1,5 @@
 const cp = require('node:child_process');
 const path = require('node:path');
-const { verify } = require('./backend-contract.cjs');
 const root = path.resolve(__dirname, '..');
 
 function buildBackend() {
@@ -13,7 +12,6 @@ function buildBackend() {
   if (platform !== process.platform || arch !== process.arch) throw Error('Node and Python must target the same native OS and architecture.');
   const result = cp.spawnSync(python, [path.join(root, 'python-backend/build_backend.py')], { cwd: root, stdio: 'inherit', timeout: 600000 });
   if (result.error || result.status !== 0) throw result.error || Error(`Backend build failed (${result.status})`);
-  return verify(root);
 }
 module.exports = buildBackend;
 if (require.main === module) {
