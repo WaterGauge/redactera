@@ -14,7 +14,7 @@ const defaultApp = path.join(project, 'out', 'Redactera-win32-x64');
 const evidenceDirectory = path.join(project, '.project-state', 'windows-installer', 'evidence');
 const hashFile = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
-function buildLocationCheck(staging, source) {
+function buildNativeInstallerResources(staging, source, icon) {
   const programFiles = process.env['ProgramFiles(x86)'];
   const vswhere = path.join(programFiles, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
   const installation = execFileSync(vswhere, [
@@ -35,6 +35,14 @@ function buildLocationCheck(staging, source) {
     '/link', '/OUT:' + path.join(staging, 'Redactera.InstallLocation.dll'), 'msi.lib', 'advapi32.lib',
   ], { cwd: staging, stdio: 'inherit', env: { ...process.env, PATH: binaries + ';' + process.env.PATH,
     INCLUDE: include.join(';'), LIB: lib.join(';') } });
+  // Advertised MSI shortcuts require their own small PE with the target extension.
+  fs.copyFileSync(icon, path.join(staging, 'shortcut.ico'));
+  fs.writeFileSync(path.join(staging, 'shortcut.rc'), '1 ICON "shortcut.ico"\r\n');
+  execFileSync(path.join(sdk, 'bin', sdkVersion, 'x64', 'rc.exe'),
+    ['/nologo', '/fo', 'shortcut.res', 'shortcut.rc'], { cwd: staging, stdio: 'inherit' });
+  execFileSync(path.join(binaries, 'link.exe'),
+    ['/NOLOGO', '/DLL', '/NOENTRY', '/MACHINE:X64', '/OUT:RedacteraShortcut.exe', 'shortcut.res'],
+    { cwd: staging, stdio: 'inherit' });
 }
 
 function buildManagedBootstrapper(apiPackage, staging, resources) {
@@ -42,7 +50,7 @@ function buildManagedBootstrapper(apiPackage, staging, resources) {
   const tar = path.join(system, 'System32', 'tar.exe');
   const framework = path.join(system, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
   const source = path.join(__dirname, 'wpf');
-  buildLocationCheck(staging, source);
+  buildNativeInstallerResources(staging, source, path.join(resources, 'icon.ico'));
   const api = path.join(staging, 'WixToolset.BootstrapperApplicationApi.dll');
   const notices = path.join(staging, 'third-party-licenses.zip');
   execFileSync(tar, ['-a', '-cf', notices, '-C', resources, 'third-party-licenses',

@@ -3,6 +3,7 @@
   <Package Name="Redactera" Manufacturer="Redactera" Version="$(MsiVersion)" ProductCode="$(MsiProductCode)"
            UpgradeCode="{AAC070DA-A1B7-4FF0-B4B6-8E295DDD9E25}" Scope="perUserOrMachine">
     <MediaTemplate EmbedCab="yes" />
+    <Icon Id="RedacteraShortcut.exe" SourceFile="!(bindpath.ManagedBA)\RedacteraShortcut.exe" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <Property Id="INSTALLFOLDER" Secure="yes" />
     <Binary Id="InstallLocationCheck" SourceFile="!(bindpath.ManagedBA)\Redactera.InstallLocation.dll" />
@@ -29,7 +30,7 @@
         <Component Id="ApplicationEntryPoint">
           <File Id="RedacteraExe" Source="!(bindpath.App)\Redactera.exe" KeyPath="yes">
             <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Redactera"
-                      Advertise="yes" WorkingDirectory="INSTALLFOLDER">
+                      Advertise="yes" WorkingDirectory="INSTALLFOLDER" Icon="RedacteraShortcut.exe" IconIndex="0">
               <ShortcutProperty Key="System.AppUserModel.ID" Value="$(AppUserModelId)" />
             </Shortcut>
           </File>
