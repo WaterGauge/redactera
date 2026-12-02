@@ -6,6 +6,7 @@ import privacyZh from '../../docs/legal/PRIVACY.zh-CN.md?raw';
 import privacyEn from '../../docs/legal/PRIVACY.en.md?raw';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
 import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
+import { RELEASES_PAGE_URL, type UpdateCheckResult, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
 import { ModalDialog } from './ModalDialog';
@@ -31,68 +32,13 @@ const REDACTION_SCOPE_OPTIONS: { value: RedactionScope; label: string; desc: str
   { value: 'paragraph', label: '整段', desc: '找到要遮盖的文字后，遮盖所在段落；以识别到的文本块为准。' },
 ];
 
-const RELEASES_PAGE_URL = 'https://github.com/WaterGauge/redactera/releases';
-
-interface ChangelogEntry {
-  version: string;
-  publishedAt: string;
-  summary: string;
-}
-
-interface NormalizedUpdateResult {
-  updateAvailable: boolean;
-  currentVersion: string;
-  latestVersion: string;
-  notes?: string;
-  publishedAt?: string;
-}
-
 function withVersionPrefix(version: string): string {
-  if (!version) return version;
   return version.startsWith('v') ? version : `v${version}`;
 }
 
 function findScopeIndex(scope: RedactionScope): number {
   const idx = REDACTION_SCOPE_OPTIONS.findIndex((option) => option.value === scope);
   return idx === -1 ? 1 : idx;
-}
-
-function normalizeUpdateResult(rawResult: unknown, currentVersion: string): NormalizedUpdateResult {
-  const fallbackVersion = withVersionPrefix(currentVersion || '未知');
-
-  if (!rawResult || typeof rawResult !== 'object' || Array.isArray(rawResult)) {
-    throw new Error('Invalid update result');
-  }
-
-  const result = rawResult as Record<string, unknown>;
-  if (result.error && typeof result.error === 'object' && (result.error as Record<string, unknown>).code === 'UPDATE_CHECK_RATE_LIMITED') {
-    throw new Error('Update check rate limited');
-  }
-  if ((result.error !== undefined && result.error !== null) || (result.success !== undefined && result.success !== true)) {
-    throw new Error('Update check failed');
-  }
-  const updateAvailable = result.updateAvailable ?? result.hasUpdate ?? result.available;
-  const latestVersionRaw = result.latestVersion ?? result.version ?? (updateAvailable === false ? fallbackVersion : undefined);
-  const currentVersionRaw = result.currentVersion ?? fallbackVersion;
-  if (typeof updateAvailable !== 'boolean' || typeof latestVersionRaw !== 'string' || !latestVersionRaw.trim() ||
-      typeof currentVersionRaw !== 'string' || !currentVersionRaw.trim()) {
-    throw new Error('Invalid update result');
-  }
-  const releaseNotes = result.releaseNotes ?? result.notes;
-
-  const notes = Array.isArray(releaseNotes)
-    ? releaseNotes.filter((item) => typeof item === 'string').join('\n')
-    : typeof releaseNotes === 'string'
-      ? releaseNotes
-      : undefined;
-
-  return {
-    updateAvailable,
-    currentVersion: withVersionPrefix(String(currentVersionRaw || '未知')),
-    latestVersion: withVersionPrefix(String(latestVersionRaw || '未知')),
-    notes,
-    publishedAt: typeof result.publishedAt === 'string' ? result.publishedAt : undefined,
-  };
 }
 
 export function SettingsModal({ onClose, motionPreference = 'system', onMotionPreferenceChange }: Props) {
@@ -116,12 +62,10 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const [legalLanguage, setLegalLanguage] = useState<'zh' | 'en'>('zh');
   const [validating, setValidating] = useState(false);
   const [validateMsg, setValidateMsg] = useState('');
-  const [currentVersion, setCurrentVersion] = useState('加载中...');
+  const [versionInfo, setVersionInfo] = useState<VersionInfo | null>();
   const [includePrerelease, setIncludePrerelease] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [updateMessage, setUpdateMessage] = useState('');
-  const [updateResult, setUpdateResult] = useState<NormalizedUpdateResult | null>(null);
-  const [changelogEntries, setChangelogEntries] = useState<ChangelogEntry[]>([]);
+  const [updateFeedback, setUpdateFeedback] = useState<{ message?: string; release?: UpdateCheckResult }>({});
 
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
     const sequence = ++settingsReadSequence.current;
@@ -160,17 +104,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   useEffect(() => {
     mountedRef.current = true;
     void loadSettings(false);
-    window.electronAPI.getAppVersion()
-      .then((result) => setCurrentVersion(result || '未知'))
-      .catch(() => setCurrentVersion('未知'));
-    window.electronAPI.getChangelog()
-      .then((result) => {
-        setChangelogEntries(result.entries);
-        if (result.currentVersion) {
-          setCurrentVersion(result.currentVersion);
-        }
-      })
-      .catch(() => setChangelogEntries([]));
+    window.electronAPI.getVersionInfo().then(setVersionInfo).catch(() => setVersionInfo(null));
     return () => { mountedRef.current = false; };
   }, []);
 
@@ -220,37 +154,37 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     (editedCredentials.current.size > 0 && credentialStorageBlocked(settings.credential_storage_status));
   const selectedScopeIndex = findScopeIndex(settings.redaction_scope);
   const selectedScope = REDACTION_SCOPE_OPTIONS[selectedScopeIndex] ?? REDACTION_SCOPE_OPTIONS[1];
-  const displayCurrentVersion = currentVersion === '加载中...' || currentVersion === '未知'
-    ? currentVersion
-    : `${pkg.branding.nameZh} ${withVersionPrefix(currentVersion).slice(1)}`;
+  const displayCurrentVersion = versionInfo
+    ? `${pkg.branding.nameZh} ${withVersionPrefix(versionInfo.currentVersion).slice(1)}`
+    : versionInfo === null ? '未知' : '加载中...';
+  const updateResult = updateFeedback.release;
 
   const handleOpenReleases = async () => {
     try {
       const result = await window.electronAPI.openReleasePage();
-      if (result?.success !== true) throw new Error('Could not open releases');
+      if (result.success) return;
     } catch {
-      setUpdateMessage('无法打开下载页面，请手动访问下方链接');
+      // Opening the browser can fail at the IPC boundary as well as in Main.
     }
+    setUpdateFeedback(feedback => ({ ...feedback, message: '无法打开下载页面，请手动访问下方链接' }));
   };
 
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true);
-    setUpdateMessage('');
-    setUpdateResult(null);
+    setUpdateFeedback({});
+    const failed = '检查更新失败，请检查网络后重试';
     try {
       const result = await window.electronAPI.checkForUpdates({ includePrerelease });
-      const normalized = normalizeUpdateResult(result, currentVersion);
-      setUpdateResult(normalized);
-
-      if (normalized.updateAvailable) {
-        setUpdateMessage(`发现新版本：${normalized.latestVersion}`);
+      if (result.error) {
+        setUpdateFeedback({ message: result.error.code === 'UPDATE_CHECK_RATE_LIMITED'
+          ? '检查更新失败：GitHub 请求已达限制，请稍后重试或打开下载页面。' : failed });
+      } else if (result.updateAvailable) {
+        setUpdateFeedback({ release: result });
       } else {
-        setUpdateMessage(`已是最新版本（${normalized.currentVersion}）`);
+        setUpdateFeedback({ message: `已是最新版本（${withVersionPrefix(result.currentVersion)}）` });
       }
-    } catch (error) {
-      setUpdateMessage(error instanceof Error && error.message === 'Update check rate limited'
-        ? '检查更新失败：GitHub 请求已达限制，请稍后重试或打开下载页面。'
-        : '检查更新失败，请检查网络后重试');
+    } catch {
+      setUpdateFeedback({ message: failed });
     } finally {
       setCheckingUpdates(false);
     }
@@ -453,15 +387,15 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                 打开下载页面
               </button>
             </div>
-            {updateMessage && <p role="status" className="form-help-text">{updateMessage}</p>}
-            {updateResult?.updateAvailable && (
+            {updateFeedback.message && <p role="status" className="form-help-text">{updateFeedback.message}</p>}
+            {updateResult && (
               <div className="update-result-card">
-                <div className="update-result-title">发现新版本：{updateResult.latestVersion}</div>
-                <div className="update-result-meta">当前版本：{updateResult.currentVersion}</div>
+                <div role="status" className="update-result-title">发现新版本：{withVersionPrefix(updateResult.latestVersion)}</div>
+                <div className="update-result-meta">当前版本：{withVersionPrefix(updateResult.currentVersion)}</div>
                 {updateResult.publishedAt && (
                   <div className="update-result-meta">发布时间：{updateResult.publishedAt}</div>
                 )}
-                {updateResult.notes && <p className="update-result-notes">{updateResult.notes}</p>}
+                {updateResult.releaseNotes && <p className="update-result-notes">{updateResult.releaseNotes}</p>}
                 <button className="btn-validate" onClick={handleOpenReleases}>打开下载页面</button>
               </div>
             )}
@@ -469,7 +403,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
             <div className="changelog-wrapper">
               <span className="form-label">更新日志</span>
               <ul className="changelog-list">
-                {[...changelogEntries].reverse().map((entry) => (
+                {versionInfo?.entries.slice().reverse().map((entry) => (
                   <li key={entry.version} className="changelog-item">
                     <span className="changelog-version">{entry.version}</span>
                     <span className="changelog-summary">{entry.summary}</span>

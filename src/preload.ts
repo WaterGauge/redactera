@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AppSettings } from './types/settings';
 import type { OperationProgress } from './types/processing';
+import type { UpdateCheckResult, VersionInfo } from './types/updates';
 import { PDF_IMPORT_ERRORS, PDF_IMPORT_LIMITS } from './types/fileImport';
 
 declare global {
@@ -15,11 +16,9 @@ declare global {
       importDroppedFile(file: File): Promise<string | null>;
       getSettings(includeCredentials?: boolean): Promise<AppSettings>;
       saveSettings(settings: AppSettings, includeCredentials?: boolean, requestCloudConsent?: boolean): Promise<{ success: boolean; cancelled?: boolean }>;
-      getAppVersion(): Promise<string>;
-      getChangelog(): Promise<{ currentVersion: string; entries: Array<{ version: string; publishedAt: string; summary: string }> }>;
-      checkForUpdates(options: { includePrerelease: boolean }): Promise<unknown>;
+      getVersionInfo(): Promise<VersionInfo>;
+      checkForUpdates(options: { includePrerelease: boolean }): Promise<UpdateCheckResult>;
       openReleasePage(): Promise<{ success: boolean }>;
-      openReleasesPage(): Promise<{ success: boolean }>;
       validateBaidu(keys: { apiKey: string; secretKey: string }): Promise<{ valid: boolean }>;
       onPythonCrashed(callback: (data: { code: number | null }) => void): () => void;
       copyFile(sourcePath: string, destPath: string): Promise<{ success: boolean }>;
@@ -93,36 +92,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('settings:save', settings, includeCredentials, requestCloudConsent);
   },
 
-  async getAppVersion(): Promise<string> {
-    try {
-      return await ipcRenderer.invoke('app:getVersion');
-    } catch {
-      return ipcRenderer.invoke('version:get');
-    }
+  getVersionInfo(): Promise<VersionInfo> {
+    return ipcRenderer.invoke('updates:getVersionInfo');
   },
 
-  getChangelog(): Promise<{ currentVersion: string; entries: Array<{ version: string; publishedAt: string; summary: string }> }> {
-    return ipcRenderer.invoke('updates:getChangelog');
+  checkForUpdates(options: { includePrerelease: boolean }): Promise<UpdateCheckResult> {
+    return ipcRenderer.invoke('updates:check', options);
   },
 
-  async checkForUpdates(options: { includePrerelease: boolean }): Promise<unknown> {
-    try {
-      return await ipcRenderer.invoke('app:checkForUpdates', options);
-    } catch {
-      return ipcRenderer.invoke('update:check', options);
-    }
-  },
-
-  async openReleasePage(): Promise<{ success: boolean }> {
-    try {
-      return await ipcRenderer.invoke('app:openReleasesPage');
-    } catch {
-      return ipcRenderer.invoke('update:openReleases');
-    }
-  },
-
-  openReleasesPage(): Promise<{ success: boolean }> {
-    return this.openReleasePage();
+  openReleasePage(): Promise<{ success: boolean }> {
+    return ipcRenderer.invoke('updates:openReleasePage');
   },
 
   validateBaidu(keys: { apiKey: string; secretKey: string }): Promise<{ valid: boolean }> {

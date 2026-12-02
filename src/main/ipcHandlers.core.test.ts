@@ -290,10 +290,9 @@ describe('registerIpcHandlers default update service', () => {
       ipcMain: ipcMain as any,
       app: { getVersion: vi.fn(() => '1.2.0'), getPath: vi.fn() } as any,
       shell: { openExternal: vi.fn().mockResolvedValue(undefined) } as any,
-      registerCoreHandlers: vi.fn(),
     } as any);
 
-    const changelog = await handlers.get('updates:getChangelog')?.({});
+    const changelog = await handlers.get('updates:getVersionInfo')?.({});
     expect(changelog.currentVersion).toBe('1.2.0');
     expect(changelog.entries.at(-1)?.version).toBe('v1.2.0');
 
@@ -368,7 +367,6 @@ describe('registerIpcHandlers default update service', () => {
       ipcMain: { handle: (channel: string, handler: IpcHandler) => handlers.set(channel, handler) } as any,
       app: { getVersion: () => installed } as any,
       shell: { openExternal: vi.fn() } as any,
-      registerCoreHandlers: vi.fn(),
     } as any);
     const result = await handlers.get('updates:check')?.({}, { includePrerelease });
     expect(result).toMatchObject({
@@ -391,10 +389,9 @@ describe('registerIpcHandlers default update service', () => {
       ipcMain: ipcMain as any,
       app: { getVersion: vi.fn(() => '1.2.0'), getPath: vi.fn() } as any,
       shell: { openExternal: vi.fn().mockRejectedValue(new Error('browser blocked https://synthetic:PRIVATE@proxy.invalid')) } as any,
-      registerCoreHandlers: vi.fn(),
     } as any);
 
-    const updateResult = await handlers.get('app:checkForUpdates')?.({}, { includePrerelease: false });
+    const updateResult = await handlers.get('updates:check')?.({}, { includePrerelease: false });
     expect(updateResult).toEqual({
       updateAvailable: false,
       currentVersion: '1.2.0',
@@ -405,7 +402,7 @@ describe('registerIpcHandlers default update service', () => {
       },
     });
 
-    const openResult = await handlers.get('app:openReleasesPage')?.({});
+    const openResult = await handlers.get('updates:openReleasePage')?.({});
     expect(openResult).toEqual({
       success: false,
       error: {

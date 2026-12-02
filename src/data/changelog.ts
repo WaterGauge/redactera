@@ -3,11 +3,7 @@
 import markdown from '../../CHANGELOG.md?raw';
 import pkg from '../../package.json';
 
-export interface ChangelogEntry {
-  version: string;
-  publishedAt: string;
-  summary: string;
-}
+import type { ChangelogEntry } from '../types/updates';
 
 const entries: ChangelogEntry[] = [];
 let current: ChangelogEntry | undefined;

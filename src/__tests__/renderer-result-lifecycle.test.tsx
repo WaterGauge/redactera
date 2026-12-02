@@ -140,13 +140,11 @@ function makeAPI() {
     onPythonCrashed: vi.fn<Window['electronAPI']['onPythonCrashed']>(),
     onProcessingProgress: vi.fn<Window['electronAPI']['onProcessingProgress']>().mockReturnValue(vi.fn()),
     cancelAction: vi.fn<Window['electronAPI']['cancelAction']>().mockResolvedValue({ confirmed: true }),
-    getAppVersion: vi.fn().mockResolvedValue('1.2.1-beta.3'),
-    getChangelog: vi.fn().mockResolvedValue({ currentVersion: '1.2.1-beta.3', entries: [] }),
+    getVersionInfo: vi.fn().mockResolvedValue({ currentVersion: '1.2.1-beta.3', entries: [] }),
     selectLogFolder: vi.fn().mockResolvedValue({ success: false }),
     validateBaidu: vi.fn().mockResolvedValue({ valid: true }),
     checkForUpdates: vi.fn().mockResolvedValue({ updateAvailable: false }),
     openReleasePage: vi.fn().mockResolvedValue({ success: true }),
-    openReleasesPage: vi.fn().mockResolvedValue({ success: true }),
     readPdfPreview: vi.fn(),
   };
   return api;

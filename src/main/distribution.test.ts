@@ -99,24 +99,20 @@ describe('distribution boundaries', () => {
       expect(first.cleanup()).toBe(true);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
-  it.each(['system-managed', undefined, 'unknown'])('blocks all legacy update aliases in mode %s', async authority => {
+  it.each(['system-managed', undefined, 'unknown'])('blocks application-managed updates in mode %s', async authority => {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock);
     const openExternal = vi.fn();
     const updateService = { getChangelog: vi.fn(() => []), checkForUpdates: vi.fn(), openReleasePage: vi.fn() };
     registerIpcHandlers({ ipcMain: { handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler) },
       app: { getVersion: () => '2.0.0' }, shell: { openExternal }, updateAuthority: authority, updateService,
-      registerCoreHandlers: vi.fn() } as unknown as Parameters<typeof registerIpcHandlers>[0]);
-    for (const key of ['updates:check', 'app:checkForUpdates', 'update:check']) {
-      expect(await handlers.get(key)?.({}, { includePrerelease: true, updateAuthority: 'github-manual' })).toMatchObject({
-        updateAvailable: false, error: { code: 'UPDATE_MANAGED_EXTERNALLY' },
-      });
-    }
-    for (const key of ['updates:openReleasePage', 'app:openReleasesPage', 'update:openReleases']) {
-      expect(await handlers.get(key)?.({})).toMatchObject({ success: false, error: { code: 'UPDATE_MANAGED_EXTERNALLY' } });
-    }
+    } as unknown as Parameters<typeof registerIpcHandlers>[0]);
+    expect(await handlers.get('updates:check')?.({}, { includePrerelease: true, updateAuthority: 'github-manual' })).toMatchObject({
+      updateAvailable: false, error: { code: 'UPDATE_MANAGED_EXTERNALLY' },
+    });
+    expect(await handlers.get('updates:openReleasePage')?.({})).toMatchObject({ success: false, error: { code: 'UPDATE_MANAGED_EXTERNALLY' } });
     expect(fetchMock).not.toHaveBeenCalled(); expect(openExternal).not.toHaveBeenCalled();
     expect(updateService.checkForUpdates).not.toHaveBeenCalled(); expect(updateService.openReleasePage).not.toHaveBeenCalled();
-    expect(await handlers.get('updates:getChangelog')?.({})).toEqual({ entries: [], currentVersion: '2.0.0' });
+    expect(await handlers.get('updates:getVersionInfo')?.({})).toEqual({ entries: [], currentVersion: '2.0.0' });
   });
 });

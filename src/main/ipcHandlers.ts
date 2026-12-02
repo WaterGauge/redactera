@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { App, BrowserWindow, Dialog, IpcMain, Shell, WebContents } from 'electron';
-import { changelogEntries, type ChangelogEntry } from '../data/changelog';
+import { changelogEntries } from '../data/changelog';
 import type { PathValidator, WriteTarget } from './pathValidator';
 import { type FileExportResult, captureWriteTarget, writeExportFile } from './fileExport';
 import type { FileSession } from './sessionFiles';
@@ -11,11 +11,10 @@ import type { PythonProcessManager } from './pythonProcessManager';
 import { diagnosticErrorKind } from './diagnostics';
 import { createDroppedPdfImporter, PdfImportLimitError } from './fileImport';
 import { BAIDU_OCR_ORIGIN, cloudOcrRecipient } from '../types/settings';
+import { RELEASES_PAGE_URL, RELEASES_REPOSITORY, type ChangelogEntry, type UpdateCheckResult, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 
-const GITHUB_REPO = 'WaterGauge/redactera';
-const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
-const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases`;
+const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${RELEASES_REPOSITORY}/releases`;
 const UPDATE_TIMEOUT_MS = 10000;
 const UPDATE_PAGE_SIZE = 100;
 const UPDATE_MAX_PAGES = 20;
@@ -40,7 +39,7 @@ function hasNextReleasePage(link: string | null, page: number): boolean {
     const url = new URL(match[1]);
     const path = url.pathname.toLowerCase();
     if (next || url.origin !== 'https://api.github.com' || url.username || url.password || url.hash ||
-        (path !== `/repos/${GITHUB_REPO.toLowerCase()}/releases` && !/^\/repositories\/\d+\/releases$/.test(path)) ||
+        (path !== `/repos/${RELEASES_REPOSITORY.toLowerCase()}/releases` && !/^\/repositories\/\d+\/releases$/.test(path)) ||
         url.searchParams.get('page') !== String(page + 1) ||
         (url.searchParams.has('per_page') && url.searchParams.get('per_page') !== String(UPDATE_PAGE_SIZE))) {
       throw new Error('GitHub Releases API returned invalid pagination');
@@ -68,25 +67,12 @@ interface LoggerLike {
 interface ReleaseRecord {
   tag_name?: string;
   name?: string;
-  body?: string;
-  html_url?: string;
-  published_at?: string;
+  body?: unknown;
+  html_url?: unknown;
+  published_at?: unknown;
   prerelease?: boolean;
   draft?: boolean;
 }
-
-interface UpdateInfo {
-  updateAvailable: boolean;
-  currentVersion: string;
-  latestVersion: string;
-  releaseNotes?: string;
-  publishedAt?: string;
-  url?: string;
-  prerelease?: boolean;
-}
-
-interface UpdateError { code: string; message: string }
-type UpdateCheckResult = UpdateInfo & ({ error?: undefined } | { updateAvailable: false; error: UpdateError });
 
 interface UpdateService {
   getChangelog(currentVersion: string): ChangelogEntry[];
@@ -122,7 +108,6 @@ interface UpdateIpcDependencies {
   shell: Pick<Shell, 'openExternal'>;
   updateAuthority: UpdateAuthority;
   updateService?: UpdateService;
-  registerCoreHandlers?: (dependencies: CoreIpcDependencies) => void;
 }
 
 export type RegisterIpcHandlersDependencies = CoreIpcDependencies & UpdateIpcDependencies;
@@ -214,7 +199,7 @@ function compareVersions(leftVersion: string, rightVersion: string): number {
     compareNumeric(left.patch, right.patch) || comparePrerelease(left.prerelease, right.prerelease);
 }
 
-function createStructuredError(code: string, message: string): UpdateError {
+function createStructuredError(code: string, message: string) {
   return { code, message };
 }
 
@@ -319,9 +304,9 @@ function createDefaultUpdateService(dependencies: {
           updateAvailable: true,
           currentVersion,
           latestVersion: normalizeVersion(newest.version),
-          releaseNotes: newest.release.body ?? '',
-          publishedAt: newest.release.published_at,
-          url: newest.release.html_url,
+          releaseNotes: typeof newest.release.body === 'string' ? newest.release.body : '',
+          publishedAt: typeof newest.release.published_at === 'string' ? newest.release.published_at : undefined,
+          url: typeof newest.release.html_url === 'string' ? newest.release.html_url : undefined,
           prerelease: Boolean(newest.release.prerelease || newest.parsed.prerelease.length),
         };
       } finally {
@@ -331,7 +316,7 @@ function createDefaultUpdateService(dependencies: {
     },
 
     async openReleasePage(): Promise<{ success: boolean }> {
-      await dependencies.shell.openExternal(GITHUB_RELEASES_URL);
+      await dependencies.shell.openExternal(RELEASES_PAGE_URL);
       return { success: true };
     },
   };
@@ -702,27 +687,18 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     shell,
     updateAuthority,
     updateService = createDefaultUpdateService({ shell }),
-    registerCoreHandlers: registerCoreHandlersOverride,
   } = dependencies;
 
   const currentVersion = app.getVersion();
 
-  if (registerCoreHandlersOverride) {
-    registerCoreHandlersOverride(dependencies);
-  } else {
-    registerCoreHandlers(dependencies);
-  }
+  registerCoreHandlers(dependencies);
 
-  const versionHandler = () => currentVersion;
-  ipcMain.handle('app:getVersion', versionHandler);
-  ipcMain.handle('version:get', versionHandler);
-
-  ipcMain.handle('updates:getChangelog', () => ({
+  ipcMain.handle('updates:getVersionInfo', (): VersionInfo => ({
     entries: updateService.getChangelog(currentVersion),
     currentVersion,
   }));
 
-  const checkHandler = async (
+  ipcMain.handle('updates:check', async (
     _event: unknown,
     options?: { includePrerelease?: boolean }
   ): Promise<UpdateCheckResult> => {
@@ -751,13 +727,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         ),
       };
     }
-  };
+  });
 
-  ipcMain.handle('updates:check', checkHandler);
-  ipcMain.handle('app:checkForUpdates', checkHandler);
-  ipcMain.handle('update:check', checkHandler);
-
-  const openReleasePageHandler = async (): Promise<{ success: boolean; error?: UpdateCheckResult['error'] }> => {
+  ipcMain.handle('updates:openReleasePage', async (): Promise<{ success: boolean; error?: UpdateCheckResult['error'] }> => {
     if (updateAuthority !== 'github-manual') {
       return { success: false, error: createStructuredError('UPDATE_MANAGED_EXTERNALLY', 'Updates are not managed by this application channel') };
     }
@@ -772,15 +744,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         ),
       };
     }
-  };
-
-  ipcMain.handle('updates:openReleasePage', openReleasePageHandler);
-  ipcMain.handle('app:openReleasesPage', openReleasePageHandler);
-  ipcMain.handle('update:openReleases', openReleasePageHandler);
+  });
 }
 
 export const updateConstants = {
-  GITHUB_RELEASES_URL,
+  GITHUB_RELEASES_URL: RELEASES_PAGE_URL,
   GITHUB_RELEASES_API_URL,
   UPDATE_TIMEOUT_MS,
 };

@@ -19,8 +19,7 @@ const mockElectronAPI = {
     baidu_api_key: '',
     baidu_secret_key: '',
   }),
-  getAppVersion: vi.fn().mockResolvedValue('1.2.1-beta.3'),
-  getChangelog: vi.fn().mockResolvedValue({
+  getVersionInfo: vi.fn().mockResolvedValue({
     currentVersion: '1.2.1-beta.3',
     entries: [
       { version: 'v1.0.0', publishedAt: '2026-02-27', summary: '首个正式发布版本' },
@@ -121,7 +120,7 @@ describe('SettingsModal', () => {
 
     expect(await screen.findByText('更新与版本')).toBeInTheDocument();
     expect(screen.getByText('当前版本')).toBeInTheDocument();
-    expect(mockElectronAPI.getChangelog).toHaveBeenCalled();
+    expect(mockElectronAPI.getVersionInfo).toHaveBeenCalled();
     expect(screen.getByText('v1.0.0')).toBeInTheDocument();
     expect(await screen.findByText('页隐 1.2.1-beta.3')).toBeInTheDocument();
     expect(screen.getByText('v1.2.1-beta.3')).toBeInTheDocument();

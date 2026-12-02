@@ -38,48 +38,30 @@ describe('IPC Integration', () => {
         }),
         openReleasePage: vi.fn().mockResolvedValue({ success: true }),
       },
-      registerCoreHandlers: vi.fn(),
     };
   });
 
-  it('registers version and update IPC handlers including legacy aliases', () => {
+  it('registers the core and update IPC handlers', () => {
     registerIpcHandlers({
       updateAuthority: 'github-manual',
       ipcMain: mockIpcMain as any,
       ...mockDependencies,
     });
 
-    expect(mockHandlers.has('app:getVersion')).toBe(true);
-    expect(mockHandlers.has('version:get')).toBe(true);
-    expect(mockHandlers.has('updates:getChangelog')).toBe(true);
+    expect(mockHandlers.has('pdf:process')).toBe(true);
+    expect(mockHandlers.has('updates:getVersionInfo')).toBe(true);
     expect(mockHandlers.has('updates:check')).toBe(true);
-    expect(mockHandlers.has('app:checkForUpdates')).toBe(true);
-    expect(mockHandlers.has('update:check')).toBe(true);
     expect(mockHandlers.has('updates:openReleasePage')).toBe(true);
-    expect(mockHandlers.has('app:openReleasesPage')).toBe(true);
-    expect(mockHandlers.has('update:openReleases')).toBe(true);
   });
 
-  it('returns the current app version', async () => {
+  it('returns the current version and local changelog together', async () => {
     registerIpcHandlers({
       updateAuthority: 'github-manual',
       ipcMain: mockIpcMain as any,
       ...mockDependencies,
     });
 
-    const result = await mockHandlers.get('app:getVersion')?.({});
-
-    expect(result).toBe('2.0.0');
-  });
-
-  it('returns the local changelog entries from v1.0.0 through the current version', async () => {
-    registerIpcHandlers({
-      updateAuthority: 'github-manual',
-      ipcMain: mockIpcMain as any,
-      ...mockDependencies,
-    });
-
-    const result = await mockHandlers.get('updates:getChangelog')?.({});
+    const result = await mockHandlers.get('updates:getVersionInfo')?.({});
 
     expect(result).toEqual({
       entries: changelogEntries,
