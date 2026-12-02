@@ -28,7 +28,7 @@ Windows可通过WSL调度原生node.exe和python.exe；先运行python3 scripts/
 
 双平台 CI 使用 `scripts/release-upstream.json` 中锁定的 Python 和 OpenSSL。运行 `node scripts/prepare-release-python.cjs` 可将同一归档解包到项目的 `.project-state/release-python` 目录。命令输出的 `executable` 可用于设置 `PDF_BUILD_PYTHON`，发行构建同时设置 `PDF_REQUIRE_RELEASE_RUNTIME=1`。后端自检记录实际冻结的 Python、OpenSSL、PDF 引擎及 OCR 版本。
 
-需要准备版本时，运行 `npm run set-version -- 2.1.0-beta.1` 同步项目与锁文件。`node scripts/release-version.cjs refs/tags/v2.1.0-beta.1` 核对版本一致性。正式分发按[版本与发布](../releases.md)执行。
+需要准备版本时，运行 `npm run set-version -- 2.1.1-rc.1`。命令调用 npm 同步项目与锁文件，保留手工创建标签的发行流程。命令中断后，先用 `git diff -- package.json package-lock.json` 核对两份文件，再重新运行版本设置。用 `node scripts/release-version.cjs refs/tags/v2.1.1-rc.1` 核对版本一致性。正式分发按[版本与发布](../releases.md)执行。
 
 Windows 原生后端使用系统的 Microsoft Visual C++ x64 运行库。如需安装，请使用 [Microsoft 提供的 x64 发行包](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
 
@@ -57,4 +57,4 @@ WiX 安装器构建后会重新提取 Setup.exe 中的 MSI 和 Microsoft Visual 
 
 桌面版继续使用原有应用身份、用户数据和系统加密凭据。当前未启用商店版：检测到 MSIX 或 MAS 包上下文时拒绝启动桌面业务，不得将其路由到旧版配置、会话清理或 GitHub 更新。未来商店版本需要先完成原生包身份与获批发行身份的匹配，核验 LocalState 实际位置、所有权及重解析点，再在 Electron ready 前配置独立数据路径。仅有包类型标志或字符串路径不能证明身份与隔离。
 
-`node --test scripts/trusted-update-policy.node-test.cjs` 可执行可信更新目标选择合同测试；Python 测试套件也在 Node 可用时运行同一测试。目标选择层仅接收未来经可信更新框架（TUF）刷新及校验的目标信息，限制 GitHub 渠道、Windows x64 与 macOS arm64、完整安装包、严格发行版本和预发行授权。逻辑目标路径不是已启用的网络下载地址。此模块不验证 TUF 签名，不选择生产密钥，不下载或运行安装包，也不替代现有手动检查更新。真正启用可信更新前必须完成正式依赖与许可证验证、信任根与角色密钥管理、元数据发布和防回滚状态持久化、网络与下载边界、安装前授权以及对应原生验收。
+桌面版检查 GitHub Releases，并由用户打开下载页手动安装。可信更新在后续版本接入，经签名验证的目标需匹配平台、架构和渠道，再按许可和实际成品验收。

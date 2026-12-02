@@ -31,7 +31,7 @@ function fixture() {
   const invoke = (script: string, value: string) =>
     spawnSync(process.execPath, [path.join(scriptDir, script), value], { cwd: root, encoding: 'utf8' });
   const read = () => [fs.readFileSync(packageFile, 'utf8'), fs.readFileSync(lockFile, 'utf8')];
-  return { root, scriptDir, invoke, read };
+  return { root, invoke, read };
 }
 
 describe('release version tools', () => {
@@ -77,37 +77,5 @@ describe('release version tools', () => {
     expect(f.read()).toEqual(mismatch);
     expect(f.invoke('set-version.js', '1.2.0').status).toBe(0);
     expect(f.invoke('release-version.cjs', 'refs/tags/v1.2.0').status).toBe(0);
-  });
-
-  it('leaves both version files intact when another writer holds the lock', () => {
-    const f = fixture();
-    const before = f.read();
-    const state = path.join(f.root, '.project-state');
-    fs.mkdirSync(state);
-    fs.writeFileSync(path.join(state, 'set-version.lock'), 'synthetic writer');
-    const result = f.invoke('set-version.js', '2.0.0');
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Another version update');
-    expect(f.read()).toEqual(before);
-  });
-
-  it('restores the lock file when writing the package manifest fails', () => {
-    const f = fixture();
-    const before = f.read();
-    const script = [
-      "const fs = require('node:fs'); const path = require('node:path');",
-      'const entry = process.argv[1]; const rename = fs.renameSync;',
-      'fs.renameSync = (from, to) => {',
-      "  if (path.basename(to) === 'package.json') throw Error('synthetic manifest write failure');",
-      '  return rename(from, to);',
-      '};',
-      "process.argv = [process.execPath, entry, '2.0.0'];",
-      'require(entry);',
-    ].join('\n');
-    const failed = spawnSync(process.execPath, ['-e', script, path.join(f.scriptDir, 'set-version.js')], { cwd: f.root, encoding: 'utf8' });
-    expect(failed.status).toBe(1);
-    expect(failed.stderr).toContain('synthetic manifest write failure');
-    expect(f.read()).toEqual(before);
-    expect(f.invoke('set-version.js', '2.0.0').status).toBe(0);
   });
 });

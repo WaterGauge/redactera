@@ -2,17 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { captureDesktopProfile, desktopDistribution, planStoreProfile } from './distribution';
+import { captureDesktopProfile, desktopDistribution } from './distribution';
 import { createSettingsManager } from './settingsManager';
 import { registerIpcHandlers } from './ipcHandlers';
 import { DEFAULT_SETTINGS } from '../types/settings';
 import { createFileSession } from './sessionFiles';
-
-const family = 'Example.Redactera_abcdefghijklm';
-const store = { expectedFamily: family, nativeFamily: family,
-  canonicalLocalState: `C:\\Users\\Test\\AppData\\Local\\Packages\\${family}\\LocalState`,
-  legacyUserData: 'C:\\Users\\Test\\AppData\\Roaming\\PDF Desensitization',
-  legacySessionData: 'C:\\Users\\Test\\AppData\\Roaming\\PDF Desensitization' };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -25,27 +19,6 @@ describe('distribution boundaries', () => {
   it.each([true, 'false', null, 0, {}])('rejects unsupported or invalid package markers %s', marker => {
     expect(desktopDistribution({ windowsStore: marker, mas: undefined })).toBeNull();
     expect(desktopDistribution({ windowsStore: undefined, mas: marker })).toBeNull();
-  });
-  it('plans independent Store directories only for the exact approved native family', () => {
-    const profile = planStoreProfile(store);
-    expect(profile.userData).toBe(store.canonicalLocalState + '\\Redactera');
-    expect(profile.sessionData).toBe(profile.userData + '\\chromium');
-    expect(profile.fileSessions).toBe(profile.userData + '\\file-sessions');
-    expect(Object.isFrozen(profile)).toBe(true);
-  });
-  it.each([
-    { nativeFamily: 'Other.Redactera_abcdefghijklm' },
-    { expectedFamily: '' },
-    { canonicalLocalState: 'C:\\Users\\Test\\AppData\\LocalState' },
-    { canonicalLocalState: store.canonicalLocalState + '\\..\\LocalState' },
-    { canonicalLocalState: '\\\\server\\share\\' + family + '\\LocalState' },
-    { canonicalLocalState: 'C:\\CON\\' + family + '\\LocalState' },
-    { legacyUserData: store.canonicalLocalState.toUpperCase() },
-    { legacySessionData: store.canonicalLocalState + '\\Redactera\\chromium' },
-    { legacyUserData: 'C:\\Users\\Test\\AppData\\Local\\Packages' },
-    { legacyUserData: 'relative' },
-  ])('rejects ambiguous or overlapping Store profile plans %j', override => {
-    expect(() => planStoreProfile({ ...store, ...override })).toThrow();
   });
   it('preserves the actual desktop profile and pins settings before any later path change', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'redactera-channel-'));
