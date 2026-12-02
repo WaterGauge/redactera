@@ -366,7 +366,7 @@ function validateProcessingRequest(request: unknown, validator: PathValidator): 
     forwarded.keywords = [...payload.keywords];
     forwarded.settings = payload.settings ?? {};
   } else if (action === 'export') {
-    if (payload.format !== 'pdf' && payload.format !== 'png' && payload.format !== 'png_zip') {
+    if (payload.format !== 'png_zip') {
       throw new Error('Unsupported export format');
     }
     forwarded.format = payload.format;
@@ -496,33 +496,17 @@ export function registerCoreHandlers({
       if (!isRecord(result)) throw new Error('Invalid PDF response');
 
       if (action === 'upload') return result;
-      if (action === 'export' && payload.format === 'pdf') {
-        if (typeof result.output_path !== 'string' ||
-            pathValidator.resolveUserPath(result.output_path) !== payload.file_path) {
-          throw new Error('Invalid PDF export response');
-        }
-        // PDF export without a target only echoes an existing grant.
-        return { ...result, output_path: payload.file_path };
-      }
-
-      const field = action === 'desensitize' ? 'output_path' : payload.format === 'png' ? 'output_files' : 'zip_path';
+      const field = action === 'desensitize' ? 'output_path' : 'zip_path';
       const output = result[field];
-      const candidates = field === 'output_files' ? output : [output];
-      if (!Array.isArray(candidates)) throw new Error('Invalid generated files');
+      if (typeof output !== 'string' || !path.isAbsolute(output) || output.includes('\0')) {
+        throw new Error('Invalid generated path');
+      }
       const tempRoot = await fsImpl.promises.realpath(temporaryRoot());
-      const verified = await Promise.all(candidates.map(async (candidate: unknown) => {
-        if (typeof candidate !== 'string' || !path.isAbsolute(candidate) || candidate.includes('\0')) {
-          throw new Error('Invalid generated path');
-        }
-        const resolved = await fsImpl.promises.realpath(candidate);
-        const info = await fsImpl.promises.lstat(candidate);
-        if (!info.isFile() || !pathValidator.isPathInsideDirectory(resolved, tempRoot)) {
-          throw new Error('Access denied: invalid generated file');
-        }
-        return resolved;
-      }));
-      // Validate the complete response before granting any path. Never scan
-      // arbitrary response keys or turn a failed batch into partial access.
+      const verified = await fsImpl.promises.realpath(output);
+      const info = await fsImpl.promises.lstat(output);
+      if (!info.isFile() || !pathValidator.isPathInsideDirectory(verified, tempRoot)) {
+        throw new Error('Access denied: invalid generated file');
+      }
       if (work.cancelled) throw new Error('Request cancelled');
       let retained = verified;
       if (session) {
@@ -531,21 +515,16 @@ export function registerCoreHandlers({
         retained = await trackWrite(async () => {
           const directory = await fsImpl.promises.mkdtemp(path.join(tempRoot, 'result-'));
           retainedDirectory = directory;
-          const copies: string[] = [];
-          const extension = field === 'output_path' ? '.pdf' : field === 'output_files' ? '.png' : '.zip';
-          for (const [index, file] of verified.entries()) {
-            const target = path.join(directory, `${index}${extension}`);
-            await fsImpl.promises.copyFile(file, target, fs.constants.COPYFILE_EXCL);
-            copies.push(target);
-          }
-          return copies;
+          const target = path.join(directory, field === 'output_path' ? '0.pdf' : '0.zip');
+          await fsImpl.promises.copyFile(verified, target, fs.constants.COPYFILE_EXCL);
+          return target;
         });
       }
       if (work.cancelled) throw new Error('Request cancelled');
-      retained.forEach(file => pathValidator.addAllowedPath(file));
+      pathValidator.addAllowedPath(retained);
       published = true;
       logger.log(`PDF action completed: ${action}`);
-      return { ...result, [field]: field === 'output_files' ? retained : retained[0] };
+      return { ...result, [field]: retained };
     } finally {
       if (retainedDirectory && !published) {
         try { await fsImpl.promises.rm(retainedDirectory, { recursive: true, force: true }); }

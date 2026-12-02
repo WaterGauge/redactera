@@ -1920,51 +1920,16 @@ class PDFProcessor:
                 raise ValueError(invalid)
             ids.add(identity)
 
-    def export(self, file_path: str, format_type: str, save_path: Optional[str] = None, dpi: int = 150) -> dict[str, Any]:
-        """Export a processed PDF in the requested format."""
+    def export(self, file_path: str, format_type: str, *, dpi: int = 150) -> dict[str, str]:
+        """Export each processed page as a PNG in a temporary ZIP."""
 
         report_progress('exporting', '正在生成导出文件...')
         if type(dpi) is not int or dpi not in ALLOWED_EXPORT_DPI:
             raise ValueError("dpi must be one of 150, 200, 300")
-        normalized_path = os.path.normpath(file_path)
-        normalized_save_path = os.path.normpath(save_path) if save_path else None
+        if format_type != "png_zip":
+            raise ValueError("Unsupported export format")
 
-        if format_type == "pdf":
-            if normalized_save_path:
-                shutil.copy2(normalized_path, normalized_save_path)
-                return {"output_path": normalized_save_path}
-            return {"output_path": normalized_path}
-        if format_type == "png":
-            return self._export_to_png(normalized_path, dpi=dpi)
-        if format_type == "png_zip":
-            return self._export_to_png_zip(normalized_path, dpi=dpi)
-        raise ValueError(f"Unsupported export format: {format_type}")
-
-    def _export_to_png(self, file_path: str, dpi: int = 150) -> dict[str, list[str]]:
-        """Export each page of a PDF to a temporary PNG file."""
-
-        normalized_path = os.path.normpath(file_path)
-        temp_dir = tempfile.mkdtemp()
-        self._temp_files.append(temp_dir)
-        output_files: list[str] = []
-
-        with fitz.open(normalized_path) as document:
-            for page_num in range(len(document)):
-                report_progress('exporting', f'正在渲染第{page_num + 1}/{len(document)}页', page_num, len(document))
-                page = document[page_num]
-                pix = page.get_pixmap(dpi=dpi)
-                output_file = os.path.join(temp_dir, f"page_{page_num + 1}.png")
-                pix.save(output_file)
-                output_files.append(output_file)
-                report_progress('exporting', f'已渲染{page_num + 1}/{len(document)}页', page_num + 1, len(document))
-
-        return {"output_files": output_files}
-
-    def _export_to_png_zip(self, file_path: str, dpi: int = 150) -> dict[str, str]:
-        """Export PNG pages and bundle them into a temporary ZIP archive."""
-
-        # Keep only one intermediate PNG at a time. The ordinary PNG export
-        # still returns a complete file list; ZIP export need not retain it.
+        # Keep only one intermediate PNG at a time.
         temp_dir = tempfile.mkdtemp()
         self._temp_files.append(temp_dir)
         png_file = os.path.join(temp_dir, "page.png")

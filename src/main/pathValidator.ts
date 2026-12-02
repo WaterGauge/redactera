@@ -1,8 +1,5 @@
 import path from 'path';
 
-const DEFAULT_DRAGGED_FILES_FOLDER = 'pdf-desensitization';
-const DEFAULT_DRAGGED_FILE_MAX_NAME_LENGTH = 128;
-
 export interface WriteTarget {
   readonly filePath: string;
   readonly realParent: string;
@@ -18,7 +15,6 @@ export interface PathValidator {
   isResolvedPathAllowed(resolvedPath: string | null): boolean;
   isPathInsideDirectory(filePath: string, directory: string): boolean;
   resolvePdfSafePathFromRequest(requestUrl: string): string | null;
-  sanitizeDraggedFileName(fileName: string): string;
   getDraggedFilesDirectory(tempRoot: string): string;
 }
 
@@ -56,47 +52,9 @@ export function resolvePdfSafePathFromRequest(requestUrl: string): string | null
   }
 }
 
-function normalizeDraggedSegment(segment: string): string {
-  return segment
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^A-Za-z0-9._-]+/g, '_')
-    .replace(/[._-]{2,}/g, '_')
-    .replace(/^[._-]+|[._-]+$/g, '');
-}
-
-export function sanitizeDraggedFileName(
-  fileName: string,
-  maxNameLength = DEFAULT_DRAGGED_FILE_MAX_NAME_LENGTH
-): string {
-  const normalized = typeof fileName === 'string' ? fileName.normalize('NFKC') : '';
-  const rawSegments = normalized
-    .replace(/[\\/]+/g, '/')
-    .split('/')
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
-
-  const rawLastSegment = rawSegments.pop() ?? 'dragged';
-  const safeSegments = rawSegments.map(normalizeDraggedSegment).filter(Boolean);
-  const normalizedLastSegment = rawLastSegment
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '');
-  const parsedLastSegment = path.posix.parse(normalizedLastSegment);
-  const stemParts = [...safeSegments, normalizeDraggedSegment(parsedLastSegment.name)].filter(Boolean);
-  const joinedStem = stemParts.join('_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
-  const maxStemLength = Math.max(1, maxNameLength - 4);
-  const trimmedStem = (joinedStem || 'dragged').slice(0, maxStemLength).replace(/^_+|_+$/g, '');
-  return `${trimmedStem || 'dragged'}.pdf`;
-}
-
-export function createPathValidator(options?: {
-  draggedFilesFolder?: string;
-  draggedFileMaxNameLength?: number;
-}): PathValidator {
+export function createPathValidator(): PathValidator {
   const allowedPaths = new Set<string>();
   let writeTarget: WriteTarget | null = null;
-  const draggedFilesFolder = options?.draggedFilesFolder ?? DEFAULT_DRAGGED_FILES_FOLDER;
-  const draggedFileMaxNameLength = options?.draggedFileMaxNameLength ?? DEFAULT_DRAGGED_FILE_MAX_NAME_LENGTH;
 
   const addAllowedPath = (filePath: string): string | null => {
     const resolvedPath = resolveUserPath(filePath);
@@ -130,11 +88,8 @@ export function createPathValidator(options?: {
     },
     isPathInsideDirectory,
     resolvePdfSafePathFromRequest,
-    sanitizeDraggedFileName(fileName: string): string {
-      return sanitizeDraggedFileName(fileName, draggedFileMaxNameLength);
-    },
     getDraggedFilesDirectory(tempRoot: string): string {
-      return path.resolve(tempRoot, draggedFilesFolder);
+      return path.resolve(tempRoot, 'pdf-desensitization');
     },
   };
 }

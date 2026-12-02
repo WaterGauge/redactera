@@ -508,22 +508,7 @@ class TestPDFProcessor:
 
         assert result["pages"] == [{"page_num": 1, "text": "Hello\n"}]
 
-    def test_export_pdf_copies_to_requested_path(self, tmp_path):
-        processor = PDFProcessor()
-        input_path = tmp_path / "source.pdf"
-        output_path = tmp_path / "copied.pdf"
-
-        doc = fitz.open()
-        doc.new_page()
-        doc.save(input_path)
-        doc.close()
-
-        result = processor.export(str(input_path), "pdf", str(output_path))
-
-        assert result == {"output_path": str(output_path)}
-        assert output_path.exists()
-
-    def test_export_to_png_and_png_zip_creates_outputs(self, tmp_path):
+    def test_export_creates_png_zip(self, tmp_path):
         processor = PDFProcessor()
         input_path = tmp_path / "pages.pdf"
 
@@ -532,12 +517,6 @@ class TestPDFProcessor:
         doc.new_page()
         doc.save(input_path)
         doc.close()
-
-        png_result = processor.export(str(input_path), "png")
-        assert len(png_result["output_files"]) == 2
-        for output_file in png_result["output_files"]:
-            assert output_file.endswith(".png")
-            assert os.path.exists(output_file)
 
         zip_result = processor.export(str(input_path), "png_zip")
         assert zip_result["zip_path"].endswith(".zip")

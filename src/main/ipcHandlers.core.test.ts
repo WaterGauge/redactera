@@ -52,7 +52,6 @@ function createHarness() {
       resolveUserPath: vi.fn((value: string) => value),
       isResolvedPathAllowed: vi.fn(() => true),
       getDraggedFilesDirectory: vi.fn((tempRoot: string) => `${tempRoot}/dragged`),
-      sanitizeDraggedFileName: vi.fn((name: string) => name),
       isPathInsideDirectory: vi.fn(() => true),
     },
     settingsManager,

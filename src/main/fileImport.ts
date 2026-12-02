@@ -99,8 +99,7 @@ export function createDroppedPdfImporter(options: {
       const realParent = await fsImpl.promises.realpath(parent);
       if (!options.pathValidator.isPathInsideDirectory(realParent, root)) throw new Error('Invalid import directory');
       directory = await fsImpl.promises.mkdtemp(path.join(realParent, 'import-'));
-      const destination = path.join(directory, options.pathValidator.sanitizeDraggedFileName(request.fileName));
-      if (!options.pathValidator.isPathInsideDirectory(destination, directory)) throw new Error('Invalid import destination');
+      const destination = path.join(directory, 'input.pdf');
       const target = await fsImpl.promises.open(destination, 'wx', 0o600);
       output = target;
       const write = async (bytes: Buffer, length: number, position: number) => {

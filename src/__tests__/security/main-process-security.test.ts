@@ -3,7 +3,6 @@ import { describe, it, expect } from 'vitest';
 import {
   createPathValidator,
   resolvePdfSafePathFromRequest,
-  sanitizeDraggedFileName,
 } from '../../main/pathValidator';
 import { getPythonRestartDelayMs } from '../../main/pythonProcessManager';
 
@@ -34,14 +33,6 @@ describe('Main process security helpers', () => {
 
     expect(validator.isPathInsideDirectory(allowedFile, baseDir)).toBe(true);
     expect(validator.isPathInsideDirectory(escapedFile, baseDir)).toBe(false);
-  });
-
-  it('sanitizes dragged file names with normalization and traversal prevention', () => {
-    const sanitized = sanitizeDraggedFileName('../e\u0301vil/..//report???..ＰＤＦ');
-
-    expect(sanitized).toBe('evil_report.pdf');
-    expect(sanitized).not.toContain('..');
-    expect(sanitized).not.toContain('/');
   });
 
   it('uses capped exponential backoff for python restarts', () => {

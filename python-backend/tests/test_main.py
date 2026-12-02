@@ -60,7 +60,7 @@ def test_handle_message_rejects_missing_required_fields(capsys):
 
 def test_handle_message_returns_success_for_export(monkeypatch, capsys):
     fake_processor = Mock()
-    fake_processor.export.return_value = {"output_path": "/tmp/output.pdf"}
+    fake_processor.export.return_value = {"zip_path": "/tmp/output.zip"}
     monkeypatch.setattr(main, "processor", fake_processor)
 
     main.handle_message(
@@ -68,8 +68,7 @@ def test_handle_message_returns_success_for_export(monkeypatch, capsys):
             "action": "export",
             "payload": {
                 "file_path": "/tmp/input.pdf",
-                "format": "pdf",
-                "save_path": "/tmp/output.pdf",
+                "format": "png_zip",
             },
             "requestId": "req-3",
         }
@@ -77,8 +76,8 @@ def test_handle_message_returns_success_for_export(monkeypatch, capsys):
 
     response = json.loads(capsys.readouterr().out.strip())
     assert response["success"] is True
-    assert response["data"] == {"output_path": "/tmp/output.pdf"}
-    fake_processor.export.assert_called_once_with("/tmp/input.pdf", "pdf", "/tmp/output.pdf", dpi=150)
+    assert response["data"] == {"zip_path": "/tmp/output.zip"}
+    fake_processor.export.assert_called_once_with("/tmp/input.pdf", "png_zip", dpi=150)
 
 
 def test_handle_message_returns_success_for_desensitize(monkeypatch, capsys):

@@ -209,7 +209,6 @@ def handle_message(message: Mapping[str, Any]) -> None:
             result = processor.export(
                 str(payload['file_path']),
                 str(payload['format']),
-                str(payload['save_path']) if payload.get('save_path') else None,
                 dpi=payload.get('dpi', 150),
             )
         else:
