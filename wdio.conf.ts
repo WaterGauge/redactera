@@ -99,6 +99,8 @@ export const config: WebdriverIO.Config = {
       const reader = await browser.$('dialog[aria-labelledby="legal-title"]');
       await reader.waitForDisplayed();
       assert.equal(await reader.getAttribute('lang'), 'en');
+      await browser.waitUntil(() => browser.execute(() => document.querySelector('dialog[aria-labelledby="legal-title"]')
+        ?.getAnimations().every(animation => animation.playState === 'finished') ?? false));
       await browser.saveScreenshot(path.join(run, 'legal-privacy-en.png'));
       await (await reader.$('select')).selectByAttribute('value', 'zh-Hans');
       await (await browser.$('[aria-label="关闭法律文件"]')).click();

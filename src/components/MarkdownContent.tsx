@@ -19,7 +19,7 @@ export function MarkdownContent({ markdown, language = 'zh-Hans' }: {
 
   return <div className="markdown-content" lang={language}>
     <Markdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkGfm]} components={{
-      a: ({ href, children }) => href
+      a: ({ href, children }) => href?.startsWith('https://')
         ? <button type="button" className="btn-link-inline" role="link" onClick={() => void openLink(href)}>{children}</button>
         : <>{children}</>,
       table: ({ children }) => <div className="markdown-table" tabIndex={0}><table>{children}</table></div>,
