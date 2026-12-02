@@ -39,7 +39,7 @@ void app.whenReady().then(() => {
     return raw;
   };
   try {
-    verifyElectronRuntime(process.versions);
+    verifyElectronRuntime(process.versions, owner.electronRuntime);
     report.encryptionAvailable = safeStorage.isEncryptionAvailable();
     assert(report.encryptionAvailable);
     if (phase === 'save') {

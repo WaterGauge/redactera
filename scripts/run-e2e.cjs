@@ -4,6 +4,7 @@ const cp = require('node:child_process');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const build = require('../e2e/support/build.cjs');
+const electronVersions = require('./electron-versions.cjs');
 const { sourceSnapshot, directorySnapshot } = require('../e2e/support/evidence.cjs');
 
 const root = path.resolve(__dirname, '..');
@@ -69,7 +70,8 @@ function execute(command, args, options = {}) {
   const manifest = JSON.parse(fs.readFileSync(path.join(run, 'fixtures', 'manifest.json'), 'utf8'));
   const pkg = require('../package.json');
   fs.writeFileSync(path.join(run, 'run.json'), JSON.stringify({ runId, mode: appBinary ? 'packaged-e2e-main' : 'source-production-main', platform: process.platform,
-    arch: process.arch, version: pkg.version, node: process.version, fixtureManifest: manifest, suppliedFixtures: Boolean(suppliedFixtures), negativeControl, suite }, null, 2));
+    arch: process.arch, version: pkg.version, node: process.version, electronRuntime: electronVersions(),
+    fixtureManifest: manifest, suppliedFixtures: Boolean(suppliedFixtures), negativeControl, suite }, null, 2));
   if (appBinary) {
     const output = process.platform === 'darwin' ? path.resolve(path.dirname(appBinary), '../../..') : path.dirname(appBinary);
     const evidence = await require('./backend-contract.cjs').verifyPackage(root, output, process.platform, process.arch, 'e2e', false);

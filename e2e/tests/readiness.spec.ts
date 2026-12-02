@@ -36,7 +36,8 @@ describe('Native startup and preview observations', () => {
     } else if (runtime.platform === 'win32') {
       expect(runtime.menuLabels).toBeNull();
     }
-    verifyElectronRuntime(runtime);
+    const { electronRuntime } = JSON.parse(fs.readFileSync(path.join(run, 'run.json'), 'utf8'));
+    verifyElectronRuntime(runtime, electronRuntime);
     fs.writeFileSync(path.join(run, 'runtime-versions.json'), JSON.stringify(runtime, null, 2));
     if (runtime.packaged) expect(runtime.appName).toBe(pkg.productName);
     expect(await browser.execute(() => typeof window.require)).toBe('undefined');
