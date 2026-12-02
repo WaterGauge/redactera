@@ -4,7 +4,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 import math
 import time
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional, overload
 
 ProgressSink = Callable[[dict[str, Any]], None]
 
@@ -44,19 +44,20 @@ def check_deadline() -> None:
         raise TimeoutError('Request deadline exceeded')
 
 
-def request_timeout(default: float) -> float:
+@overload
+def request_timeout(default: float) -> float: ...
+
+@overload
+def request_timeout() -> float | None: ...
+
+def request_timeout(default: float | None = None) -> float | None:
     request = _current.get()
     if request and request.deadline is not None:
         remaining = request.deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError('Request deadline exceeded')
-        return min(default, remaining)
+        return remaining if default is None else min(default, remaining)
     return default
-
-
-def has_deadline() -> bool:
-    request = _current.get()
-    return request is not None and request.deadline is not None
 
 
 def wait_for(seconds: float) -> None:

@@ -157,12 +157,12 @@ class TestPDFProcessor:
             search_map={"ABCD": [fitz.Rect(10, 10, 60, 20)], "1234": [fitz.Rect(10, 30, 50, 40)]},
         )
 
-        rects, warning = processor._search_cross_line(page, "ABCD1234")
+        rects, warnings = processor._find_text_rects(page, "ABCD1234", normalize_settings({}))
 
         assert len(rects) == 1
-        assert rects[0].y0 == pytest.approx(10.0)
-        assert rects[0].y1 == pytest.approx(40.0)
-        assert warning is not None
+        assert rects[0].y0 == pytest.approx(8.0)
+        assert rects[0].y1 == pytest.approx(42.0)
+        warning, = warnings
         assert warning["keyword"] == "ABCD1234"
         assert warning["lines"] == ["ABCD", "1234"]
 
@@ -185,12 +185,12 @@ class TestPDFProcessor:
             search_map={"ABC": [first_abc, second_abc], "123": [first_123, second_123]},
         )
 
-        rects, _ = processor._search_cross_line(page, "ABC123")
+        matches = processor._search_text_stream(page, "ABC123")
 
-        assert len(rects) == 2
-        assert rects[0].y0 == pytest.approx(10.0)
-        assert rects[1].y0 == pytest.approx(110.0)
-        assert rects[1].y1 == pytest.approx(140.0)
+        assert len(matches) == 2
+        assert matches[0].rect.y0 == pytest.approx(10.0)
+        assert matches[1].rect.y0 == pytest.approx(110.0)
+        assert matches[1].rect.y1 == pytest.approx(140.0)
 
     def test_find_rects_for_keyword_matches_ocr_across_tokens(self):
         """OCR 模式下应支持跨 token 匹配关键词"""
@@ -200,12 +200,13 @@ class TestPDFProcessor:
             ("CD", 40, 10, 20, 10),
         ]
 
-        rects = processor._find_rects_for_keyword(
+        rects, _ = processor._find_ocr_rects_with_warnings(
             tokens=tokens,
             keyword="ABCD",
+            page_width=200,
             page_height=200,
             scale_to_pdf=1.0,
-            settings=None,
+            settings=normalize_settings({}),
         )
 
         assert len(rects) == 1
@@ -482,8 +483,8 @@ class TestPDFProcessor:
         with fitz.open(str(input_path)) as source_doc:
             source_page = source_doc[0]
             assert len(source_page.search_for(keyword)) == 1
-            cross_line_rects, _ = processor._search_cross_line(source_page, keyword)
-            assert len(cross_line_rects) >= 2
+            matches = processor._search_text_stream(source_page, keyword)
+            assert len(matches) >= 2
 
         result = processor.desensitize(str(input_path), [keyword], settings={})
         output_path = result["output_path"]
@@ -491,8 +492,7 @@ class TestPDFProcessor:
         with fitz.open(output_path) as output_doc:
             output_page = output_doc[0]
             assert len(output_page.search_for(keyword)) == 0
-            cross_line_rects, _ = processor._search_cross_line(output_page, keyword)
-            assert len(cross_line_rects) == 0
+            assert not processor._search_text_stream(output_page, keyword)
 
     def test_extract_text_returns_page_text(self, tmp_path):
         processor = PDFProcessor()

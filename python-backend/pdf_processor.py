@@ -23,7 +23,7 @@ import requests
 from fontTools.cffLib import CFFFontSet
 from fontTools.ttLib import TTFont
 
-from request_context import check_deadline, has_deadline, report_progress, request_timeout, wait_for
+from request_context import check_deadline, report_progress, request_timeout, wait_for
 from diagnostics import log_event
 from local_ocr import read_ocr_data
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
@@ -255,7 +255,7 @@ class PDFProcessor:
         if png is None:
             png = page.get_pixmap(dpi=dpi).tobytes("png")
         check_deadline()
-        data = read_ocr_data(png, lang, timeout=request_timeout(15 * 60) if has_deadline() else None)
+        data = read_ocr_data(png, lang, timeout=request_timeout())
 
         tokens: list[dict[str, Any]] = []
         low_score_text: list[str] = []
@@ -714,22 +714,6 @@ class PDFProcessor:
             line_text_by_id[line_id] = " ".join(parts).strip()
 
         return "".join(stream_chars), char_meta, line_rects, block_rects, line_text_by_id
-
-    def _search_cross_line(self, page: Any, keyword: str) -> tuple[list[fitz.Rect], Optional[WarningDict]]:
-        """Search for cross-line text matches and return match rectangles plus one warning."""
-
-        matches = self._search_text_stream(page, keyword, approximate=False)
-        rects: list[fitz.Rect] = []
-        warning: Optional[WarningDict] = None
-        for match in matches:
-            self._append_unique_rect(rects, fitz.Rect(match.rect))
-            if warning is None and len(match.line_ids) > 1:
-                _, _, _, _, line_text_by_id = self._build_page_char_stream(page)
-                lines = [line_text_by_id.get(line_id, "").strip() for line_id in match.line_ids]
-                lines = [line for line in lines if line]
-                warning = _cross_line_warning(keyword, lines,
-                    f'关键词"{keyword}"跨越{len(lines)}行，已按当前范围打码，请复核各行及其间区域。')
-        return rects, warning
 
     def _search_text_stream(
         self,
@@ -1286,27 +1270,6 @@ class PDFProcessor:
                 )
 
         return rects, warnings
-
-    def _find_rects_for_keyword(
-        self,
-        tokens: Sequence[OcrTokenLike],
-        keyword: str,
-        page_height: float,
-        scale_to_pdf: float,
-        settings: Optional[RedactionSettings] = None,
-    ) -> list[fitz.Rect]:
-        """Backward-compatible OCR match helper used by existing tests."""
-
-        normalized_settings = settings or normalize_settings({})
-        rects, _ = self._find_ocr_rects_with_warnings(
-            tokens=tokens,
-            keyword=keyword,
-            page_height=page_height,
-            page_width=1_000_000,
-            scale_to_pdf=scale_to_pdf,
-            settings=normalized_settings,
-        )
-        return rects
 
     def extract_text(self, file_path: str) -> dict[str, list[dict[str, Any]]]:
         """Extract text for every page of a PDF."""
