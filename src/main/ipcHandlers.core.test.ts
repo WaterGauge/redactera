@@ -25,7 +25,6 @@ function createHarness() {
 
   const settingsState = createValidSettings();
   const settingsManager = {
-    getSettingsPath: vi.fn(() => '/tmp/userData/settings.json'),
     readSettings: vi.fn(() => settingsState),
     readPreferences: vi.fn(() => settingsState),
     writeSettings: vi.fn(),

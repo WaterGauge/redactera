@@ -22,7 +22,6 @@ interface SettingsManagerDependencies {
 }
 
 export interface SettingsManager {
-  getSettingsPath(): string;
   readPreferences(): AppSettings;
   readSettings(): AppSettings;
   readProcessingOcr(requested: OcrRequest): ProcessingOcr;
@@ -311,7 +310,6 @@ export function createSettingsManager({
     });
 
   return {
-    getSettingsPath,
     readPreferences,
     readSettings,
     readProcessingOcr,

@@ -23,7 +23,7 @@ void app.whenReady().then(() => {
   const manager = createSettingsManager({ app, safeStorage });
   const fields = ['paddle_token', 'baidu_api_key', 'baidu_secret_key'] as const;
   const dummy = Object.fromEntries(fields.map(key => [key, 'synthetic-' + createHash('sha256').update(owner.runId + key).digest('hex')]));
-  const file = manager.getSettingsPath();
+  const file = path.join(profile, 'settings.json');
   const report: Record<string, unknown> = { phase, realSafeStorage: true, realFileSystem: true,
     electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome,
     platform: process.platform, arch: process.arch, verified: false };

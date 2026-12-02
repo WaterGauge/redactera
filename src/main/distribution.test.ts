@@ -60,7 +60,6 @@ describe('distribution boundaries', () => {
       const manager = createSettingsManager({ app, safeStorage, profileDirectory: profile.userData });
       const preferences = manager.readPreferences();
       manager.writePreferences({ ...preferences, export_dpi: 300 });
-      expect(manager.getSettingsPath()).toBe(path.join(legacy, 'settings.json'));
       expect(fs.existsSync(path.join(legacy, 'settings.json'))).toBe(true);
       expect(fs.readdirSync(other)).toEqual([]);
       expect(app.getPath).not.toHaveBeenCalled();
@@ -80,13 +79,14 @@ describe('distribution boundaries', () => {
       const one = createSettingsManager({ app, safeStorage, platform: 'win32', profileDirectory: legacy });
       const two = createSettingsManager({ app, safeStorage, platform: 'win32', profileDirectory: other });
       one.writeSettings({ ...one.readSettings(), paddle_token: 'synthetic-test-token' });
-      const saved = fs.readFileSync(one.getSettingsPath(), 'utf8');
+      const settingsFile = path.join(legacy, 'settings.json');
+      const saved = fs.readFileSync(settingsFile, 'utf8');
       expect(saved).not.toContain('synthetic-test-token');
       expect(two.readSettings().paddle_token).toBe('');
       expect(safeStorage.decryptString).not.toHaveBeenCalled();
       expect(one.readSettings().paddle_token).toBe('synthetic-test-token');
       two.writePreferences({ ...two.readPreferences(), export_dpi: 300 });
-      expect(fs.readFileSync(one.getSettingsPath(), 'utf8')).toBe(saved);
+      expect(fs.readFileSync(settingsFile, 'utf8')).toBe(saved);
       expect(() => createSettingsManager({ app, safeStorage, profileDirectory: 'relative' })).toThrow();
       const first = createFileSession({ baseDirectory: path.join(legacy, 'file-sessions'), platform: 'linux' });
       const second = createFileSession({ baseDirectory: path.join(other, 'file-sessions'), platform: 'linux' });
