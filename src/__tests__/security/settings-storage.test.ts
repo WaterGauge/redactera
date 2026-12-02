@@ -73,13 +73,17 @@ describe('real settings manager credential boundary', () => {
   it('records only the current legal revisions without changing credentials or granting cloud access', () => {
     const initial = { ...encrypted(), ocr_mode: 'paddle', paddle_api_url: 'https://ocr.example.com' };
     const h = harness(initial, false);
-    expect(h.manager.hasLegalAcknowledgement()).toBe(false);
-    expect(h.manager.acknowledgeLegalDocuments()).toBe(true);
-    expect(h.stored).toEqual({ ...initial, _legal_notice: LEGAL_DOCUMENT_REVISIONS });
-    expect(h.manager.hasLegalAcknowledgement()).toBe(true);
+    const preferences = h.manager.readPreferences();
+    expect(h.manager.readLegalStatus().acknowledged).toBe(false);
+    expect(h.manager.acknowledgeLegalDocuments('en')).toBe(true);
+    expect(h.stored).toEqual({ ...initial, ui_language: 'en', _legal_notice: LEGAL_DOCUMENT_REVISIONS });
+    expect(h.manager.readLegalStatus()).toEqual({ acknowledged: true, languagePreference: 'en' });
     expect(h.manager.readProcessingOcr({ ocr_mode: 'paddle', paddle_api_url: initial.paddle_api_url })).toEqual({ ocr_mode: 'local' });
-    h.manager.writePreferences({ ...h.manager.readPreferences(), export_dpi: 200 });
-    expect(h.manager.hasLegalAcknowledgement()).toBe(true);
+    h.manager.writePreferences({ ...preferences, export_dpi: 200 });
+    expect(h.manager.readLegalStatus()).toEqual({ acknowledged: true, languagePreference: 'en' });
+    expect(h.manager.saveLegalLanguagePreference('system')).toBe(true);
+    expect(h.manager.readLegalStatus()).toEqual({ acknowledged: true, languagePreference: 'system' });
+    expect(h.stored).not.toHaveProperty('ui_language');
     expect(h.stored.paddle_token).toBe(initial.paddle_token);
     expect(h.safeStorage.isEncryptionAvailable).not.toHaveBeenCalled();
     expect(h.safeStorage.decryptString).not.toHaveBeenCalled();
@@ -87,19 +91,19 @@ describe('real settings manager credential boundary', () => {
 
   it.each(['terms', 'privacy'] as const)('requires acknowledgement again after a change to %s', document => {
     const h = harness({ _legal_notice: { ...LEGAL_DOCUMENT_REVISIONS, [document]: LEGAL_DOCUMENT_REVISIONS[document] - 1 } });
-    expect(h.manager.hasLegalAcknowledgement()).toBe(false);
-    expect(h.manager.acknowledgeLegalDocuments()).toBe(true);
-    expect(h.manager.hasLegalAcknowledgement()).toBe(true);
+    expect(h.manager.readLegalStatus().acknowledged).toBe(false);
+    expect(h.manager.acknowledgeLegalDocuments('system')).toBe(true);
+    expect(h.manager.readLegalStatus().acknowledged).toBe(true);
     h.files.delete(location);
-    expect(h.manager.hasLegalAcknowledgement()).toBe(false);
+    expect(h.manager.readLegalStatus().acknowledged).toBe(false);
   });
 
   it('leaves the original settings and unconfirmed state intact when confirmation cannot be saved', () => {
     const h = harness(encrypted());
     const original = h.raw;
     h.state.renameError = true;
-    expect(h.manager.acknowledgeLegalDocuments()).toBe(false);
-    expect(h.manager.hasLegalAcknowledgement()).toBe(false);
+    expect(h.manager.acknowledgeLegalDocuments('system')).toBe(false);
+    expect(h.manager.readLegalStatus().acknowledged).toBe(false);
     expect([...h.files.values()]).toEqual([original]);
   });
 

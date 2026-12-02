@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { LegalDocumentDialog, LegalLanguageSelect, legalDocumentTitles, type LegalDocument, type LegalLanguage } from './LegalDocuments';
+import { LegalDocumentDialog, LegalLanguagePreferenceSelect, legalDocumentTitles, type LegalDocument } from './LegalDocuments';
 import { ModalDialog } from './ModalDialog';
+import { systemLegalLanguage, type LegalStartupState } from '../types/legal';
 
 const copy = {
-  zh: {
+  'zh-Hans': {
     title: '使用条款与隐私说明',
     riskIntro: '页隐按照您选定的脱敏范围移除文档中的敏感内容。',
     riskReview: '请在使用或公开脱敏结果前进行最终复核，确保处理结果符合您的实际保密要求。',
@@ -30,21 +31,22 @@ const copy = {
 };
 
 export function LegalStartup({ children }: { children: (startupStatus?: string) => React.ReactNode }) {
-  const [acknowledged, setAcknowledged] = useState<boolean>();
+  const [startup, setStartup] = useState<LegalStartupState>();
   const [startupStatus, setStartupStatus] = useState<string>();
-  const [language, setLanguage] = useState<LegalLanguage>(() => navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en');
   const [document, setDocument] = useState<LegalDocument | null>(null);
   const [checked, setChecked] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [failed, setFailed] = useState(false);
-  const text = copy[language];
-
   useEffect(() => {
-    window.electronAPI.hasLegalAcknowledgement().then(setAcknowledged, () => setAcknowledged(false));
+    window.electronAPI.getLegalState().then(setStartup, () => setStartup({ acknowledged: false,
+      languagePreference: 'system', systemLanguage: systemLegalLanguage(navigator.languages) }));
   }, []);
 
-  if (acknowledged === undefined) return null;
-  if (acknowledged) return children(startupStatus);
+  if (!startup) return null;
+  if (startup.acknowledged) return children(startupStatus);
+  const preference = startup.languagePreference;
+  const language = preference === 'system' ? startup.systemLanguage : preference;
+  const text = copy[language];
 
   const exit = () => {
     if (!confirming) void window.electronAPI.exitBeforeLegalAcknowledgement();
@@ -53,9 +55,9 @@ export function LegalStartup({ children }: { children: (startupStatus?: string) 
     setConfirming(true);
     setFailed(false);
     try {
-      const saved = await window.electronAPI.acknowledgeLegalDocuments();
+      const saved = await window.electronAPI.acknowledgeLegalDocuments(preference);
       if (!saved) setStartupStatus(text.saveNotice);
-      setAcknowledged(true);
+      setStartup({ ...startup, acknowledged: true });
     } catch {
       setFailed(true);
       setConfirming(false);
@@ -64,12 +66,13 @@ export function LegalStartup({ children }: { children: (startupStatus?: string) 
 
   return <>
     <ModalDialog className="drawer legal-startup" labelledBy="legal-startup-title" describedBy="legal-risk"
-      lang={language === 'zh' ? 'zh-CN' : 'en'} onDismiss={exit}>
+      lang={language} onDismiss={exit}>
       <div className="drawer-header">
         <h1 id="legal-startup-title" className="drawer-title">{text.title}</h1>
       </div>
       <div className="drawer-body legal-startup-body">
-        <LegalLanguageSelect language={language} onChange={setLanguage} />
+        <LegalLanguagePreferenceSelect preference={preference} disabled={confirming}
+          onChange={languagePreference => setStartup({ ...startup, languagePreference })} />
         <p id="legal-risk">{text.riskIntro}<strong>{text.riskReview}</strong>{text.riskTerms}</p>
         <div className="legal-startup-documents">
           <button type="button" className="btn-drawer-cancel" onClick={() => setDocument('terms')}>{legalDocumentTitles[language].terms}</button>
@@ -88,6 +91,6 @@ export function LegalStartup({ children }: { children: (startupStatus?: string) 
           onClick={() => void confirm()}>{text.continue}</button>
       </div>
     </ModalDialog>
-    {document && <LegalDocumentDialog kind={document} language={language} onLanguageChange={setLanguage} onClose={() => setDocument(null)} />}
+    {document && <LegalDocumentDialog kind={document} defaultLanguage={language} onClose={() => setDocument(null)} />}
   </>;
 }

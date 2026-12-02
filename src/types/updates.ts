@@ -4,7 +4,7 @@ export const RELEASES_PAGE_URL = `https://github.com/${RELEASES_REPOSITORY}/rele
 export interface ChangelogEntry {
   version: string;
   publishedAt: string;
-  summary: string;
+  markdown: string;
 }
 
 export interface VersionInfo {

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AppSettings } from './types/settings';
 import type { OperationProgress } from './types/processing';
 import type { UpdateCheckResult, VersionInfo } from './types/updates';
+import type { LegalLanguagePreference, LegalStartupState } from './types/legal';
 import { PDF_IMPORT_ERRORS, PDF_IMPORT_LIMITS } from './types/fileImport';
 
 declare global {
@@ -14,8 +15,10 @@ declare global {
       onProcessingProgress(callback: (data: OperationProgress) => void): () => void;
       readPdfPreview(filePath: string): Promise<Uint8Array>;
       importDroppedFile(file: File): Promise<string | null>;
-      hasLegalAcknowledgement(): Promise<boolean>;
-      acknowledgeLegalDocuments(): Promise<boolean>;
+      getLegalState(): Promise<LegalStartupState>;
+      acknowledgeLegalDocuments(preference: LegalLanguagePreference): Promise<boolean>;
+      saveLegalLanguagePreference(preference: LegalLanguagePreference): Promise<boolean>;
+      openDocumentLink(href: string): Promise<boolean>;
       exitBeforeLegalAcknowledgement(): Promise<void>;
       getSettings(includeCredentials?: boolean): Promise<AppSettings>;
       saveSettings(settings: AppSettings, includeCredentials?: boolean, requestCloudConsent?: boolean): Promise<{ success: boolean; cancelled?: boolean }>;
@@ -87,12 +90,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     } finally { pendingDroppedImports -= 1; }
   },
 
-  hasLegalAcknowledgement(): Promise<boolean> {
-    return ipcRenderer.invoke('legal:acknowledged');
+  getLegalState(): Promise<LegalStartupState> {
+    return ipcRenderer.invoke('legal:state');
   },
 
-  acknowledgeLegalDocuments(): Promise<boolean> {
-    return ipcRenderer.invoke('legal:acknowledge');
+  acknowledgeLegalDocuments(preference: LegalLanguagePreference): Promise<boolean> {
+    return ipcRenderer.invoke('legal:acknowledge', preference);
+  },
+
+  saveLegalLanguagePreference(preference: LegalLanguagePreference): Promise<boolean> {
+    return ipcRenderer.invoke('legal:saveLanguage', preference);
+  },
+
+  openDocumentLink(href: string): Promise<boolean> {
+    return ipcRenderer.invoke('documents:openLink', href);
   },
 
   exitBeforeLegalAcknowledgement(): Promise<void> {

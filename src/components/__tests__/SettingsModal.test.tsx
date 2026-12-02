@@ -22,8 +22,8 @@ const mockElectronAPI = {
   getVersionInfo: vi.fn().mockResolvedValue({
     currentVersion: '1.2.1-beta.3',
     entries: [
-      { version: 'v1.0.0', publishedAt: '2026-02-27', summary: '首个正式发布版本' },
-      { version: 'v1.2.1-beta.3', publishedAt: '2026-04-01', summary: '新增更新与版本模块、五档打码范围，并收敛 CI 到 macOS / Windows。' },
+      { version: 'v1.0.0', publishedAt: '2026-02-27', markdown: '首个正式发布版本' },
+      { version: 'v1.2.1-beta.3', publishedAt: '2026-04-01', markdown: '新增更新与版本模块、五档打码范围，并收敛 CI 到 macOS / Windows。' },
     ],
   }),
   checkForUpdates: vi.fn().mockResolvedValue({
@@ -32,6 +32,8 @@ const mockElectronAPI = {
     latestVersion: '1.2.1-beta.3',
   }),
   openReleasePage: vi.fn().mockResolvedValue({ success: true }),
+  getLegalState: vi.fn().mockResolvedValue({ acknowledged: true, languagePreference: 'system', systemLanguage: 'zh-Hans' }),
+  saveLegalLanguagePreference: vi.fn().mockResolvedValue(true),
   saveSettings: vi.fn().mockResolvedValue({ success: true }),
   selectLogFolder: vi.fn().mockResolvedValue({ success: false }),
   validateBaidu: vi.fn().mockResolvedValue({ valid: true }),
@@ -121,9 +123,9 @@ describe('SettingsModal', () => {
     expect(await screen.findByText('更新与版本')).toBeInTheDocument();
     expect(screen.getByText('当前版本')).toBeInTheDocument();
     expect(mockElectronAPI.getVersionInfo).toHaveBeenCalled();
-    expect(screen.getByText('v1.0.0')).toBeInTheDocument();
+    expect(screen.getByText(/^v1\.0\.0/).closest('details')).not.toHaveAttribute('open');
     expect(await screen.findByText('页隐 1.2.1-beta.3')).toBeInTheDocument();
-    expect(screen.getByText('v1.2.1-beta.3')).toBeInTheDocument();
+    expect(screen.getByText('新增更新与版本模块、五档打码范围，并收敛 CI 到 macOS / Windows。')).toBeInTheDocument();
   });
 
   it('应该允许调整遮盖范围并在保存时提交', async () => {
@@ -181,7 +183,7 @@ describe('SettingsModal', () => {
     });
 
     expect(await screen.findByText('检查更新失败，请检查网络后重试')).toBeInTheDocument();
-    expect(screen.getByText('v1.0.0')).toBeInTheDocument();
+    expect(screen.getByText(/^v1\.0\.0/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('打开下载页面'));
     await vi.waitFor(() => {

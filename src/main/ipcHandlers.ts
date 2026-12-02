@@ -672,6 +672,26 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
 
   registerCoreHandlers(dependencies);
 
+  ipcMain.handle('documents:openLink', async (event, href: unknown): Promise<boolean> => {
+    const owner = dependencies.mainWindowProvider()?.webContents;
+    const frame = event.senderFrame;
+    if (!owner || event.sender !== owner || !frame || frame !== owner.mainFrame ||
+        frame.url !== dependencies.pageUrl || typeof href !== 'string') return false;
+    try {
+      const url = new URL(href);
+      const project = `/${RELEASES_REPOSITORY.toLowerCase()}`;
+      const pathname = url.pathname.toLowerCase();
+      const supported = (url.origin === 'https://github.com' && (pathname === project || pathname.startsWith(project + '/'))) ||
+        (url.origin === 'https://cloud.baidu.com' && pathname === '/doc/agreements/index.html') ||
+        (url.origin === 'https://docs.github.com' && pathname.startsWith('/site-policy/privacy-policies/'));
+      if (!supported || url.username || url.password) return false;
+      await shell.openExternal(url.href);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   ipcMain.handle('updates:getVersionInfo', (): VersionInfo => ({
     entries: updateService.getChangelog(currentVersion),
     currentVersion,

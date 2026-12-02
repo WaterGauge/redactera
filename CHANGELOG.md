@@ -1,15 +1,58 @@
-# 变更日志
+# 变更日志 / Changelog
 
-## 2.1.1
+## [Unreleased]
+
+### 简体中文
+
+#### 新增
 
 - Windows 和 macOS 首次使用时可离线查阅并确认知悉使用条款、隐私说明及脱敏结果复核要求。法律文件实质修订后会再次提示。
-- Windows 安装向导保留许可及法律文件的离线阅读入口，应用中的知悉记录保存在当前用户的本机设置中。
+- 法律文件可跟随系统语言，也可在设置中指定简体中文或英文。
 
-## 2.1.0
+#### 变更
 
+- 改善法律全文和应用内更新日志的排版，保留标题、列表和表格结构。
+- Windows 安装向导提供离线法律文件阅读，知悉确认在应用内完成并保存在本机。
+
+### English
+
+#### Added
+
+- Read and acknowledge the Terms of Use, Privacy Notice, and redaction review reminder offline when you first use the app on Windows or macOS. You will be prompted again when either legal document changes substantively.
+- Legal documents can follow the system language, or you can choose Simplified Chinese or English in Settings.
+
+#### Changed
+
+- Legal documents and in-app release notes now display headings, lists, and tables as formatted text.
+- The Windows installer offers offline access to legal documents. Acknowledgement takes place in the app and is saved locally.
+
+## [2.1.0] - 2026-12-02
+
+### 简体中文
+
+#### 新增与改进
+
+- 新增使用条款与隐私说明。
 - Windows 11 x64 提供简体中文和英文离线安装向导，支持按用户或全机安装、修复和卸载。升级正式版 1.2.0、2.0.0 或 2.0.1 时，可在确认新版读回原设置和凭据后移除旧版。
+- 可自定义安装位置。内置 Microsoft Visual C++ 运行库，无需联网安装。
+
+#### 隐私与安全
+
 - 云 OCR 发送文档前须授权实际接收方。升级保留已保存的服务设置和凭据，授权前使用本地识别。
 - Windows 本地 OCR 使用受维护的 OpenSSL 3.5 系列运行库。
+
+### English
+
+#### Added and improved
+
+- Added Terms of Use and a Privacy Notice.
+- The Windows 11 x64 offline installer supports Simplified Chinese and English, per-user and all-users installation, custom locations, repair, and uninstallation. Upgrades from 1.2.0, 2.0.0, or 2.0.1 can remove the earlier version after the new version has read the original settings and credentials.
+- Bundled the Microsoft Visual C++ runtime for offline installation.
+
+#### Privacy and security
+
+- Cloud OCR requires explicit authorization for the selected service before it transmits documents. Upgrades preserve saved service settings and credentials and use local OCR until authorization is granted.
+- Windows local OCR uses the maintained OpenSSL 3.5 series.
 
 ## 2.0.1
 

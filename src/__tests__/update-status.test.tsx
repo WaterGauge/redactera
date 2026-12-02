@@ -22,6 +22,7 @@ async function mount(response?: unknown) {
   const api = {
     getSettings: vi.fn().mockResolvedValue(DEFAULT_SETTINGS),
     getVersionInfo: vi.fn(async () => handlers.get('updates:getVersionInfo')?.({})),
+    getLegalState: async () => ({ acknowledged: true, languagePreference: 'system', systemLanguage: 'zh-Hans' }),
     checkForUpdates: vi.fn(async options => handlers.get('updates:check')?.({}, options)),
     openReleasePage: vi.fn(async () => handlers.get('updates:openReleasePage')?.({})),
   };

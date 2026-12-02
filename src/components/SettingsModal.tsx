@@ -6,7 +6,9 @@ import { RELEASES_PAGE_URL, type UpdateCheckResult, type VersionInfo } from '../
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
 import { ModalDialog } from './ModalDialog';
-import { LegalDocumentDialog, type LegalDocument, type LegalLanguage } from './LegalDocuments';
+import { MarkdownContent } from './MarkdownContent';
+import { LegalDocumentDialog, LegalLanguagePreferenceSelect, type LegalDocument } from './LegalDocuments';
+import type { LegalLanguagePreference, LegalStartupState } from '../types/legal';
 import type { MotionPreference } from '../utils/uiPreferences';
 
 interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; }
@@ -51,10 +53,17 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const savedOcr = useRef(DEFAULT_SETTINGS);
   const [legal, setLegal] = useState<LegalDocument | null>(null);
-  const [legalLanguage, setLegalLanguage] = useState<LegalLanguage>('zh');
+  const [legalState, setLegalState] = useState<LegalStartupState>();
+  const [savingLanguage, setSavingLanguage] = useState(false);
+  const [languageError, setLanguageError] = useState('');
+  const legalPreference = legalState?.languagePreference ?? 'system';
+  const legalLanguage = legalPreference === 'system' ? (legalState?.systemLanguage ?? 'zh-Hans') : legalPreference;
   const [validating, setValidating] = useState(false);
   const [validateMsg, setValidateMsg] = useState('');
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>();
+  const currentChangelog = versionInfo?.entries.find(entry =>
+    withVersionPrefix(entry.version) === withVersionPrefix(versionInfo.currentVersion));
+  const changelogHistory = versionInfo?.entries.filter(entry => entry !== currentChangelog).reverse() ?? [];
   const [includePrerelease, setIncludePrerelease] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<{ message?: string; release?: UpdateCheckResult }>({});
@@ -97,8 +106,23 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     mountedRef.current = true;
     void loadSettings(false);
     window.electronAPI.getVersionInfo().then(setVersionInfo).catch(() => setVersionInfo(null));
+    window.electronAPI.getLegalState().then(setLegalState, () => setLanguageError('无法读取法律文件的语言偏好。'));
     return () => { mountedRef.current = false; };
   }, []);
+
+  const saveLegalLanguage = async (languagePreference: LegalLanguagePreference) => {
+    if (!legalState) return;
+    setSavingLanguage(true);
+    setLanguageError('');
+    try {
+      if (!await window.electronAPI.saveLegalLanguagePreference(languagePreference)) throw new Error();
+      setLegalState({ ...legalState, languagePreference });
+    } catch {
+      setLanguageError('无法保存语言偏好，请重试。');
+    } finally {
+      setSavingLanguage(false);
+    }
+  };
 
   const handleClose = () => { if (!savingRef.current && !pickingFolderRef.current) onClose(); };
   const handleSave = async (requestCloudConsent = false) => {
@@ -393,15 +417,16 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
             )}
             <p className="form-help-text">下载页面：{RELEASES_PAGE_URL}</p>
             <div className="changelog-wrapper">
-              <span className="form-label">更新日志</span>
-              <ul className="changelog-list">
-                {versionInfo?.entries.slice().reverse().map((entry) => (
-                  <li key={entry.version} className="changelog-item">
-                    <span className="changelog-version">{entry.version}</span>
-                    <span className="changelog-summary">{entry.summary}</span>
-                  </li>
-                ))}
-              </ul>
+              <h3 className="form-label">更新日志</h3>
+              {currentChangelog ? <MarkdownContent markdown={currentChangelog.markdown} /> :
+                versionInfo && <p className="form-help-text">此版本暂无已发行更新日志。</p>}
+              {changelogHistory.length > 0 && <details className="changelog-history">
+                <summary>历史版本</summary>
+                {changelogHistory.map(entry => <details key={entry.version}>
+                  <summary>{withVersionPrefix(entry.version)}{entry.publishedAt && ` · ${entry.publishedAt}`}</summary>
+                  <MarkdownContent markdown={entry.markdown} />
+                </details>)}
+              </details>}
             </div>
           </details>
 
@@ -455,6 +480,11 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
 
           <details className="form-section optional-settings">
             <summary>使用条款与隐私</summary>
+            <div className="form-field">
+              <LegalLanguagePreferenceSelect preference={legalPreference} disabled={!legalState || savingLanguage}
+                onChange={preference => void saveLegalLanguage(preference)} />
+              {languageError && <p role="alert">{languageError}</p>}
+            </div>
             <div className="form-inline">
               <button type="button" className="btn-link-inline" onClick={() => setLegal('terms')}>使用条款</button>
               <button type="button" className="btn-link-inline" onClick={() => setLegal('privacy')}>隐私说明</button>
@@ -479,6 +509,6 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
             disabled={saveDisabled}>{saving ? '正在保存...' : '保存'}</button>
         </div>
     </ModalDialog>
-    {legal && <LegalDocumentDialog kind={legal} language={legalLanguage} onLanguageChange={setLegalLanguage} onClose={() => setLegal(null)} />}
+    {legal && <LegalDocumentDialog kind={legal} defaultLanguage={legalLanguage} onClose={() => setLegal(null)} />}
   </>;
 }

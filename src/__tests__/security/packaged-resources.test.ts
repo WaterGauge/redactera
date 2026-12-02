@@ -68,11 +68,18 @@ describe('shipped dependency notices', () => {
       fs.mkdirSync(path.dirname(source), { recursive: true });
       fs.writeFileSync(source, modulePath + '/' + file);
     }
+    fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify({
+      packages: { 'node_modules/remark-gfm': { version: '4.0.1' } },
+    }));
+    fs.mkdirSync(path.join(root, 'node_modules/remark-gfm'));
+    fs.writeFileSync(path.join(root, 'node_modules/remark-gfm/license'), 'synthetic Markdown notice');
 
     const noticeSource = 'scripts/windows-installer/wix/notices';
     const installerNotices = path.join(root, noticeSource);
     fs.cpSync(noticeSource, installerNotices, { recursive: true });
     notices.stagePackageNotices(root, staging, platform);
+    expect(fs.readFileSync(path.join(resources, 'third-party-licenses/NPM-LICENSES.txt'), 'utf8'))
+      .toContain('synthetic Markdown notice');
     for (const [component, file, modulePath = component] of files) {
       const published = path.join(resources, 'third-party-licenses', component, file);
       expect(fs.readFileSync(published, 'utf8')).toBe(modulePath + '/' + file);

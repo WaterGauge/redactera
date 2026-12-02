@@ -266,6 +266,23 @@ describe('registerCoreHandlers', () => {
 });
 
 describe('registerIpcHandlers default update service', () => {
+  it('opens offline document links through the application frame for supported destinations', async () => {
+    const { handlers, dependencies } = createHarness();
+    const pageUrl = 'file:///redactera/index.html';
+    const sender = { mainFrame: { url: pageUrl } };
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    registerIpcHandlers({ ...dependencies, pageUrl, mainWindowProvider: () => ({ webContents: sender }),
+      app: { ...dependencies.app, getVersion: () => '2.1.1' }, updateAuthority: 'github-manual',
+      shell: { openExternal } } as any);
+    const open = handlers.get('documents:openLink');
+    const owner = { sender, senderFrame: sender.mainFrame };
+    const link = 'https://github.com/WaterGauge/redactera/security';
+    expect(await open?.(owner, link)).toBe(true);
+    expect(await open?.(owner, 'file:///private/fixture')).toBe(false);
+    expect(await open?.({ ...owner, senderFrame: { url: pageUrl } }, link)).toBe(false);
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(link);
+  });
+
   it('uses fetch-based release lookup, filters changelog, and chooses the newest semver match', async () => {
     const handlers = new Map<string, IpcHandler>();
     const ipcMain = {

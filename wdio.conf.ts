@@ -64,12 +64,20 @@ export const config: WebdriverIO.Config = {
       for (const [title, file] of [['Terms of Use', 'TERMS_OF_USE.en.md'], ['Privacy Notice', 'PRIVACY.en.md']]) {
         await (await browser.$('button=' + title)).click();
         await (await browser.$('dialog[aria-labelledby="legal-title"]')).waitForDisplayed();
-        const text = await browser.execute(() => document.querySelector('dialog[aria-labelledby="legal-title"] pre')?.textContent);
-        assert.equal(text, fs.readFileSync(path.join(__dirname, 'docs', 'legal', file), 'utf8'));
+        const source = fs.readFileSync(path.join(__dirname, 'docs', 'legal', file), 'utf8');
+        const headings = Array.from(source.matchAll(/^#{1,6}\s+(.+)$/gm), match => match[1].trim());
+        const rendered = await browser.execute(() => {
+          const article = document.querySelector('dialog[aria-labelledby="legal-title"] .markdown-content');
+          if (!article) throw Error('The legal document did not render.');
+          return { headings: Array.from(article.querySelectorAll('h1,h2,h3,h4,h5,h6'), element => element.textContent?.trim()),
+            tables: article.querySelectorAll('table').length };
+        });
+        assert.deepEqual(rendered.headings, headings);
+        if (file.startsWith('PRIVACY')) assert.equal(rendered.tables, 2);
         await (await browser.$('[aria-label="Close legal document"]')).click();
       }
       await browser.saveScreenshot(path.join(run, 'legal-startup-en.png'));
-      await chooseLanguage.selectByAttribute('value', 'zh');
+      await chooseLanguage.selectByAttribute('value', 'zh-Hans');
       await browser.saveScreenshot(path.join(run, 'legal-startup-zh.png'));
     }
     await acknowledgement.click();
@@ -77,6 +85,31 @@ export const config: WebdriverIO.Config = {
     await acknowledgement.waitForDisplayed({ reverse: true });
     const settings = JSON.parse(fs.readFileSync(path.join(run, 'profile', 'settings.json'), 'utf8'));
     assert.deepEqual(settings._legal_notice, LEGAL_DOCUMENT_REVISIONS);
+    if (process.env.PDF_E2E_SUITE === 'readiness') {
+      assert.equal(settings.ui_language, 'zh-Hans');
+      await (await browser.$('.settings-btn')).click();
+      await (await browser.$('summary=使用条款与隐私')).click();
+      const preference = await browser.$('select[aria-describedby$="-scope"]');
+      await preference.waitForEnabled();
+      assert.equal(await preference.getValue(), 'zh-Hans');
+      await preference.selectByAttribute('value', 'en');
+      const recorded = () => JSON.parse(fs.readFileSync(path.join(run, 'profile', 'settings.json'), 'utf8'));
+      await browser.waitUntil(() => recorded().ui_language === 'en');
+      await (await browser.$('button=隐私说明')).click();
+      const reader = await browser.$('dialog[aria-labelledby="legal-title"]');
+      await reader.waitForDisplayed();
+      assert.equal(await reader.getAttribute('lang'), 'en');
+      await browser.saveScreenshot(path.join(run, 'legal-privacy-en.png'));
+      await (await reader.$('select')).selectByAttribute('value', 'zh-Hans');
+      await (await browser.$('[aria-label="关闭法律文件"]')).click();
+      assert.equal(await preference.getValue(), 'en');
+      await preference.selectByAttribute('value', 'system');
+      await browser.waitUntil(() => recorded().ui_language === undefined);
+      const updated = recorded();
+      assert.equal(updated.ui_language, undefined);
+      assert.deepEqual(updated._legal_notice, LEGAL_DOCUMENT_REVISIONS);
+      await (await browser.$('[aria-label="关闭设置"]')).click();
+    }
   },
   afterTest: async (test, context, result) => {
     void context;

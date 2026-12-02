@@ -14,6 +14,7 @@ import { macApplicationMenu } from './main/applicationMenu';
 import { createWindowsRecoveryProbe } from './main/windowsRecovery';
 import { BACKEND_CONTRACT } from './main/backendContract';
 import { captureDesktopProfile, desktopDistribution } from './main/distribution';
+import { isLegalLanguage, systemLegalLanguage } from './types/legal';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
@@ -143,10 +144,19 @@ if (shouldBootstrapApp && distribution && profile) {
       pageUrl: MAIN_WINDOW_WEBPACK_ENTRY, handler: previewHandler });
 
     let acknowledgedThisLaunch = false;
-    applicationIpc.handle('legal:acknowledged', () => acknowledgedThisLaunch || settingsManager.hasLegalAcknowledgement());
-    applicationIpc.handle('legal:acknowledge', () => {
+    const systemLanguage = systemLegalLanguage(app.getPreferredSystemLanguages());
+    applicationIpc.handle('legal:state', () => {
+      const state = settingsManager.readLegalStatus();
+      return { ...state, acknowledged: acknowledgedThisLaunch || state.acknowledged, systemLanguage };
+    });
+    applicationIpc.handle('legal:acknowledge', (_event, preference: unknown) => {
+      if (preference !== 'system' && !isLegalLanguage(preference)) throw new Error('Invalid language preference');
       acknowledgedThisLaunch = true;
-      return settingsManager.acknowledgeLegalDocuments();
+      return settingsManager.acknowledgeLegalDocuments(preference);
+    });
+    applicationIpc.handle('legal:saveLanguage', (_event, preference: unknown) => {
+      if (preference !== 'system' && !isLegalLanguage(preference)) throw new Error('Invalid language preference');
+      return settingsManager.saveLegalLanguagePreference(preference);
     });
     applicationIpc.handle('legal:exit', () => app.quit());
 

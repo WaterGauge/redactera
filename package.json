@@ -87,7 +87,9 @@
     "@fontsource/ibm-plex-sans": "^5.2.8",
     "pdfjs-dist": "6.4.299",
     "react": "^19.2.4",
-    "react-dom": "^19.2.4"
+    "react-dom": "^19.2.4",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
   },
   "overrides": {
     "get-uri": {
