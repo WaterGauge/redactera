@@ -25,6 +25,10 @@ _EVENTS = {
 }
 
 
+class UserFacingError(RuntimeError):
+    """A message defined by the application for display to the user."""
+
+
 def error_kind(error: BaseException) -> str:
     try:
         code = getattr(error, 'errno', None)

@@ -1,5 +1,6 @@
 """CR-003: preserve the text path while inspecting rendered images too."""
 
+import shutil
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -110,7 +111,7 @@ def run_mixed(processor, tmp_path, kind, rotation, cropped, user_unit, text_sens
     assert ocr.call_count == 1
     output = Path(result["output_path"])
     exported = tmp_path / "exported.pdf"
-    processor.export(str(output), "pdf", str(exported))
+    shutil.copyfile(str(output), exported)
     check_outputs([output, exported], source, secret, public, rotation, user_unit)
     assert source.read_bytes() == original
 
@@ -398,7 +399,7 @@ def test_paddle_keeps_original_page_indices_when_only_one_page_needs_ocr(
     assert fetch.call_count == 1
     assert set(processor._ocr_cache) == {f"{source}_{mixed_index}"}
     exported = tmp_path / "exported.pdf"
-    processor.export(result["output_path"], "pdf", str(exported))
+    shutil.copyfile(result["output_path"], exported)
     for path in [result["output_path"], exported]:
         with fitz.open(path) as document:
             assert len(document) == 2

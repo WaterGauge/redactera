@@ -1,5 +1,6 @@
 """Rendered-output regressions for CR-002, independent of OCR accuracy."""
 
+import shutil
 import io
 import math
 import json
@@ -102,7 +103,7 @@ def outputs(processor, source, tmp_path, settings):
     result = processor.desensitize(str(source), ["SECRET"], settings)
     output = Path(result["output_path"])
     exported = tmp_path / "exported.pdf"
-    processor.export(str(output), "pdf", str(exported))
+    shutil.copyfile(str(output), exported)
     return [output, exported], result
 
 

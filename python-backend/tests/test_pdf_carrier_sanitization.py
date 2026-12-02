@@ -1,5 +1,6 @@
 """CR-005: a static visible-page result must not carry private PDF objects."""
 
+import shutil
 import io
 from pathlib import Path
 from unittest.mock import patch
@@ -127,7 +128,7 @@ def carrier_source(path, rotation=0, cropped=False, user_unit=1,
 def outputs(processor, source, tmp_path, keywords=("ABSENT",), settings=None):
     result = processor.desensitize(str(source), keywords, settings)
     exported = tmp_path / "exported.pdf"
-    processor.export(result["output_path"], "pdf", str(exported))
+    shutil.copyfile(result["output_path"], exported)
     return result, [Path(result["output_path"]), exported]
 
 

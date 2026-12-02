@@ -4,21 +4,6 @@ from unittest.mock import Mock
 import main
 
 
-def test_sanitize_error_message_scrubs_path_fragments():
-    message = "failed to open /Users/example/Desktop/Test Documents/secret/report.pdf from Test Documents/secret/report.pdf"
-    payload = {
-        "file_path": "/Users/example/Desktop/Test Documents/secret/report.pdf",
-        "save_path": "/tmp/output/report.pdf",
-    }
-
-    sanitized = main.sanitize_error_message(message, payload)
-
-    assert "/Users/example/Desktop/Test Documents/secret/report.pdf" not in sanitized
-    assert "Test Documents/secret/report.pdf" not in sanitized
-    assert "report.pdf" not in sanitized
-    assert "<path>" in sanitized or "<file>" in sanitized
-
-
 def test_send_progress_emits_json(capsys):
     main.send_progress("processing")
 
@@ -26,13 +11,12 @@ def test_send_progress_emits_json(capsys):
     assert payload == {"type": "progress", "message": "processing"}
 
 
-def test_handle_message_sanitizes_processor_errors(monkeypatch, capsys):
+def test_handle_message_uses_fixed_messages_for_processor_errors(monkeypatch, capsys):
     fake_processor = Mock()
     fake_processor.extract_text.side_effect = RuntimeError(
-        "boom opening /Users/example/Desktop/private/report.pdf via private/report.pdf"
+        "boom opening /Users/example/Desktop/private/report.pdf with SYNTHETIC_CONTENT and SYNTHETIC_TOKEN"
     )
     monkeypatch.setattr(main, "processor", fake_processor)
-    monkeypatch.setattr(main, "DEBUG_MODE", False)
 
     main.handle_message(
         {
@@ -44,9 +28,7 @@ def test_handle_message_sanitizes_processor_errors(monkeypatch, capsys):
 
     response = json.loads(capsys.readouterr().out.strip())
     assert response["success"] is False
-    assert "/Users/example/Desktop/private/report.pdf" not in response["error"]
-    assert "private/report.pdf" not in response["error"]
-    assert "report.pdf" not in response["error"]
+    assert response["error"] == "Backend processing failed"
 
 
 def test_handle_message_rejects_missing_required_fields(capsys):

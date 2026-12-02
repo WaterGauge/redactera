@@ -9,6 +9,7 @@ import pytest
 import requests
 
 from pdf_processor import PDFProcessor
+from diagnostics import UserFacingError
 from paddle_http import (paddle_request, normalize_paddle_url, validate_paddle_api_url,
                          _PublicHTTPConnection, _PublicHTTPSConnection)
 
@@ -225,7 +226,7 @@ def test_actual_requests_redirect_does_not_open_another_connection(monkeypatch, 
     monkeypatch.setattr("paddle_http.socket.socket", create)
     monkeypatch.setattr("urllib3.connection._ssl_wrap_socket_and_match_hostname",
                         lambda **kwargs: (kwargs["sock"], True))
-    with pytest.raises(requests.HTTPError, match="redirect"):
+    with pytest.raises(UserFacingError, match="redirect"):
         paddle_request("GET", "https://ocr.example.test/result", timeout=5)
     assert create.call_count == 1 and dns.call_count == 1
 
