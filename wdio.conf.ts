@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import assert from 'node:assert/strict';
 import { browser } from '@wdio/globals';
+import { LEGAL_DOCUMENT_REVISIONS } from './src/types/legal';
 
 const run = process.env.PDF_E2E_RUN;
 if (!run) throw new Error('Use npm run test:e2e to build and isolate this test run.');
@@ -52,9 +54,29 @@ export const config: WebdriverIO.Config = {
   },
   before: async () => {
     const acknowledgement = await browser.$('[data-testid="legal-acknowledgement"]');
+    const continueButton = await browser.$('[data-testid="legal-continue"]');
     await acknowledgement.waitForDisplayed();
+    assert.equal(await continueButton.isEnabled(), false);
+    if (process.env.PDF_E2E_SUITE === 'readiness') {
+      assert.equal(await (await browser.$('[data-testid="upload-zone"]')).isExisting(), false);
+      const chooseLanguage = await browser.$('.legal-startup select');
+      await chooseLanguage.selectByAttribute('value', 'en');
+      for (const [title, file] of [['Terms of Use', 'TERMS_OF_USE.en.md'], ['Privacy Notice', 'PRIVACY.en.md']]) {
+        await (await browser.$('button=' + title)).click();
+        await (await browser.$('dialog[aria-labelledby="legal-title"]')).waitForDisplayed();
+        const text = await browser.execute(() => document.querySelector('dialog[aria-labelledby="legal-title"] pre')?.textContent);
+        assert.equal(text, fs.readFileSync(path.join(__dirname, 'docs', 'legal', file), 'utf8'));
+        await (await browser.$('[aria-label="Close legal document"]')).click();
+      }
+      await browser.saveScreenshot(path.join(run, 'legal-startup-en.png'));
+      await chooseLanguage.selectByAttribute('value', 'zh');
+      await browser.saveScreenshot(path.join(run, 'legal-startup-zh.png'));
+    }
     await acknowledgement.click();
-    await (await browser.$('[data-testid="legal-continue"]')).click();
+    await continueButton.click();
+    await acknowledgement.waitForDisplayed({ reverse: true });
+    const settings = JSON.parse(fs.readFileSync(path.join(run, 'profile', 'settings.json'), 'utf8'));
+    assert.deepEqual(settings._legal_notice, LEGAL_DOCUMENT_REVISIONS);
   },
   afterTest: async (test, context, result) => {
     void context;

@@ -29,7 +29,7 @@
   "overrides": [
     {
       "files": [
-        "src/components/SettingsModal.tsx"
+        "src/components/LegalDocuments.tsx"
       ],
       "rules": {
         "import/no-unresolved": ["error", { "ignore": ["\\.md\\?raw$"] }]

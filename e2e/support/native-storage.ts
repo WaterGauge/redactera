@@ -44,9 +44,17 @@ void app.whenReady().then(() => {
     assert(report.encryptionAvailable);
     if (phase === 'save') {
       manager.writeSettings({ ...DEFAULT_SETTINGS, ...dummy });
-      checkCipher();
+      const before = JSON.parse(checkCipher());
+      assert.equal(manager.hasLegalAcknowledgement(), false);
+      assert.equal(manager.acknowledgeLegalDocuments(), true);
+      const after = JSON.parse(checkCipher());
+      for (const key of fields) assert.equal(after[key], before[key]);
+      assert.equal(manager.readPreferences().cloud_ocr_authorized, false);
+      report.legalAcknowledgementPreservedCiphertext = true;
       report.encryptedWithoutPlaintext = true;
     } else {
+      assert.equal(manager.hasLegalAcknowledgement(), true);
+      report.legalAcknowledgementRetainedAfterRestart = true;
       const loaded = manager.readSettings();
       report.loadedStorageStatus = loaded.credential_storage_status;
       report.credentialsMatchAfterRestart = fields.every(key => loaded[key] === dummy[key]);
@@ -69,6 +77,7 @@ void app.whenReady().then(() => {
       for (const key of fields) assert.equal(recovered[key], dummy[key]);
       manager.writeSettings({ ...recovered, export_dpi: 300 });
       checkCipher();
+      assert.equal(manager.hasLegalAcknowledgement(), true);
       report.restoredCiphertextCanBeReadAndSaved = true;
     }
     report.verified = true;
