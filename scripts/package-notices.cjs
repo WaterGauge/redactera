@@ -11,11 +11,6 @@ const files = [
   ['scheduler', 'LICENSE'],
   ['css-loader', 'LICENSE'],
   ['style-loader', 'LICENSE'],
-  ['electron-squirrel-startup', 'LICENSE'],
-  // Webpack bundles the resolved startup dependencies into Main. These are
-  // nested in the current lockfile and are not the root debug/ms versions.
-  ['debug', 'LICENSE', 'electron-squirrel-startup/node_modules/debug'],
-  ['ms', 'license.md', 'electron-squirrel-startup/node_modules/ms'],
   ['@fontsource/dm-sans', 'LICENSE'],
   ['@fontsource/ibm-plex-sans', 'LICENSE'],
 ];

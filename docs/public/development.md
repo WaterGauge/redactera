@@ -34,7 +34,7 @@ Windows 原生后端使用系统的 Microsoft Visual C++ x64 运行库。如需�
 
 ## 图标资源
 
-双平台原图、透明母版与生成说明在 [redactera-icon-sources](../../redactera-icon-sources/ASSET_NOTES.md)。修改图标后运行 `npm run icons:generate`，再运行 `npm run icons:check` 和 `npm run icons:verify`。为保持已批准图标的原始字节，生成环境单独使用 `scripts/icon-requirements.txt` 中锁定的 Pillow 11.1.0，仅处理版本库中已审核的图标素材。使用独立 Python 虚拟环境并通过 `PDF_ICON_PYTHON` 指定其解释器；不要将此依赖装入运行时或冻结后端环境。构建会校验源文件与各尺寸资源的一致性。
+双平台原图、透明母版与生成说明在 [redactera-icon-sources](../../redactera-icon-sources/ASSET_NOTES.md)。修改图标后运行 `npm run icons:generate`，再运行 `npm run icons:verify`。为保持已批准图标的原始字节，生成环境单独使用 `scripts/icon-requirements.txt` 中锁定的 Pillow 11.1.0，仅处理版本库中已审核的图标素材。使用独立 Python 虚拟环境并通过 `PDF_ICON_PYTHON` 指定其解释器；不要将此依赖装入运行时或冻结后端环境。CI 使用 Pillow 验证图标尺寸，并比较重新生成的文件与仓库中的文件。
 
 ## 后端源码身份与子包
 

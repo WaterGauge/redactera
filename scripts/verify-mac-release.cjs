@@ -6,7 +6,6 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const { verifyPackage } = require('./backend-contract.cjs');
 const { directorySnapshot } = require('../e2e/support/evidence.cjs');
-const { verifyIcons } = require('./check-icons.cjs');
 const root = path.resolve(__dirname, '..');
 const pkg = require('../package.json');
 const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -33,7 +32,6 @@ function nativeFiles(directory) {
   return result;
 }
 async function verify(app, dmg, mode = 'manual') {
-  verifyIcons(root);
   const report = { platform: process.platform, artifactReleaseChecksPassed: false, signingOrUploadPerformed: false,
     distributionMode: mode, developerIdAndNotarizationRequired: mode === 'notarized', notarizationChecked: false,
     manualFirstLaunchInstructionsRequired: mode === 'manual', cleanSystemAcceptanceChecked: false,

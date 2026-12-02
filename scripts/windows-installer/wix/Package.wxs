@@ -4,7 +4,6 @@
            UpgradeCode="{AAC070DA-A1B7-4FF0-B4B6-8E295DDD9E25}" Scope="perUserOrMachine">
     <MediaTemplate EmbedCab="yes" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
-    <?ifdef ManagedBootstrapper?>
     <Property Id="INSTALLFOLDER" Secure="yes" />
     <Binary Id="InstallLocationCheck" SourceFile="!(bindpath.ManagedBA)\Redactera.InstallLocation.dll" />
     <SetProperty Id="CheckUserLocation" Value="[INSTALLFOLDER]" Before="InstallInitialize" Sequence="execute"
@@ -25,7 +24,6 @@
       <Custom Action="CheckMachineLocation" Before="ProcessComponents"
               Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS = 1" />
     </InstallExecuteSequence>
-    <?endif?>
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Redactera">
         <Component Id="ApplicationEntryPoint">
