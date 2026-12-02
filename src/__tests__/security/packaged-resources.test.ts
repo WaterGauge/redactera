@@ -69,7 +69,8 @@ describe('shipped dependency notices', () => {
       fs.writeFileSync(source, modulePath + '/' + file);
     }
     fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify({
-      packages: { 'node_modules/remark-gfm': { version: '4.0.1' } },
+      packages: { 'node_modules/remark-gfm': { version: '4.0.1' },
+        'node_modules/@napi-rs/canvas-android-arm64': { version: '1.0.0', optional: true } },
     }));
     fs.mkdirSync(path.join(root, 'node_modules/remark-gfm'));
     fs.writeFileSync(path.join(root, 'node_modules/remark-gfm/license'), 'synthetic Markdown notice');

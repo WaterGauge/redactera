@@ -21,8 +21,9 @@ function dependencyNotices(root) {
   return Object.entries(lock.packages).flatMap(([location, entry]) => {
     if (!location.startsWith('node_modules/') || entry.dev || covered.has(location)) return [];
     const directory = path.join(root, location);
-    const legalFiles = fs.readdirSync(directory, { throwIfNoEntry: false })?.filter(file =>
-      /^(?:licen[cs]e|notice|copying)(?:\..+)?$/i.test(file)).sort() ?? [];
+    if (entry.optional && !fs.existsSync(directory)) return [];
+    const legalFiles = fs.readdirSync(directory).filter(file =>
+      /^(?:licen[cs]e|notice|copying)(?:\..+)?$/i.test(file)).sort();
     return legalFiles.map(file => `${location.slice(location.lastIndexOf('node_modules/') + 'node_modules/'.length)} ${entry.version} · ${file}\n` +
       fs.readFileSync(path.join(directory, file), 'utf8'));
   }).join('\n\n');
