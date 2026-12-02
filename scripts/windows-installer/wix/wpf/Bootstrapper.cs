@@ -39,8 +39,6 @@ namespace Redactera.Setup
         private Button language;
         private bool chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
         private Action refreshPage;
-        private CheckBox acceptTerms;
-        private Button licenseNext;
         private BitmapSource elevationShield;
         private RadioButton forAllUsers;
         private ProgressBar progress;
@@ -105,15 +103,12 @@ namespace Redactera.Setup
             locationOptions = (StackPanel)window.FindName("LocationOptions");
             locationPath = (TextBox)window.FindName("LocationPath");
             language = (Button)window.FindName("Language");
-            acceptTerms = (CheckBox)window.FindName("AcceptTerms");
             forAllUsers = (RadioButton)window.FindName("ForAllUsers");
             progress = (ProgressBar)window.FindName("Progress");
             ((Button)window.FindName("ProjectLicense")).Click += delegate { ViewNotice("GNU AGPL v3", "License"); };
             ((Button)window.FindName("Terms")).Click += delegate { ViewNotice(L("使用条款", "Terms of Use"), L("Terms.zh-CN", "Terms.en")); };
             ((Button)window.FindName("Privacy")).Click += delegate { ViewNotice(L("隐私说明", "Privacy Notice"), L("Privacy.zh-CN", "Privacy.en")); };
             ((Button)window.FindName("ThirdParty")).Click += delegate { ViewNotice(L("第三方组件许可", "Third-party licenses"), "Notices", true); };
-            acceptTerms.Checked += delegate { if (licenseNext != null) licenseNext.IsEnabled = true; };
-            acceptTerms.Unchecked += delegate { if (licenseNext != null) licenseNext.IsEnabled = false; };
             ((Button)window.FindName("Browse")).Click += delegate { ChooseLocation(); };
             ((RadioButton)window.FindName("ForMe")).Checked += delegate { ResetLocation(); };
             forAllUsers.Checked += delegate { ResetLocation(); };
@@ -173,10 +168,6 @@ namespace Redactera.Setup
             ((Button)window.FindName("Terms")).Content = L("使用条款", "Terms of Use");
             ((Button)window.FindName("Privacy")).Content = L("隐私说明", "Privacy Notice");
             ((Button)window.FindName("ThirdParty")).Content = L("第三方组件许可", "Third-party licenses");
-            var consent = L("我已阅读上述文件，并同意适用的使用条款。",
-                "I have read the documents above and agree to the applicable Terms of Use.");
-            ((TextBlock)window.FindName("AcceptTermsText")).Text = consent;
-            AutomationProperties.SetName(acceptTerms, consent);
             ((RadioButton)window.FindName("ForMe")).Content = L("仅为我安装", "Install just for me");
             forAllUsers.Content = L("为所有用户安装", "Install for all users");
             var location = L("安装目录", "Install folder");
@@ -583,8 +574,7 @@ namespace Redactera.Setup
             licenseOptions.Visibility = Visibility.Visible;
             AddButton(L("上一步", "Back"), ShowWelcome);
             AddButton(L("取消", "Cancel"), RequestCancel);
-            licenseNext = AddButton(L("继续", "Continue"), ShowOptions, true);
-            licenseNext.IsEnabled = acceptTerms.IsChecked == true;
+            AddButton(L("继续", "Continue"), ShowOptions, true);
         }
 
         private void ShowOptions()

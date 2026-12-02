@@ -130,6 +130,7 @@ function makeAPI() {
     processAction: vi.fn<Window['electronAPI']['processAction']>().mockImplementation(async (action, payload) =>
       action === 'desensitize' ? output : payload.format === 'png_zip' ? { zip_path: '/generated/pages.zip' } : {}),
     importDroppedFile: vi.fn().mockResolvedValue('/fixtures/dropped.pdf'),
+    hasLegalAcknowledgement: vi.fn().mockResolvedValue(true),
     copyFile: vi.fn().mockResolvedValue({ success: true }),
     revealLastExport: vi.fn().mockResolvedValue({ success: true }),
     getSettings: vi.fn().mockResolvedValue({ ...DEFAULT_SETTINGS }),

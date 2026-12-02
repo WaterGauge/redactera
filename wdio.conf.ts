@@ -50,6 +50,12 @@ export const config: WebdriverIO.Config = {
     timeout: process.env.PDF_E2E_SUITE === 'native-dialogs' ? 300000 : 90000,
     bail: true,
   },
+  before: async () => {
+    const acknowledgement = await browser.$('[data-testid="legal-acknowledgement"]');
+    await acknowledgement.waitForDisplayed();
+    await acknowledgement.click();
+    await (await browser.$('[data-testid="legal-continue"]')).click();
+  },
   afterTest: async (test, context, result) => {
     void context;
     results.push({ title: test.title, passed: result.passed, durationMs: result.duration, error: result.error?.message });

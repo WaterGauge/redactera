@@ -138,12 +138,21 @@ if (shouldBootstrapApp && distribution && profile) {
       fetchFile: fileUrl => net.fetch(fileUrl),
     });
     protocol.handle('pdf-safe', previewHandler);
-    registerPdfPreviewReader({ ipcMain: fileLifecycle.wrap(ipcMain), mainWindowProvider: () => mainWindow,
+    const applicationIpc = fileLifecycle.wrap(ipcMain);
+    registerPdfPreviewReader({ ipcMain: applicationIpc, mainWindowProvider: () => mainWindow,
       pageUrl: MAIN_WINDOW_WEBPACK_ENTRY, handler: previewHandler });
+
+    let acknowledgedThisLaunch = false;
+    applicationIpc.handle('legal:acknowledged', () => acknowledgedThisLaunch || settingsManager.hasLegalAcknowledgement());
+    applicationIpc.handle('legal:acknowledge', () => {
+      acknowledgedThisLaunch = true;
+      return settingsManager.acknowledgeLegalDocuments();
+    });
+    applicationIpc.handle('legal:exit', () => app.quit());
 
     registerIpcHandlers({
       pageUrl: MAIN_WINDOW_WEBPACK_ENTRY,
-      ipcMain: fileLifecycle.wrap(ipcMain),
+      ipcMain: applicationIpc,
       session: fileSession,
       trackWrite: fileLifecycle.trackWrite,
       app,

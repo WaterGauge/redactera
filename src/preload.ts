@@ -14,6 +14,9 @@ declare global {
       onProcessingProgress(callback: (data: OperationProgress) => void): () => void;
       readPdfPreview(filePath: string): Promise<Uint8Array>;
       importDroppedFile(file: File): Promise<string | null>;
+      hasLegalAcknowledgement(): Promise<boolean>;
+      acknowledgeLegalDocuments(): Promise<boolean>;
+      exitBeforeLegalAcknowledgement(): Promise<void>;
       getSettings(includeCredentials?: boolean): Promise<AppSettings>;
       saveSettings(settings: AppSettings, includeCredentials?: boolean, requestCloudConsent?: boolean): Promise<{ success: boolean; cancelled?: boolean }>;
       getVersionInfo(): Promise<VersionInfo>;
@@ -82,6 +85,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
       if (bytes.byteLength !== size) return null;
       return await ipcRenderer.invoke('file:saveDragged', { kind: 'bytes', fileName, bytes });
     } finally { pendingDroppedImports -= 1; }
+  },
+
+  hasLegalAcknowledgement(): Promise<boolean> {
+    return ipcRenderer.invoke('legal:acknowledged');
+  },
+
+  acknowledgeLegalDocuments(): Promise<boolean> {
+    return ipcRenderer.invoke('legal:acknowledge');
+  },
+
+  exitBeforeLegalAcknowledgement(): Promise<void> {
+    return ipcRenderer.invoke('legal:exit');
   },
 
   getSettings(includeCredentials = true): Promise<AppSettings> {

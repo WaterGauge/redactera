@@ -1,15 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
-import termsZh from '../../docs/legal/TERMS_OF_USE.zh-CN.md?raw';
-import termsEn from '../../docs/legal/TERMS_OF_USE.en.md?raw';
-import privacyZh from '../../docs/legal/PRIVACY.zh-CN.md?raw';
-import privacyEn from '../../docs/legal/PRIVACY.en.md?raw';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
 import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
 import { RELEASES_PAGE_URL, type UpdateCheckResult, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
 import { ModalDialog } from './ModalDialog';
+import { LegalDocumentDialog, type LegalDocument, type LegalLanguage } from './LegalDocuments';
 import type { MotionPreference } from '../utils/uiPreferences';
 
 interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; }
@@ -19,11 +16,6 @@ const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
   { value: 'paddle', label: 'PaddleOCR 服务', desc: '将含打码前原文的 PDF 副本上传至配置的服务' },
   { value: 'baidu', label: '百度 OCR', desc: '将打码前的页面图像上传至百度 OCR' },
 ];
-
-const LEGAL_DOCUMENTS = {
-  terms: { title: '使用条款', zh: termsZh, en: termsEn },
-  privacy: { title: '隐私说明', zh: privacyZh, en: privacyEn },
-};
 
 const REDACTION_SCOPE_OPTIONS: { value: RedactionScope; label: string; desc: string }[] = [
   { value: 'strict', label: '严格', desc: '遮盖范围较小。扫描页只在单个识别词内匹配。' },
@@ -58,8 +50,8 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const [saveError, setSaveError] = useState('');
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const savedOcr = useRef(DEFAULT_SETTINGS);
-  const [legal, setLegal] = useState<keyof typeof LEGAL_DOCUMENTS | null>(null);
-  const [legalLanguage, setLegalLanguage] = useState<'zh' | 'en'>('zh');
+  const [legal, setLegal] = useState<LegalDocument | null>(null);
+  const [legalLanguage, setLegalLanguage] = useState<LegalLanguage>('zh');
   const [validating, setValidating] = useState(false);
   const [validateMsg, setValidateMsg] = useState('');
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>();
@@ -487,18 +479,6 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
             disabled={saveDisabled}>{saving ? '正在保存...' : '保存'}</button>
         </div>
     </ModalDialog>
-    {legal && <ModalDialog className="drawer" labelledBy="legal-title" onDismiss={() => setLegal(null)}>
-      <div className="drawer-header">
-        <h2 id="legal-title" className="drawer-title">{LEGAL_DOCUMENTS[legal].title}</h2>
-        <button type="button" className="drawer-close" aria-label="关闭法律文件" onClick={() => setLegal(null)}>×</button>
-      </div>
-      <div className="drawer-body">
-        <label className="form-label" htmlFor="legal-language">语言 / Language</label>
-        <select id="legal-language" className="form-select" value={legalLanguage} onChange={event => setLegalLanguage(event.target.value as 'zh' | 'en')}>
-          <option value="zh">简体中文</option><option value="en">English</option>
-        </select>
-        <pre className="legal-text" lang={legalLanguage === 'zh' ? 'zh-CN' : 'en'}>{LEGAL_DOCUMENTS[legal][legalLanguage]}</pre>
-      </div>
-    </ModalDialog>}
+    {legal && <LegalDocumentDialog kind={legal} language={legalLanguage} onLanguageChange={setLegalLanguage} onClose={() => setLegal(null)} />}
   </>;
 }

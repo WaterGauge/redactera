@@ -1,6 +1,7 @@
 import './index.css';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
+import { LegalStartup } from './components/LegalStartup';
 import pkg from '../package.json';
 import { SettingsModal } from './components/SettingsModal';
 import { ProcessingWarnings } from './components/ProcessingWarnings';
@@ -89,10 +90,10 @@ function resultReady(current: Session): boolean {
   return !!current.result && current.result.input === current.input;
 }
 
-function App() {
+function App({ initialStatus = '' }: { initialStatus?: string }) {
   const [session, setSession] = useState<Session>(() => ({
     input: { version: 0, filePath: null, fileName: null, keywords: [], settings: { ...DEFAULT_SETTINGS } },
-    result: null, operation: null, status: '', fileLoading: false, settingsReady: false, settingsOpen: false,
+    result: null, operation: null, status: initialStatus, fileLoading: false, settingsReady: false, settingsOpen: false,
     backend: null, backendUnavailable: false, exportDialog: null, pendingExport: null, retryExport: null,
     previewError: null, progress: null, saved: null,
   }));
@@ -140,7 +141,7 @@ function App() {
       commit(changed ? {
         ...current, input: { ...current.input, settings, version: current.input.version + 1 },
         result: null, operation: null, pendingExport: null, retryExport: null, previewError: null, saved: null, settingsReady: true,
-        status: '',
+        status: request === 1 ? current.status : '',
       } : { ...current, settingsReady: true });
     } catch (error) {
       if (!mounted.current || request !== settingsSequence.current) return;
@@ -597,4 +598,4 @@ function App() {
 }
 
 const root = createRoot(document.getElementById('root')!);
-root.render(<App />);
+root.render(<LegalStartup>{initialStatus => <App initialStatus={initialStatus} />}</LegalStartup>);
