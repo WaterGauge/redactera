@@ -1,5 +1,6 @@
 // src/types/settings.ts
 export type OcrMode = 'local' | 'paddle' | 'baidu';
+export const BAIDU_OCR_ORIGIN = 'https://aip.baidubce.com';
 export type RedactionScope = 'strict' | 'normal' | 'loose' | 'line' | 'paragraph';
 export type CredentialStorageStatus = 'available' | 'unavailable' | 'legacy' | 'locked' | 'decrypt-error' | 'read-error';
 
@@ -35,6 +36,17 @@ export interface AppSettings {
   credential_storage_status?: CredentialStorageStatus;
   credential_read_id?: string;
   has_saved_credentials?: boolean;
+  // Main-issued read metadata for the configured service and recipient.
+  cloud_ocr_authorized?: boolean;
+}
+
+export function cloudOcrRecipient(settings: Pick<AppSettings, 'ocr_mode' | 'paddle_api_url'>): string | undefined {
+  if (settings.ocr_mode === 'baidu') return `baidu:${BAIDU_OCR_ORIGIN}`;
+  if (settings.ocr_mode === 'paddle') return `paddle:${settings.paddle_api_url.trim().replace(/\/+$/, '')}`;
+}
+
+export function effectiveOcrMode(settings: AppSettings): OcrMode {
+  return settings.cloud_ocr_authorized ? settings.ocr_mode : 'local';
 }
 
 export interface DesensitizationWarning {

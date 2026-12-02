@@ -132,6 +132,7 @@ summary { cursor: pointer; }
 .drawer-close:hover:not(:disabled) { background: var(--bg); }
 .drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4); }
 .drawer-body > .form-help-text { margin: 0 0 var(--space-4); }
+.legal-text { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .drawer-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); flex-shrink: 0; max-height: 50%; overflow-y: auto; }
 .drawer-footer > [role='status'], .drawer-footer > [role='alert'] { flex-basis: 100%; font-size: 12px; overflow-wrap: anywhere; }
 .drawer-footer > [role='alert'] { color: var(--error); }

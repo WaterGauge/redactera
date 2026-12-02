@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
+import termsZh from '../../docs/legal/TERMS_OF_USE.zh-CN.md?raw';
+import termsEn from '../../docs/legal/TERMS_OF_USE.en.md?raw';
+import privacyZh from '../../docs/legal/PRIVACY.zh-CN.md?raw';
+import privacyEn from '../../docs/legal/PRIVACY.en.md?raw';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
-import { CREDENTIAL_STORAGE_MESSAGES, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
+import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
 import { ModalDialog } from './ModalDialog';
@@ -11,9 +15,14 @@ interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreferen
 
 const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
   { value: 'local', label: '本地识别', desc: '在本机识别，不上传文档' },
-  { value: 'paddle', label: 'PaddleOCR 服务', desc: '将原始 PDF 上传至配置的服务' },
+  { value: 'paddle', label: 'PaddleOCR 服务', desc: '将含打码前原文的 PDF 副本上传至配置的服务' },
   { value: 'baidu', label: '百度 OCR', desc: '将打码前的页面图像上传至百度 OCR' },
 ];
+
+const LEGAL_DOCUMENTS = {
+  terms: { title: '使用条款', zh: termsZh, en: termsEn },
+  privacy: { title: '隐私说明', zh: privacyZh, en: privacyEn },
+};
 
 const REDACTION_SCOPE_OPTIONS: { value: RedactionScope; label: string; desc: string }[] = [
   { value: 'strict', label: '严格', desc: '遮盖范围较小。扫描页只在单个识别词内匹配。' },
@@ -102,6 +111,9 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const savedOcr = useRef(DEFAULT_SETTINGS);
+  const [legal, setLegal] = useState<keyof typeof LEGAL_DOCUMENTS | null>(null);
+  const [legalLanguage, setLegalLanguage] = useState<'zh' | 'en'>('zh');
   const [validating, setValidating] = useState(false);
   const [validateMsg, setValidateMsg] = useState('');
   const [currentVersion, setCurrentVersion] = useState('加载中...');
@@ -119,6 +131,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
       const loaded = await window.electronAPI.getSettings(includeCredentials);
       if (!mountedRef.current || sequence !== settingsReadSequence.current) return;
       if (!validateSettings(loaded)) throw new Error('Invalid settings response');
+      savedOcr.current = loaded;
       const preserveCredentials = preserveDraft && !credentialStorageBlocked(loaded.credential_storage_status);
       setCredentialsLoaded(includeCredentials && !credentialStorageBlocked(loaded.credential_storage_status));
       if (!preserveCredentials) editedCredentials.current.clear();
@@ -162,7 +175,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   }, []);
 
   const handleClose = () => { if (!savingRef.current && !pickingFolderRef.current) onClose(); };
-  const handleSave = async () => {
+  const handleSave = async (requestCloudConsent = false) => {
     const includeCredentials = editedCredentials.current.size > 0 ||
       (credentialsLoaded && settings.credential_storage_status === 'legacy');
     if (savingRef.current || pickingFolderRef.current || loadingSettingsRef.current || !settingsLoaded ||
@@ -170,7 +183,10 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
         (includeCredentials && credentialStorageBlocked(settings.credential_storage_status))) return;
     savingRef.current = true; setSaving(true); setSaveError('');
     try {
-      const result = await window.electronAPI.saveSettings({ ...settings }, includeCredentials);
+      const result = requestCloudConsent
+        ? await window.electronAPI.saveSettings(settings, includeCredentials, true)
+        : await window.electronAPI.saveSettings(settings, includeCredentials);
+      if (result?.cancelled) return;
       if (result?.success !== true) throw new Error('设置保存失败');
       onMotionPreferenceChange?.(draftMotion);
       onClose(editedCredentials.current.size > 0);
@@ -197,6 +213,11 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   // fractions. Show the actual stored value until the user moves the slider.
   const historicalThreshold = settings.fuzzy_match_threshold < 0.5 ||
     Math.abs(settings.fuzzy_match_threshold * 20 - Math.round(settings.fuzzy_match_threshold * 20)) > 1e-8;
+  const recipient = cloudOcrRecipient(settings);
+  const changingCloudRecipient = !!recipient && recipient !== cloudOcrRecipient(savedOcr.current);
+  const cloudNeedsConsent = !!recipient && (changingCloudRecipient || !savedOcr.current.cloud_ocr_authorized);
+  const saveDisabled = saving || pickingFolder || loadingSettings || !settingsLoaded || settings.credential_storage_status === 'read-error' ||
+    (editedCredentials.current.size > 0 && credentialStorageBlocked(settings.credential_storage_status));
   const selectedScopeIndex = findScopeIndex(settings.redaction_scope);
   const selectedScope = REDACTION_SCOPE_OPTIONS[selectedScopeIndex] ?? REDACTION_SCOPE_OPTIONS[1];
   const displayCurrentVersion = currentVersion === '加载中...' || currentVersion === '未知'
@@ -235,7 +256,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     }
   };
 
-  return (
+  return <>
     <ModalDialog className="drawer" labelledBy="settings-title" onDismiss={handleClose}>
         <div className="drawer-header">
           <h2 id="settings-title" className="drawer-title">设置</h2>
@@ -257,7 +278,15 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
               ))}
             </div>
             {settings.ocr_mode !== 'local' && (
-              <p id="cloud-ocr-data" className="form-help-text">云端识别发生在打码前。数据如何使用、保存和删除，由服务方决定。</p>
+              <div>
+                <p className="form-help-text"><span id="cloud-ocr-data">云端识别发生在打码前。数据如何使用、保存和删除，由服务方决定。</span>{' '}
+                  <button type="button" className="btn-link-inline" onClick={() => setLegal('privacy')}>阅读隐私说明</button>
+                </p>
+                {cloudNeedsConsent && !changingCloudRecipient && <div className="form-inline">
+                  <span className="form-help-text">云识别尚未授权，当前使用本地识别。</span>
+                  <button type="button" className="btn-validate" disabled={saveDisabled} onClick={() => void handleSave(true)}>授权云识别…</button>
+                </div>}
+              </div>
             )}
           </div>
 
@@ -300,6 +329,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                 </button>
                 {validateMsg && <span role="status" className="validate-msg">{validateMsg}</span>}
               </div>
+              <p className="form-help-text">验证仅将密钥发送给百度，用于获取访问令牌。</p>
             </div>
           )}
 
@@ -313,7 +343,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
             </div>
             <div className="form-field">
               <label className="form-label" htmlFor="ocr-language">识别语言（仅本地）</label>
-              <select id="ocr-language" className="form-select" value={settings.ocr_language} disabled={settings.ocr_mode !== 'local'} onChange={e => set('ocr_language', e.target.value as AppSettings['ocr_language'])}>
+              <select id="ocr-language" className="form-select" value={settings.ocr_language} disabled={settings.ocr_mode !== 'local' && !cloudNeedsConsent} onChange={e => set('ocr_language', e.target.value as AppSettings['ocr_language'])}>
                 <option value="chi_sim+eng">简体中文 + 英文</option>
                 <option value="chi_tra+eng">繁体中文 + 英文</option>
                 <option value="eng">仅英文</option>
@@ -497,7 +527,13 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
             )}
           </details>
 
-
+          <details className="form-section optional-settings">
+            <summary>使用条款与隐私</summary>
+            <div className="form-inline">
+              <button type="button" className="btn-link-inline" onClick={() => setLegal('terms')}>使用条款</button>
+              <button type="button" className="btn-link-inline" onClick={() => setLegal('privacy')}>隐私说明</button>
+            </div>
+          </details>
         </div>
 
         <div className="drawer-footer">
@@ -513,10 +549,22 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
           )}
           {saveError && <div role="alert">{saveError}</div>}
           <button className="btn-drawer-cancel" onClick={handleClose} disabled={saving || pickingFolder}>取消</button>
-          <button className="btn-drawer-save" onClick={handleSave}
-            disabled={saving || pickingFolder || loadingSettings || !settingsLoaded || settings.credential_storage_status === 'read-error' ||
-              (editedCredentials.current.size > 0 && credentialStorageBlocked(settings.credential_storage_status))}>{saving ? '正在保存...' : '保存'}</button>
+          <button className="btn-drawer-save" onClick={() => void handleSave(changingCloudRecipient)}
+            disabled={saveDisabled}>{saving ? '正在保存...' : '保存'}</button>
         </div>
     </ModalDialog>
-  );
+    {legal && <ModalDialog className="drawer" labelledBy="legal-title" onDismiss={() => setLegal(null)}>
+      <div className="drawer-header">
+        <h2 id="legal-title" className="drawer-title">{LEGAL_DOCUMENTS[legal].title}</h2>
+        <button type="button" className="drawer-close" aria-label="关闭法律文件" onClick={() => setLegal(null)}>×</button>
+      </div>
+      <div className="drawer-body">
+        <label className="form-label" htmlFor="legal-language">语言 / Language</label>
+        <select id="legal-language" className="form-select" value={legalLanguage} onChange={event => setLegalLanguage(event.target.value as 'zh' | 'en')}>
+          <option value="zh">简体中文</option><option value="en">English</option>
+        </select>
+        <pre className="legal-text" lang={legalLanguage === 'zh' ? 'zh-CN' : 'en'}>{LEGAL_DOCUMENTS[legal][legalLanguage]}</pre>
+      </div>
+    </ModalDialog>}
+  </>;
 }

@@ -56,6 +56,7 @@ export function validateSettings(settings: unknown): settings is AppSettings {
   }
   if (s.credential_read_id !== undefined && typeof s.credential_read_id !== 'string') return false;
   if (s.has_saved_credentials !== undefined && typeof s.has_saved_credentials !== 'boolean') return false;
+  if (s.cloud_ocr_authorized !== undefined && typeof s.cloud_ocr_authorized !== 'boolean') return false;
 
   return true;
 }

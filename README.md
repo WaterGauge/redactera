@@ -25,25 +25,25 @@
 ## 处理范围
 
 - 支持跨行文字和扫描页面的识别。导出 PDF 时会清理附件、书签和元数据等内容，并将表单、批注等交互内容转为静态页面。
-- 默认在本机识别，文档留在设备上。选择 PaddleOCR 时会向配置的服务上传原始 PDF，选择百度 OCR 时会上传打码前的页面图像。
+- 默认在本机识别，文档留在设备上。启用云识别前须授权所选服务。PaddleOCR 接收含打码前原文的静态 PDF 副本，百度 OCR 接收打码前需要识别的页面图像。 [隐私说明](docs/legal/PRIVACY.zh-CN.md)
 - 识别结果受页面结构和图像质量影响。共享前请核对关键文字和扫描页。没有找到关键词时，另存的副本仍会保留原文。
 
 ## 安装
 
 从 Releases 选择适合系统和处理器的安装包，并与同一版本的 SHA256 校验文件核对。macOS 和 Windows 的可用附件及要求以对应版本为准。
 
-旧版用户可以直接下载 2.0.0 的 DMG 或 Setup.exe，按正常安装流程手动升级。macOS 发行采用临时签名（ad hoc），首次打开及旧名应用迁移见 [macOS 安装说明](docs/handbook/mac-signing-notarization.md)。
+旧版用户可下载当前发行版手动升级。Windows 11 x64 使用离线 Setup，默认仅为当前账户安装。macOS 发行采用临时签名（ad hoc），首次打开及旧名应用迁移见 [macOS 安装说明](docs/handbook/mac-signing-notarization.md)。
 
 ## 文档
 
 - [开发与构建](docs/public/development.md)、[测试](docs/public/testing.md)、[架构与数据处理](docs/public/architecture.md)
 - [版本记录](CHANGELOG.md)、[发布流程](docs/releases.md)、[贡献方式](CONTRIBUTING.md)
-- [安全问题报告](SECURITY.md)、[AGPLv3 项目许可证](LICENSE)、[第三方组件许可](docs/public/licensing.md)
+- [安全问题报告](SECURITY.md)、[AGPLv3 项目许可证](LICENSE)、[第三方组件许可](docs/public/licensing.md)、[使用条款](docs/legal/TERMS_OF_USE.zh-CN.md)
 
 ## English
 
 Redactera is a desktop app for removing sensitive PDF content by keyword. Open a PDF, enter one term per line, and export a copy. You can preview matches before exporting to PDF or PNG ZIP.
 
-OCR runs locally by default. PaddleOCR sends the original PDF to the configured service. Baidu OCR sends page images before redaction. Check the exported copy before sharing, especially for scanned documents.
+OCR runs locally by default. Cloud OCR requires approval for the selected service. PaddleOCR receives a static PDF copy with the original content. Baidu OCR receives images of pages that need recognition before redaction. Check the exported copy before sharing, especially for scanned documents. [Privacy Notice](docs/legal/PRIVACY.en.md)
 
-The screenshot shows the development build. To upgrade from PDF Desensitization, get the Redactera 2.0.0 installer and SHA256 checksums from [Releases](https://github.com/WaterGauge/redactera/releases). For macOS installation and migration from the earlier app name, see the [macOS first-launch guide](docs/handbook/mac-signing-notarization.md).
+The screenshot shows the development build. To upgrade from PDF Desensitization, get the current installer and SHA256 checksums from [Releases](https://github.com/WaterGauge/redactera/releases). For macOS installation and migration from the earlier app name, see the [macOS first-launch guide](docs/handbook/mac-signing-notarization.md).

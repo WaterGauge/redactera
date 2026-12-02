@@ -218,12 +218,12 @@
       ]
     },
     {
-      "archive": "openssl-3.6.5-hf411b9b_0.conda",
-      "sha256": "bc44625e0c6d83f3e02b5f6adc01e0e3ca7001d3d94e24959591a57f5a011b9a",
+      "archive": "openssl-3.5.9-hf411b9b_0.conda",
+      "sha256": "827e55e37cc3208f285ae435b13bd1f389d35728d3aa6974ee447c7086232cc5",
       "files": [
         {
           "member": "Library/bin/libcrypto-3-x64.dll",
-          "sha256": "7ff26fb03c914b87e22f55c6abed6eda0bfbfc628f9c1f1fde67993ddf1f8d47"
+          "sha256": "bcea8e28e86839b186c90bbbe33a0dcc67e52131f66d07c8c053bbc4173b685f"
         }
       ]
     },

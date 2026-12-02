@@ -51,6 +51,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Install Node dependencies for Python integration tests
+        run: npm ci
       - name: Prepare pinned release Python
         run: node scripts/prepare-release-python.cjs
       - name: Install dependencies
@@ -70,7 +72,7 @@ jobs:
           "$icon_python" scripts/generate-icons.py --check
         shell: bash
       - name: Run mypy
-        run: cd python-backend && python -m mypy --config-file mypy.ini main.py pdf_processor.py request_context.py diagnostics.py paddle_http.py build_info.py build_backend.py windows_lifecycle.py
+        run: cd python-backend && python source_inventory.py --check-types
       - name: Run Python tests with coverage (macOS)
         if: matrix.os == 'macos-latest'
         run: cd python-backend && python -m pytest --cov=. --cov-report=xml

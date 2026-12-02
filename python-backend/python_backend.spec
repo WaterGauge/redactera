@@ -8,6 +8,7 @@ from pathlib import Path
 source_directory = Path(SPEC).resolve().parent
 sys.path.insert(0, str(source_directory))
 from build_info import source_contract
+from source_inventory import verify_analysis_toc
 
 input_path = os.environ.get('PDF_BACKEND_BUILD_INPUT')
 if not input_path or not Path(input_path).is_absolute():
@@ -53,6 +54,8 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+# Check the actual collected Python sources, not only the input hash.
+verify_analysis_toc(source_directory.parent, [*a.pure, *a.scripts])
 if sys.platform == "win32":
     # Use the installed Microsoft x64 redistributable at runtime. PyInstaller
     # can otherwise pick up a machine's copy while resolving MuPDF imports.

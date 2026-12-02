@@ -3,12 +3,17 @@ import https from 'https';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import type { App, SafeStorage } from 'electron';
-import { CREDENTIAL_STORAGE_MESSAGES, credentialStorageBlocked, DEFAULT_SETTINGS,
+import { BAIDU_OCR_ORIGIN, CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS,
   type AppSettings, type CredentialStorageStatus } from '../types/settings';
 import { validateSettings } from '../utils/validation';
 
+type OcrRequest = Pick<AppSettings, 'ocr_mode' | 'paddle_api_url'>;
+type ProcessingOcr = Pick<AppSettings, 'ocr_mode'> &
+  Partial<Pick<AppSettings, 'paddle_api_url' | 'paddle_token' | 'baidu_api_key' | 'baidu_secret_key'>>;
+
 interface SettingsManagerDependencies {
   app: Pick<App, 'getPath'>;
+  profileDirectory?: string;
   safeStorage: Pick<SafeStorage, 'isEncryptionAvailable' | 'encryptString' | 'decryptString'> &
     Partial<Pick<SafeStorage, 'getSelectedStorageBackend'>>;
   fsImpl?: Pick<typeof fs, 'readFileSync' | 'writeFileSync' | 'openSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'unlinkSync'>;
@@ -20,8 +25,10 @@ export interface SettingsManager {
   getSettingsPath(): string;
   readPreferences(): AppSettings;
   readSettings(): AppSettings;
-  writeSettings(settings: AppSettings): void;
-  writePreferences(settings: AppSettings): void;
+  readProcessingOcr(requested: OcrRequest): ProcessingOcr;
+  verifyInstallerProfile(expectedRevision: string): boolean;
+  writeSettings(settings: AppSettings, approvedRecipient?: string): void;
+  writePreferences(settings: AppSettings, approvedRecipient?: string): void;
   validateBaiduKeys(apiKey: string, secretKey: string): Promise<boolean>;
 }
 
@@ -46,7 +53,8 @@ function encryptCredential(
 }
 
 const CREDENTIAL_KEYS = ['paddle_token', 'baidu_api_key', 'baidu_secret_key'] as const;
-type StoredSettings = Omit<AppSettings, 'credential_storage_status' | 'credential_read_id'> & { _encrypted?: boolean };
+type StoredSettings = Omit<AppSettings, 'credential_storage_status' | 'credential_read_id' | 'has_saved_credentials' |
+  'cloud_ocr_authorized'> & { _encrypted?: boolean; _cloud_ocr_consent?: string };
 
 function persistentSettings(settings: AppSettings): StoredSettings {
   // Explicit persistent fields exclude metadata, markers and unknown copies.
@@ -69,6 +77,7 @@ interface DiskState {
   revision: string;
   encrypted: boolean;
   readError: boolean;
+  cloudConsent?: string;
 }
 
 interface ReadState {
@@ -78,14 +87,32 @@ interface ReadState {
   hasCredentials: boolean;
 }
 
+function consentDigest(recipient: string): string {
+  return createHash('sha256').update(recipient).digest('hex');
+}
+
+function hasCloudConsent(state: DiskState): boolean {
+  const recipient = cloudOcrRecipient(state.settings);
+  return recipient !== undefined && state.cloudConsent === consentDigest(recipient);
+}
+
+function preserveCloudConsent(toSave: StoredSettings, current: DiskState, approvedRecipient?: string): void {
+  const recipient = cloudOcrRecipient(toSave);
+  if (recipient && (approvedRecipient === recipient || (hasCloudConsent(current) && cloudOcrRecipient(current.settings) === recipient))) {
+    toSave._cloud_ocr_consent = consentDigest(recipient);
+  }
+}
+
 export function createSettingsManager({
   app,
+  profileDirectory,
   safeStorage,
   fsImpl = fs,
   httpsImpl = https,
   platform = process.platform,
 }: SettingsManagerDependencies): SettingsManager {
-  const getSettingsPath = (): string => path.join(app.getPath('userData'), 'settings.json');
+  if (profileDirectory !== undefined && !path.isAbsolute(profileDirectory)) throw Error('Invalid settings profile directory');
+  const getSettingsPath = (): string => path.join(profileDirectory ?? app.getPath('userData'), 'settings.json');
   const reads = new Map<string, { status?: CredentialStorageStatus; revision: string; credentialsLoaded: boolean }>();
 
   const rememberRead = (revision: string, status: CredentialStorageStatus | undefined, credentialsLoaded: boolean): string => {
@@ -120,7 +147,8 @@ export function createSettingsManager({
       const merged: StoredSettings = { ...DEFAULT_SETTINGS, ...parsed };
       // Validate the disk marker before interpreting or discarding it.
       if (!validateSettings(merged)) throw new Error('Invalid settings');
-      return { settings: persistentSettings(merged), revision, encrypted: merged._encrypted === true, readError: false };
+      return { settings: persistentSettings(merged), revision, encrypted: merged._encrypted === true, readError: false,
+        cloudConsent: merged._cloud_ocr_consent };
     } catch {
       return { settings: { ...DEFAULT_SETTINGS }, revision, encrypted: false, readError: true };
     }
@@ -131,11 +159,11 @@ export function createSettingsManager({
     const status = state.readError ? 'read-error' : undefined;
     return { ...withoutCredentials(state.settings), credential_storage_status: status,
       credential_read_id: rememberRead(state.revision, status, false),
+      cloud_ocr_authorized: hasCloudConsent(state),
       has_saved_credentials: CREDENTIAL_KEYS.some(key => state.settings[key] !== '') };
   };
 
-  const readStored = (): ReadState => {
-    const { settings, revision, encrypted, readError } = readDisk();
+  const readStored = ({ settings, revision, encrypted, readError } = readDisk()): ReadState => {
     if (readError) return { settings, revision, status: 'read-error', hasCredentials: false };
     const hasCredentials = CREDENTIAL_KEYS.some(key => settings[key] !== '');
     const available = secureStorageAvailable();
@@ -153,10 +181,30 @@ export function createSettingsManager({
   };
 
   const readSettings = (): AppSettings => {
-    const state = readStored();
+    const disk = readDisk();
+    const state = readStored(disk);
     return { ...state.settings, credential_storage_status: state.status,
       credential_read_id: rememberRead(state.revision, state.status, true),
+      cloud_ocr_authorized: hasCloudConsent(disk),
       has_saved_credentials: state.hasCredentials };
+  };
+
+  const readProcessingOcr = (requested: OcrRequest): ProcessingOcr => {
+    const disk = readDisk();
+    // The pending document may only go to the service shown in its settings snapshot.
+    if (!hasCloudConsent(disk) || cloudOcrRecipient(disk.settings) !== cloudOcrRecipient(requested)) {
+      return { ocr_mode: 'local' };
+    }
+    const { settings, status } = readStored(disk);
+    if (credentialStorageBlocked(status)) throw new Error(CREDENTIAL_STORAGE_MESSAGES[status]);
+    return settings.ocr_mode === 'paddle'
+      ? { ocr_mode: 'paddle', paddle_api_url: settings.paddle_api_url, paddle_token: settings.paddle_token }
+      : { ocr_mode: 'baidu', baidu_api_key: settings.baidu_api_key, baidu_secret_key: settings.baidu_secret_key };
+  };
+
+  const verifyInstallerProfile = (expectedRevision: string): boolean => {
+    const { revision, status } = readStored();
+    return revision === expectedRevision && !credentialStorageBlocked(status);
   };
 
   const replaceSettings = (serialized: string): void => {
@@ -182,21 +230,23 @@ export function createSettingsManager({
     }
   };
 
-  const writeSettings = (settings: AppSettings): void => {
+  const writeSettings = (settings: AppSettings, approvedRecipient?: string): void => {
     if (!validateSettings(settings) || '_encrypted' in settings) {
       throw new Error('Invalid settings format');
     }
 
-    const current = readStored();
+    const disk = readDisk();
+    const current = readStored(disk);
     if (credentialStorageBlocked(current.status)) throw new Error(CREDENTIAL_STORAGE_MESSAGES[current.status]);
     const receipt = settings.credential_read_id ? reads.get(settings.credential_read_id) : undefined;
     if (credentialStorageBlocked(settings.credential_storage_status) ||
         (settings.credential_read_id !== undefined && (!receipt || credentialStorageBlocked(receipt.status) || receipt.revision !== current.revision)) ||
-        (current.hasCredentials && !receipt?.credentialsLoaded)) {
+        (current.hasCredentials && !receipt?.credentialsLoaded) || (approvedRecipient && !receipt)) {
       throw new Error('设置已变更或凭证未成功载入，请重新读取设置后再保存。');
     }
 
     const toSave = persistentSettings(settings);
+    preserveCloudConsent(toSave, disk, approvedRecipient);
     if (CREDENTIAL_KEYS.some(key => settings[key] !== '')) {
       if (!secureStorageAvailable()) throw new Error(CREDENTIAL_STORAGE_MESSAGES.unavailable);
       try {
@@ -210,7 +260,7 @@ export function createSettingsManager({
     replaceSettings(JSON.stringify(toSave, null, 2));
   };
 
-  const writePreferences = (settings: AppSettings): void => {
+  const writePreferences = (settings: AppSettings, approvedRecipient?: string): void => {
     if (!validateSettings(settings) || '_encrypted' in settings) throw new Error('Invalid settings format');
     const current = readDisk();
     if (current.readError) throw new Error(CREDENTIAL_STORAGE_MESSAGES['read-error']);
@@ -219,6 +269,7 @@ export function createSettingsManager({
       throw new Error('设置已变更，请重新读取后再保存。');
     }
     const toSave = persistentSettings(settings);
+    preserveCloudConsent(toSave, current, approvedRecipient);
     // Ordinary preferences preserve the stored credential bytes without decrypting.
     for (const key of CREDENTIAL_KEYS) toSave[key] = current.settings[key];
     if (current.encrypted) toSave._encrypted = true;
@@ -230,7 +281,7 @@ export function createSettingsManager({
       const body = new URLSearchParams({
         grant_type: 'client_credentials', client_id: apiKey, client_secret: secretKey,
       }).toString();
-      const request = httpsImpl.request('https://aip.baidubce.com/oauth/2.0/token', {
+      const request = httpsImpl.request(`${BAIDU_OCR_ORIGIN}/oauth/2.0/token`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -263,6 +314,8 @@ export function createSettingsManager({
     getSettingsPath,
     readPreferences,
     readSettings,
+    readProcessingOcr,
+    verifyInstallerProfile,
     writeSettings,
     writePreferences,
     validateBaiduKeys,

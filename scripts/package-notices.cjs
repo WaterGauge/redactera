@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const installerNotices = 'scripts/windows-installer/notices';
+const installerNotices = 'scripts/windows-installer/wix/notices';
 
 const files = [
   ['electron', 'LICENSE'],

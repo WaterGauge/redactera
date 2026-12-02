@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Theme xmlns="http://wixtoolset.org/schemas/v4/thmutil">
+  <Font Id="0" Height="-14" Foreground="windowtext" Background="window">Segoe UI</Font>
+  <Font Id="1" Height="-24" Foreground="windowtext" Background="window">Segoe UI</Font>
+  <Window Width="500" Height="316" HexStyle="100a0000" FontId="0" Caption="#(loc.Caption)">
+    <Label X="24" Y="20" Width="452" Height="35" FontId="1" Visible="yes">Redactera</Label>
+
+    <Page Name="Loading">
+      <Label X="24" Y="76" Width="452" Height="38">Preparing setup…</Label>
+    </Page>
+    <Page Name="Help">
+      <Label X="24" Y="76" Width="452" Height="160">#(loc.HelpText)</Label>
+      <Button Name="HelpCloseButton" X="372" Y="256" Width="104" Height="32" TabStop="yes">
+        <Text>#(loc.HelpCloseButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <Page Name="Install">
+      <Label X="24" Y="76" Width="452" Height="44">Install Redactera on this computer.</Label>
+      <Label Name="InstallVersion" X="24" Y="130" Width="452" Height="28" VisibleCondition="WixStdBAShowVersion">#(loc.InstallVersion)</Label>
+      <Button Name="OptionsButton" X="24" Y="256" Width="128" Height="32" TabStop="yes">
+        <Text>Install options</Text>
+        <ChangePageAction Page="Options" />
+      </Button>
+      <Button Name="InstallButton" X="256" Y="256" Width="104" Height="32" TabStop="yes"
+              ElevationShieldCondition="WixStdBAScope = &quot;PerMachine&quot; AND NOT WixBundleElevated">#(loc.InstallInstallButton)</Button>
+      <Button Name="InstallCancelButton" X="372" Y="256" Width="104" Height="32" TabStop="yes">
+        <Text>#(loc.InstallCancelButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <Page Name="Options">
+      <Label X="24" Y="76" Width="452" Height="25">Choose who can use this installation.</Label>
+      <RadioButtons Name="WixStdBAScope">
+        <RadioButton X="24" Y="117" Width="452" Height="26" TabStop="yes" Value="PerUser">#(loc.OptionsPerUserScopeText)</RadioButton>
+        <RadioButton X="24" Y="156" Width="452" Height="26" TabStop="yes" Value="PerMachine">#(loc.OptionsPerMachineScopeText)</RadioButton>
+      </RadioButtons>
+      <Button Name="OptionsOkButton" X="256" Y="256" Width="104" Height="32" TabStop="yes">
+        <Text>#(loc.OptionsOkButton)</Text>
+        <ChangePageAction Page="Install" />
+      </Button>
+      <Button Name="OptionsCancelButton" X="372" Y="256" Width="104" Height="32" TabStop="yes">
+        <Text>#(loc.OptionsCancelButton)</Text>
+        <ChangePageAction Page="Install" Cancel="yes" />
+      </Button>
+    </Page>
+    <Page Name="Progress">
+      <Label X="24" Y="76" Width="452" Height="25">#(loc.ProgressHeader)</Label>
+      <Label Name="OverallProgressPackageText" X="24" Y="111" Width="452" Height="24" />
+      <Progressbar Name="OverallCalculatedProgressbar" X="24" Y="148" Width="452" Height="18" />
+      <Button Name="ProgressCancelButton" X="372" Y="256" Width="104" Height="32" TabStop="yes">#(loc.ProgressCancelButton)</Button>
+    </Page>
+    <Page Name="Modify">
+      <Label X="24" Y="76" Width="452" Height="38">#(loc.ModifyHeader)</Label>
+      <Button Name="RepairButton" X="140" Y="256" Width="104" Height="32" TabStop="yes" HideWhenDisabled="yes"
+              ElevationShieldCondition="WixBundleDetectedScope = 1 AND NOT WixBundleElevated">#(loc.ModifyRepairButton)</Button>
+      <Button Name="UninstallButton" X="256" Y="256" Width="104" Height="32" TabStop="yes"
+              ElevationShieldCondition="WixBundleDetectedScope = 1 AND NOT WixBundleElevated">#(loc.ModifyUninstallButton)</Button>
+      <Button Name="ModifyCancelButton" X="372" Y="256" Width="104" Height="32" TabStop="yes">
+        <Text>#(loc.ModifyCancelButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <Page Name="Success">
+      <Label X="24" Y="76" Width="452" Height="38">
+        <Text>#(loc.SuccessHeader)</Text>
+        <Text Condition="WixBundleAction = 3">#(loc.SuccessUninstallHeader)</Text>
+        <Text Condition="WixBundleAction = 5">#(loc.SuccessInstallHeader)</Text>
+        <Text Condition="WixBundleAction = 7">#(loc.SuccessRepairHeader)</Text>
+      </Label>
+      <Label X="24" Y="128" Width="452" Height="44" VisibleCondition="WixStdBARestartRequired">#(loc.SuccessRestartText)</Label>
+      <Button Name="SuccessRestartButton" X="256" Y="256" Width="104" Height="32" TabStop="yes" HideWhenDisabled="yes">#(loc.SuccessRestartButton)</Button>
+      <Button Name="SuccessCloseButton" X="372" Y="256" Width="104" Height="32" TabStop="yes">
+        <Text>#(loc.SuccessCloseButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+    <Page Name="Failure">
+      <Label X="24" Y="76" Width="452" Height="28">#(loc.FailureHeader)</Label>
+      <Hypertext Name="FailureMessageText" X="24" Y="114" Width="452" Height="78" TabStop="yes" HideWhenDisabled="yes" />
+      <Hypertext Name="FailureLogFileLink" X="24" Y="199" Width="452" Height="44" TabStop="yes" HideWhenDisabled="yes">#(loc.FailureHyperlinkLogText)</Hypertext>
+      <Button Name="FailureCloseButton" X="372" Y="256" Width="104" Height="32" TabStop="yes">
+        <Text>#(loc.FailureCloseButton)</Text>
+        <CloseWindowAction />
+      </Button>
+    </Page>
+  </Window>
+</Theme>

@@ -1,0 +1,17 @@
+{
+  "1.2.0": {
+    "SetupSha256": "1229e80f35d6fc533f76c89b19b572850091cc8323da087477d2febc4f7f311a",
+    "UpdaterSha256": "76359cd4b0349a83337b941332ad042c90351c2bb0a4628307740324c97984cc",
+    "PackageSha256": "e03144ff8723d6b70b387cadb2460c1ca4fce8fb2ce8aa07a2a53579e6007c96"
+  },
+  "2.0.0": {
+    "SetupSha256": "62b6438423eaae30782b359e9b6bac2f0ddbf10d48a0ff9f4326af78bb9761e6",
+    "UpdaterSha256": "ab6d8b7c1e3e529186cd4883ef5e78c7fe18e02e0410edae0a3f2c55627364cd",
+    "PackageSha256": "e53fab47b239cb683ac850b0000dddeb4d96a26808557f51a491f33c97c7d123"
+  },
+  "2.0.1": {
+    "SetupSha256": "d6786e076e1a0ce9feab26e02bebbeee756195b67675ee63474d7016e2132125",
+    "UpdaterSha256": "7bf13bc9e368cf2fca9697750b5c49875b3de48f0da4ed16bebad4d35b379c52",
+    "PackageSha256": "4db29e992d1cbcd82adfac0208ac2fd6babc025a6a8fa4aa0d6518b9c348bc86"
+  }
+}

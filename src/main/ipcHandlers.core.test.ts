@@ -138,7 +138,7 @@ describe('registerCoreHandlers', () => {
 
     const processResult = await handlers.get('pdf:process')?.({}, { action: 'desensitize', payload: { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'] } });
     expect(processResult).toEqual({ output_path: '/tmp/report.pdf' });
-    expect(dependencies.pythonProcessManager.send).toHaveBeenCalledWith('desensitize', { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'], settings: {} });
+    expect(dependencies.pythonProcessManager.send).toHaveBeenCalledWith('desensitize', { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'], settings: expect.objectContaining({ ocr_mode: 'local' }) });
     expect(dependencies.pathValidator.addAllowedPath).toHaveBeenCalledWith('/tmp/report.pdf');
   });
 
@@ -151,12 +151,12 @@ describe('registerCoreHandlers', () => {
     expect(dependencies.settingsManager.readPreferences).toHaveBeenCalledOnce();
 
     const newSettings = createValidSettings({ developer_mode: true });
-    expect(handlers.get('settings:save')?.({}, newSettings)).toEqual({
+    await expect(handlers.get('settings:save')?.({}, newSettings)).resolves.toEqual({
       success: true,
     });
-    expect(dependencies.settingsManager.writeSettings).toHaveBeenCalledWith(newSettings);
-    handlers.get('settings:save')?.({}, newSettings, false);
-    expect(dependencies.settingsManager.writePreferences).toHaveBeenCalledWith(newSettings);
+    expect(dependencies.settingsManager.writeSettings).toHaveBeenCalledWith(newSettings, undefined);
+    await handlers.get('settings:save')?.({}, newSettings, false);
+    expect(dependencies.settingsManager.writePreferences).toHaveBeenCalledWith(newSettings, undefined);
 
     dependencies.settingsManager.validateBaiduKeys.mockResolvedValueOnce(false);
     await expect(
@@ -287,6 +287,7 @@ describe('registerIpcHandlers default update service', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     registerIpcHandlers({
+      updateAuthority: 'github-manual',
       ipcMain: ipcMain as any,
       app: { getVersion: vi.fn(() => '1.2.0'), getPath: vi.fn() } as any,
       shell: { openExternal: vi.fn().mockResolvedValue(undefined) } as any,
@@ -364,6 +365,7 @@ describe('registerIpcHandlers default update service', () => {
       ok: true, json: async () => tags.map(tag_name => ({ tag_name, draft: false, prerelease: false })),
     }));
     registerIpcHandlers({
+      updateAuthority: 'github-manual',
       ipcMain: { handle: (channel: string, handler: IpcHandler) => handlers.set(channel, handler) } as any,
       app: { getVersion: () => installed } as any,
       shell: { openExternal: vi.fn() } as any,
@@ -386,6 +388,7 @@ describe('registerIpcHandlers default update service', () => {
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
     registerIpcHandlers({
+      updateAuthority: 'github-manual',
       ipcMain: ipcMain as any,
       app: { getVersion: vi.fn(() => '1.2.0'), getPath: vi.fn() } as any,
       shell: { openExternal: vi.fn().mockRejectedValue(new Error('browser blocked https://synthetic:PRIVATE@proxy.invalid')) } as any,

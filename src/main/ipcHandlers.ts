@@ -6,9 +6,12 @@ import type { PathValidator, WriteTarget } from './pathValidator';
 import { type FileExportResult, captureWriteTarget, writeExportFile } from './fileExport';
 import type { FileSession } from './sessionFiles';
 import type { SettingsManager } from './settingsManager';
+import type { UpdateAuthority } from './distribution';
 import type { PythonProcessManager } from './pythonProcessManager';
 import { diagnosticErrorKind } from './diagnostics';
 import { createDroppedPdfImporter, PdfImportLimitError } from './fileImport';
+import { BAIDU_OCR_ORIGIN, cloudOcrRecipient } from '../types/settings';
+import { validateSettings } from '../utils/validation';
 
 const GITHUB_REPO = 'WaterGauge/redactera';
 const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
@@ -98,7 +101,7 @@ interface UpdateService {
 interface CoreIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>;
   app: Pick<App, 'getPath'>;
-  dialog: Pick<Dialog, 'showOpenDialog' | 'showSaveDialog'>;
+  dialog: Pick<Dialog, 'showOpenDialog' | 'showSaveDialog' | 'showMessageBox'>;
   mainWindowProvider: () => BrowserWindow | null;
   pathValidator: PathValidator;
   settingsManager: SettingsManager;
@@ -117,6 +120,7 @@ interface UpdateIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>;
   app: Pick<App, 'getVersion'>;
   shell: Pick<Shell, 'openExternal'>;
+  updateAuthority: UpdateAuthority;
   updateService?: UpdateService;
   registerCoreHandlers?: (dependencies: CoreIpcDependencies) => void;
 }
@@ -461,7 +465,7 @@ export function registerCoreHandlers({
     return selectedPath;
   });
 
-  type OwnedOperation = { id?: string; sender: WebContents; cancelled: boolean; done: Promise<void>; settled: () => void };
+  type OwnedOperation = { id?: string; sender: WebContents; cloudRecipient?: string; cancelled: boolean; done: Promise<void>; settled: () => void };
   let processing: OwnedOperation | null = null;
   let completed: OwnedOperation | null = null;
   ipcMain.handle('pdf:cancel', async (event, operationId: unknown) => {
@@ -478,8 +482,18 @@ export function registerCoreHandlers({
   ipcMain.handle('pdf:process', async (event, request: unknown) => {
     const { action, payload, operationId } = validateProcessingRequest(request, pathValidator);
     if (processing) throw new Error('Python backend is busy');
+    let cloudRecipient: string | undefined;
+    if (action === 'desensitize') {
+      const { ocr_mode, paddle_api_url, ocr_language, export_dpi, fuzzy_match_enabled,
+        fuzzy_match_threshold, redaction_scope } = payload.settings as Record<string, unknown>;
+      const ocr = ocr_mode === 'paddle' || ocr_mode === 'baidu'
+        ? settingsManager.readProcessingOcr({ ocr_mode, paddle_api_url: typeof paddle_api_url === 'string' ? paddle_api_url : '' })
+        : { ocr_mode: 'local' as const };
+      cloudRecipient = cloudOcrRecipient({ ocr_mode: ocr.ocr_mode, paddle_api_url: ocr.paddle_api_url ?? '' });
+      payload.settings = { ocr_language, export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope, ...ocr };
+    }
     let settled!: () => void;
-    const work = { id: operationId, sender: event.sender, cancelled: false,
+    const work = { id: operationId, sender: event.sender, cloudRecipient, cancelled: false,
       done: new Promise<void>(resolve => { settled = resolve; }), settled: () => settled() };
     processing = work;
     let retainedDirectory: string | undefined;
@@ -560,10 +574,44 @@ export function registerCoreHandlers({
   ipcMain.handle('settings:get', (_event, includeCredentials?: boolean) =>
     includeCredentials === false ? settingsManager.readPreferences() : settingsManager.readSettings());
 
-  ipcMain.handle('settings:save', (_event, settings, includeCredentials?: boolean) => {
-    requirePersistentLogFolder(settings?.log_folder_path);
-    if (includeCredentials === false) settingsManager.writePreferences(settings);
-    else settingsManager.writeSettings(settings);
+  let confirmingCloud = false;
+  ipcMain.handle('settings:save', async (event, settings: unknown, includeCredentials?: boolean, requestCloudConsent?: boolean) => {
+    if (!validateSettings(settings)) throw new Error('Invalid settings format');
+    requirePersistentLogFolder(settings.log_folder_path);
+    if (confirmingCloud) throw new Error('设置已变更，请重新读取后再保存。');
+    const recipient = cloudOcrRecipient(settings);
+    let approvedRecipient: string | undefined;
+    if (requestCloudConsent === true && recipient) {
+      const current = settingsManager.readPreferences();
+      if (!current.cloud_ocr_authorized || cloudOcrRecipient(current) !== recipient) {
+        const isPaddle = settings.ocr_mode === 'paddle';
+        const address = isPaddle ? settings.paddle_api_url.trim() : BAIDU_OCR_ORIGIN;
+        const parsed = URL.parse(address);
+        if (!address.startsWith('https://') || /[\s\\?#]/u.test(address) || !parsed || parsed.username || parsed.password) {
+          throw new Error('文字识别服务地址不可用，请在设置中填写有效的 HTTPS 地址。');
+        }
+        const window = mainWindowProvider();
+        if (!window || window.isDestroyed() || event.sender !== window.webContents ||
+            event.senderFrame !== window.webContents.mainFrame) throw new Error('Main window not available');
+        const contents = isPaddle ? '需要云识别时，页隐会将含打码前原文的静态 PDF 副本发送至该地址，可能包含整份文档。请求会随附访问令牌。'
+          : '需要云识别时，页隐会将打码前需要识别的页面图像发送至百度 OCR。';
+        confirmingCloud = true;
+        try {
+          const { response } = await dialog.showMessageBox(window, {
+            type: 'warning', title: '云识别授权', message: `启用${isPaddle ? ' PaddleOCR 服务' : '百度 OCR'}？`,
+            detail: `接收方 · ${address}\n\n${contents}\n\n请确认你有权向该服务提供这些数据，并查阅《隐私说明》和服务方的数据处理规则。`,
+            buttons: ['取消', '同意并启用'], defaultId: 0, cancelId: 0, noLink: true,
+          });
+          if (response !== 1 || window.isDestroyed()) return { success: false, cancelled: true };
+          approvedRecipient = recipient;
+        } finally { confirmingCloud = false; }
+      }
+    }
+    if (processing?.cloudRecipient && processing.cloudRecipient !== recipient) {
+      throw new Error('请先取消正在进行的云识别，再更改识别服务。');
+    }
+    if (includeCredentials === false) settingsManager.writePreferences(settings, approvedRecipient);
+    else settingsManager.writeSettings(settings, approvedRecipient);
     logger.initialize(settings.log_folder_path, settings.developer_mode);
     return { success: true };
   });
@@ -652,6 +700,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     ipcMain,
     app,
     shell,
+    updateAuthority,
     updateService = createDefaultUpdateService({ shell }),
     registerCoreHandlers: registerCoreHandlersOverride,
   } = dependencies;
@@ -677,6 +726,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     _event: unknown,
     options?: { includePrerelease?: boolean }
   ): Promise<UpdateCheckResult> => {
+    if (updateAuthority !== 'github-manual') {
+      return { updateAvailable: false, currentVersion, latestVersion: currentVersion,
+        error: createStructuredError('UPDATE_MANAGED_EXTERNALLY', 'Updates are not managed by this application channel') };
+    }
     const includePrerelease = Boolean(options?.includePrerelease);
 
     try {
@@ -705,6 +758,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
   ipcMain.handle('update:check', checkHandler);
 
   const openReleasePageHandler = async (): Promise<{ success: boolean; error?: UpdateCheckResult['error'] }> => {
+    if (updateAuthority !== 'github-manual') {
+      return { success: false, error: createStructuredError('UPDATE_MANAGED_EXTERNALLY', 'Updates are not managed by this application channel') };
+    }
     try {
       return await updateService.openReleasePage();
     } catch {
