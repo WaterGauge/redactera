@@ -680,8 +680,8 @@ namespace Redactera.Setup
                     if (command.Display == Display.Full) requested = desktopShortcut.IsChecked == true ? "1" : "0";
                     else
                     {
-                        string option;
-                        if (command.ParseCommandLine().Variables.TryGetValue("DesktopShortcut", out option)) requested = option;
+                        foreach (var variable in command.ParseCommandLine().Variables)
+                            if (variable.Key == "DesktopShortcut") requested = variable.Value;
                     }
                     if (requested != "0" && requested != "1")
                     {
