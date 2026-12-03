@@ -21,6 +21,7 @@ function prepare(input, output, root, ref) {
   input = path.resolve(input); output = path.resolve(output);
   const git = args => execFileSync('git', ['--no-optional-locks', ...args], { cwd: root, encoding: 'utf8' }).trim();
   const { version } = verifyReleaseVersion(root, ref);
+  const prefix = 'Redactera-' + version;
   const commit = git(['rev-parse', '--verify', ref + '^{commit}']);
   if (git(['rev-parse', 'HEAD']) !== commit || git(['status', '--porcelain', '--untracked-files=no'])) {
     throw Error('Release assets require a clean tracked checkout of the tagged commit');
@@ -32,17 +33,21 @@ function prepare(input, output, root, ref) {
   if (!release?.publishedAt || !release.markdown) throw Error('A dated release entry is required in CHANGELOG.md for ' + version);
   const template = fs.readFileSync(path.join(root, 'docs/release-notes/release.md'), 'utf8').replaceAll('{{version}}', version);
   if (fs.existsSync(output)) throw Error('The release output directory must not already exist');
-  const files = ['macOS', 'Windows'].map(platform => {
+  const installers = [
+    { platform: 'macOS', name: `${prefix}-arm64.dmg` },
+    { platform: 'Windows', name: `${prefix}-Setup.exe`, buildName: `${prefix} Setup.exe` },
+  ];
+  const files = installers.map(({ platform, name, buildName = name }) => {
     const directory = path.join(input, platform);
     if (!fs.lstatSync(directory).isDirectory() || fs.lstatSync(directory).isSymbolicLink()) throw Error('A real artifact directory is required for each platform');
     const found = installerFiles(directory);
-    if (found.length !== 1 || !fs.statSync(found[0]).size ||
-        !(platform === 'macOS' ? found[0].endsWith('.dmg') : found[0].endsWith('Setup.exe'))) {
+    const [source] = found;
+    if (found.length !== 1 || !fs.statSync(source).size) {
       throw Error('Exactly one nonempty installer is required for ' + platform);
     }
-    const name = path.basename(found[0]);
-    if (/[\r\n\\]/.test(name)) throw Error('Installer names must be valid checksum filenames');
-    return { source: found[0], name };
+    const inputName = path.basename(source);
+    if (inputName !== buildName && inputName !== name) throw Error(`Expected installer ${buildName} for ${platform}`);
+    return { source, name };
   });
   const upstream = JSON.parse(fs.readFileSync(path.join(root, 'scripts', 'release-upstream.json'), 'utf8'));
   const requirements = fs.readFileSync(path.join(root, 'python-backend', 'requirements.txt'), 'utf8').split(/\r?\n/);
@@ -71,7 +76,6 @@ function prepare(input, output, root, ref) {
       const digest = crypto.createHash('sha256').update(fs.readFileSync(destination)).digest('hex');
       return `${digest}  ${file.name}\n`;
     });
-    const prefix = 'Redactera-' + version;
     const sourceArchive = path.join(output, prefix + '-source.tar.gz');
     const upstreamDir = prefix + '/upstream/';
     const sourceReadme = [

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-03
+
 ### 简体中文
 
 #### 新增
@@ -14,6 +16,10 @@
 - 改善法律全文和应用内更新日志的排版，保留标题、列表和表格结构。
 - Windows 安装向导提供离线法律文件阅读，知悉确认在应用内完成并保存在本机。
 
+#### 修复
+
+- 修复 Windows 新装或升级后，搜索结果及详情窗格中的页隐图标显示。
+
 ### English
 
 #### Added
@@ -25,6 +31,10 @@
 
 - Legal documents and in-app release notes now display headings, lists, and tables as formatted text.
 - The Windows installer offers offline access to legal documents. Acknowledgement takes place in the app and is saved locally.
+
+#### Fixed
+
+- Fixed the Redactera icon in Windows search results and the details pane after installation or upgrade.
 
 ## [2.1.0] - 2026-12-02
 
@@ -158,17 +168,17 @@
 
 内置 Tesseract，本地 OCR 开箱即用。
 
-### v1.0.3-debug（历史调试构建）
+### v1.0.3-debug
 
-修复应用名、版本注入与 Windows EXE 上传路径。
+历史调试构建。修复应用名、版本注入与 Windows EXE 上传路径。
 
-### v1.0.2-debug（历史调试构建）
+### v1.0.2-debug
 
-修复 extraResources 路径格式，稳定发布构建流程。
+历史调试构建。修复 extraResources 路径格式，稳定发布构建流程。
 
-### v1.0.1-debug（历史调试构建）
+### v1.0.1-debug
 
-在 CI 中加入 Python 后端可执行文件更严格的构建校验。
+历史调试构建。在 CI 中加入 Python 后端可执行文件更严格的构建校验。
 
 ### v1.0.0
 

@@ -280,11 +280,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
           flags=(--verify-tag --draft)
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
           gh release create "$GITHUB_REF_NAME" "${flags[@]}" \
-            --title "Redactera ${GITHUB_REF_NAME#v}" --notes-file release-ready/RELEASE_NOTES.md \
-            release-ready/*.dmg release-ready/*Setup.exe release-ready/Redactera-*-source.tar.gz release-ready/SHA256SUMS.txt
+            --title "Redactera $version" --notes-file release-ready/RELEASE_NOTES.md \
+            "release-ready/Redactera-${version}-arm64.dmg" "release-ready/Redactera-${version}-Setup.exe" \
+            "release-ready/Redactera-${version}-source.tar.gz" release-ready/SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
