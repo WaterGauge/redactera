@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS } from '../types/settings';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 type Handler = (...args: unknown[]) => unknown;
-async function mount(response?: unknown, raw = false) {
+async function mount(response?: unknown) {
   const handlers = new Map<string, Handler>();
   const fetcher = vi.fn<typeof fetch>();
   if (response instanceof Error) fetcher.mockRejectedValue(response);
@@ -15,17 +15,16 @@ async function mount(response?: unknown, raw = false) {
   vi.stubGlobal('fetch', fetcher);
   const openExternal = vi.fn().mockResolvedValue(undefined);
   registerIpcHandlers({
-      updateAuthority: 'github-manual',
+    updateAuthority: 'github-manual',
     ipcMain: { handle: (name: string, fn: Handler) => { handlers.set(name, fn); } },
     app: { getVersion: () => '2.0.0' }, shell: { openExternal },
-    registerCoreHandlers: vi.fn(),
   } as unknown as Parameters<typeof registerIpcHandlers>[0]);
   const api = {
     getSettings: vi.fn().mockResolvedValue(DEFAULT_SETTINGS),
-    getAppVersion: vi.fn().mockResolvedValue('2.0.0'),
-    getChangelog: vi.fn().mockResolvedValue({ currentVersion: '2.0.0', entries: [] }),
-    checkForUpdates: vi.fn(async options => raw ? response : handlers.get('app:checkForUpdates')?.({}, options)),
-    openReleasePage: vi.fn(async () => handlers.get('app:openReleasesPage')?.({})),
+    getVersionInfo: vi.fn(async () => handlers.get('updates:getVersionInfo')?.({})),
+    getLegalState: async () => ({ acknowledged: true, languagePreference: 'system', systemLanguage: 'zh-Hans' }),
+    checkForUpdates: vi.fn(async options => handlers.get('updates:check')?.({}, options)),
+    openReleasePage: vi.fn(async () => handlers.get('updates:openReleasePage')?.({})),
   };
   Object.defineProperty(window, 'electronAPI', { configurable: true, writable: true, value: api });
   await act(async () => { render(<SettingsModal onClose={vi.fn()} />); });
@@ -48,11 +47,12 @@ it.each([new Error('offline'), Object.assign(new Error('aborted'), { name: 'Abor
 it.each([null, {}, [null], [{}]].map(value => [value]))('rejects malformed API JSON %j', async value => {
   const h = await mount(http(value)); await h.check(); assertFailure();
 });
-it.each([null, [], {}, 'invalid', { updateAvailable: 'false' }, { updateAvailable: true },
-  { updateAvailable: true, latestVersion: 42 }, { success: false }].map(value => [value]))(
-  'rejects malformed/failed bridge data %j', async value => {
-    const h = await mount(value, true); await h.check(); assertFailure();
-  });
+it('omits malformed optional fields in a GitHub release', async () => {
+  const h = await mount(http([{ tag_name: 'v2.0.1', body: { unexpected: true }, published_at: [] }]));
+  await h.check();
+  expect(screen.getByText('发现新版本：v2.0.1')).toBeInTheDocument();
+  expect(screen.queryByText(/发布时间/)).not.toBeInTheDocument();
+});
 it('checks the Redactera repository and opens the same Releases page', async () => {
   const h = await mount(http([{ tag_name: 'v2.0.0', draft: false, prerelease: false }]));
   await h.check();

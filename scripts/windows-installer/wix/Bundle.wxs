@@ -1,41 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <?define VcReady = "VcInstalled = 1 AND VcVersion >= v14.44.35208.0" ?>
   <Bundle Name="Redactera" Manufacturer="Redactera" Version="$(AppVersion)"
           UpgradeCode="{B2F65C53-2005-4C94-A577-2D061342327C}" Compressed="yes"
           IconSourceFile="!(bindpath.App)\resources\icon.ico"
           Condition="NativeMachine = 34404 AND WindowsBuildNumber &gt;= 22000 AND NTProductType = 1">
-    <?ifdef ManagedBootstrapper?>
     <BootstrapperApplication SourceFile="!(bindpath.ManagedBA)\Redactera.Bootstrapper.exe">
       <Payload SourceFile="!(bindpath.ManagedBA)\Redactera.Bootstrapper.exe.config" />
       <Payload SourceFile="!(bindpath.ManagedBA)\WixToolset.BootstrapperApplicationApi.dll" />
       <Payload SourceFile="!(bindpath.ManagedBA)\mbanative.dll" />
       <Payload SourceFile="!(bindpath.ManagedBA)\Redactera.InstallLocation.dll" />
     </BootstrapperApplication>
-    <?else?>
-    <BootstrapperApplication>
-      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl=""
-          ShowVersion="yes" ThemeFile="ScopeTheme.xml" />
-    </BootstrapperApplication>
-    <?endif?>
     <Variable Name="LegacySquirrelRegistered" Type="numeric" Value="0" />
-    <?ifdef ManagedBootstrapper?>
     <Variable Name="LegacySquirrelName" Type="string" Value="$(SquirrelName)" />
     <Variable Name="LegacyAppProfile" Type="string" Value="$(AppProfile)" />
     <Variable Name="AppExeSha256" Type="string" Value="$(AppExeSha256)" />
     <Variable Name="AppProductCode" Type="string" Value="$(MsiProductCode)" />
     <Variable Name="CustomInstallFolder" Type="string" Value="" />
     <Variable Name="VcReadyCondition" Type="string" Value="$(VcReady)" />
-    <?endif?>
     <util:RegistrySearch Id="FindLegacySquirrelRegistration" Root="HKCU" Bitness="always64"
         Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$(SquirrelName)"
         Value="DisplayVersion" Result="exists" Variable="LegacySquirrelRegistered" />
-    <?ifndef ManagedBootstrapper?>
-    <bal:Condition Condition="WixBundleInstalled OR NOT LegacySquirrelRegistered"
-        Message="An earlier Redactera installation is registered for this account. Use the existing Start menu entry. This development installer is for fresh installations." />
-    <?endif?>
     <Variable Name="VcInstalled" Type="numeric" Value="0" />
     <Variable Name="VcVersion" Type="version" Value="0.0.0.0" />
     <util:RegistrySearch Id="FindVcInstalled" Root="HKLM" Bitness="always64"
@@ -55,9 +41,7 @@
         <ExitCode Behavior="error" />
       </ExePackage>
       <MsiPackage Id="RedacteraMsi" SourceFile="Redactera.msi" Visible="no" Vital="yes" Compressed="yes">
-        <?ifdef ManagedBootstrapper?>
         <MsiProperty Name="INSTALLFOLDER" Value="[CustomInstallFolder]" Condition="CustomInstallFolder" />
-        <?endif?>
       </MsiPackage>
     </Chain>
   </Bundle>

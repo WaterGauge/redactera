@@ -1,4 +1,4 @@
-"""Canonical backend input inventory; keep in sync with scripts/backend-source.cjs."""
+"""Backend build inputs shared by Main, the freezer, and the type checker."""
 import ctypes
 import importlib.metadata
 import json

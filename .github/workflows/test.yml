@@ -59,6 +59,9 @@ jobs:
         run: |
           cd python-backend
           python -m pip install -r requirements.txt
+      - name: Verify native Windows session recovery
+        if: matrix.os == 'windows-latest'
+        run: npm test -- src/__tests__/security/windows-recovery-native.test.ts
       - name: Verify generated application icons
         run: |
           icon_venv="$(mktemp -d)"

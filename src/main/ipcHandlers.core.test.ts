@@ -25,7 +25,6 @@ function createHarness() {
 
   const settingsState = createValidSettings();
   const settingsManager = {
-    getSettingsPath: vi.fn(() => '/tmp/userData/settings.json'),
     readSettings: vi.fn(() => settingsState),
     readPreferences: vi.fn(() => settingsState),
     writeSettings: vi.fn(),
@@ -53,7 +52,6 @@ function createHarness() {
       resolveUserPath: vi.fn((value: string) => value),
       isResolvedPathAllowed: vi.fn(() => true),
       getDraggedFilesDirectory: vi.fn((tempRoot: string) => `${tempRoot}/dragged`),
-      sanitizeDraggedFileName: vi.fn((name: string) => name),
       isPathInsideDirectory: vi.fn(() => true),
     },
     settingsManager,
@@ -268,6 +266,23 @@ describe('registerCoreHandlers', () => {
 });
 
 describe('registerIpcHandlers default update service', () => {
+  it('opens offline document links through the application frame for supported destinations', async () => {
+    const { handlers, dependencies } = createHarness();
+    const pageUrl = 'file:///redactera/index.html';
+    const sender = { mainFrame: { url: pageUrl } };
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    registerIpcHandlers({ ...dependencies, pageUrl, mainWindowProvider: () => ({ webContents: sender }),
+      app: { ...dependencies.app, getVersion: () => '2.1.1' }, updateAuthority: 'github-manual',
+      shell: { openExternal } } as any);
+    const open = handlers.get('documents:openLink');
+    const owner = { sender, senderFrame: sender.mainFrame };
+    const link = 'https://github.com/WaterGauge/redactera/security';
+    expect(await open?.(owner, link)).toBe(true);
+    expect(await open?.(owner, 'file:///private/fixture')).toBe(false);
+    expect(await open?.({ ...owner, senderFrame: { url: pageUrl } }, link)).toBe(false);
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(link);
+  });
+
   it('uses fetch-based release lookup, filters changelog, and chooses the newest semver match', async () => {
     const handlers = new Map<string, IpcHandler>();
     const ipcMain = {
@@ -291,10 +306,9 @@ describe('registerIpcHandlers default update service', () => {
       ipcMain: ipcMain as any,
       app: { getVersion: vi.fn(() => '1.2.0'), getPath: vi.fn() } as any,
       shell: { openExternal: vi.fn().mockResolvedValue(undefined) } as any,
-      registerCoreHandlers: vi.fn(),
     } as any);
 
-    const changelog = await handlers.get('updates:getChangelog')?.({});
+    const changelog = await handlers.get('updates:getVersionInfo')?.({});
     expect(changelog.currentVersion).toBe('1.2.0');
     expect(changelog.entries.at(-1)?.version).toBe('v1.2.0');
 
@@ -369,7 +383,6 @@ describe('registerIpcHandlers default update service', () => {
       ipcMain: { handle: (channel: string, handler: IpcHandler) => handlers.set(channel, handler) } as any,
       app: { getVersion: () => installed } as any,
       shell: { openExternal: vi.fn() } as any,
-      registerCoreHandlers: vi.fn(),
     } as any);
     const result = await handlers.get('updates:check')?.({}, { includePrerelease });
     expect(result).toMatchObject({
@@ -392,10 +405,9 @@ describe('registerIpcHandlers default update service', () => {
       ipcMain: ipcMain as any,
       app: { getVersion: vi.fn(() => '1.2.0'), getPath: vi.fn() } as any,
       shell: { openExternal: vi.fn().mockRejectedValue(new Error('browser blocked https://synthetic:PRIVATE@proxy.invalid')) } as any,
-      registerCoreHandlers: vi.fn(),
     } as any);
 
-    const updateResult = await handlers.get('app:checkForUpdates')?.({}, { includePrerelease: false });
+    const updateResult = await handlers.get('updates:check')?.({}, { includePrerelease: false });
     expect(updateResult).toEqual({
       updateAvailable: false,
       currentVersion: '1.2.0',
@@ -406,7 +418,7 @@ describe('registerIpcHandlers default update service', () => {
       },
     });
 
-    const openResult = await handlers.get('app:openReleasesPage')?.({});
+    const openResult = await handlers.get('updates:openReleasePage')?.({});
     expect(openResult).toEqual({
       success: false,
       error: {

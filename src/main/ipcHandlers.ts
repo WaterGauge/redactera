@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { App, BrowserWindow, Dialog, IpcMain, Shell, WebContents } from 'electron';
-import { changelogEntries, type ChangelogEntry } from '../data/changelog';
+import { changelogEntries } from '../data/changelog';
 import type { PathValidator, WriteTarget } from './pathValidator';
 import { type FileExportResult, captureWriteTarget, writeExportFile } from './fileExport';
 import type { FileSession } from './sessionFiles';
@@ -11,11 +11,10 @@ import type { PythonProcessManager } from './pythonProcessManager';
 import { diagnosticErrorKind } from './diagnostics';
 import { createDroppedPdfImporter, PdfImportLimitError } from './fileImport';
 import { BAIDU_OCR_ORIGIN, cloudOcrRecipient } from '../types/settings';
+import { RELEASES_PAGE_URL, RELEASES_REPOSITORY, type ChangelogEntry, type UpdateCheckResult, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 
-const GITHUB_REPO = 'WaterGauge/redactera';
-const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
-const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases`;
+const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${RELEASES_REPOSITORY}/releases`;
 const UPDATE_TIMEOUT_MS = 10000;
 const UPDATE_PAGE_SIZE = 100;
 const UPDATE_MAX_PAGES = 20;
@@ -40,7 +39,7 @@ function hasNextReleasePage(link: string | null, page: number): boolean {
     const url = new URL(match[1]);
     const path = url.pathname.toLowerCase();
     if (next || url.origin !== 'https://api.github.com' || url.username || url.password || url.hash ||
-        (path !== `/repos/${GITHUB_REPO.toLowerCase()}/releases` && !/^\/repositories\/\d+\/releases$/.test(path)) ||
+        (path !== `/repos/${RELEASES_REPOSITORY.toLowerCase()}/releases` && !/^\/repositories\/\d+\/releases$/.test(path)) ||
         url.searchParams.get('page') !== String(page + 1) ||
         (url.searchParams.has('per_page') && url.searchParams.get('per_page') !== String(UPDATE_PAGE_SIZE))) {
       throw new Error('GitHub Releases API returned invalid pagination');
@@ -68,25 +67,12 @@ interface LoggerLike {
 interface ReleaseRecord {
   tag_name?: string;
   name?: string;
-  body?: string;
-  html_url?: string;
-  published_at?: string;
+  body?: unknown;
+  html_url?: unknown;
+  published_at?: unknown;
   prerelease?: boolean;
   draft?: boolean;
 }
-
-interface UpdateInfo {
-  updateAvailable: boolean;
-  currentVersion: string;
-  latestVersion: string;
-  releaseNotes?: string;
-  publishedAt?: string;
-  url?: string;
-  prerelease?: boolean;
-}
-
-interface UpdateError { code: string; message: string }
-type UpdateCheckResult = UpdateInfo & ({ error?: undefined } | { updateAvailable: false; error: UpdateError });
 
 interface UpdateService {
   getChangelog(currentVersion: string): ChangelogEntry[];
@@ -122,7 +108,6 @@ interface UpdateIpcDependencies {
   shell: Pick<Shell, 'openExternal'>;
   updateAuthority: UpdateAuthority;
   updateService?: UpdateService;
-  registerCoreHandlers?: (dependencies: CoreIpcDependencies) => void;
 }
 
 export type RegisterIpcHandlersDependencies = CoreIpcDependencies & UpdateIpcDependencies;
@@ -214,7 +199,7 @@ function compareVersions(leftVersion: string, rightVersion: string): number {
     compareNumeric(left.patch, right.patch) || comparePrerelease(left.prerelease, right.prerelease);
 }
 
-function createStructuredError(code: string, message: string): UpdateError {
+function createStructuredError(code: string, message: string) {
   return { code, message };
 }
 
@@ -319,9 +304,9 @@ function createDefaultUpdateService(dependencies: {
           updateAvailable: true,
           currentVersion,
           latestVersion: normalizeVersion(newest.version),
-          releaseNotes: newest.release.body ?? '',
-          publishedAt: newest.release.published_at,
-          url: newest.release.html_url,
+          releaseNotes: typeof newest.release.body === 'string' ? newest.release.body : '',
+          publishedAt: typeof newest.release.published_at === 'string' ? newest.release.published_at : undefined,
+          url: typeof newest.release.html_url === 'string' ? newest.release.html_url : undefined,
           prerelease: Boolean(newest.release.prerelease || newest.parsed.prerelease.length),
         };
       } finally {
@@ -331,7 +316,7 @@ function createDefaultUpdateService(dependencies: {
     },
 
     async openReleasePage(): Promise<{ success: boolean }> {
-      await dependencies.shell.openExternal(GITHUB_RELEASES_URL);
+      await dependencies.shell.openExternal(RELEASES_PAGE_URL);
       return { success: true };
     },
   };
@@ -381,7 +366,7 @@ function validateProcessingRequest(request: unknown, validator: PathValidator): 
     forwarded.keywords = [...payload.keywords];
     forwarded.settings = payload.settings ?? {};
   } else if (action === 'export') {
-    if (payload.format !== 'pdf' && payload.format !== 'png' && payload.format !== 'png_zip') {
+    if (payload.format !== 'png_zip') {
       throw new Error('Unsupported export format');
     }
     forwarded.format = payload.format;
@@ -511,33 +496,17 @@ export function registerCoreHandlers({
       if (!isRecord(result)) throw new Error('Invalid PDF response');
 
       if (action === 'upload') return result;
-      if (action === 'export' && payload.format === 'pdf') {
-        if (typeof result.output_path !== 'string' ||
-            pathValidator.resolveUserPath(result.output_path) !== payload.file_path) {
-          throw new Error('Invalid PDF export response');
-        }
-        // PDF export without a target only echoes an existing grant.
-        return { ...result, output_path: payload.file_path };
-      }
-
-      const field = action === 'desensitize' ? 'output_path' : payload.format === 'png' ? 'output_files' : 'zip_path';
+      const field = action === 'desensitize' ? 'output_path' : 'zip_path';
       const output = result[field];
-      const candidates = field === 'output_files' ? output : [output];
-      if (!Array.isArray(candidates)) throw new Error('Invalid generated files');
+      if (typeof output !== 'string' || !path.isAbsolute(output) || output.includes('\0')) {
+        throw new Error('Invalid generated path');
+      }
       const tempRoot = await fsImpl.promises.realpath(temporaryRoot());
-      const verified = await Promise.all(candidates.map(async (candidate: unknown) => {
-        if (typeof candidate !== 'string' || !path.isAbsolute(candidate) || candidate.includes('\0')) {
-          throw new Error('Invalid generated path');
-        }
-        const resolved = await fsImpl.promises.realpath(candidate);
-        const info = await fsImpl.promises.lstat(candidate);
-        if (!info.isFile() || !pathValidator.isPathInsideDirectory(resolved, tempRoot)) {
-          throw new Error('Access denied: invalid generated file');
-        }
-        return resolved;
-      }));
-      // Validate the complete response before granting any path. Never scan
-      // arbitrary response keys or turn a failed batch into partial access.
+      const verified = await fsImpl.promises.realpath(output);
+      const info = await fsImpl.promises.lstat(output);
+      if (!info.isFile() || !pathValidator.isPathInsideDirectory(verified, tempRoot)) {
+        throw new Error('Access denied: invalid generated file');
+      }
       if (work.cancelled) throw new Error('Request cancelled');
       let retained = verified;
       if (session) {
@@ -546,21 +515,16 @@ export function registerCoreHandlers({
         retained = await trackWrite(async () => {
           const directory = await fsImpl.promises.mkdtemp(path.join(tempRoot, 'result-'));
           retainedDirectory = directory;
-          const copies: string[] = [];
-          const extension = field === 'output_path' ? '.pdf' : field === 'output_files' ? '.png' : '.zip';
-          for (const [index, file] of verified.entries()) {
-            const target = path.join(directory, `${index}${extension}`);
-            await fsImpl.promises.copyFile(file, target, fs.constants.COPYFILE_EXCL);
-            copies.push(target);
-          }
-          return copies;
+          const target = path.join(directory, field === 'output_path' ? '0.pdf' : '0.zip');
+          await fsImpl.promises.copyFile(verified, target, fs.constants.COPYFILE_EXCL);
+          return target;
         });
       }
       if (work.cancelled) throw new Error('Request cancelled');
-      retained.forEach(file => pathValidator.addAllowedPath(file));
+      pathValidator.addAllowedPath(retained);
       published = true;
       logger.log(`PDF action completed: ${action}`);
-      return { ...result, [field]: field === 'output_files' ? retained : retained[0] };
+      return { ...result, [field]: retained };
     } finally {
       if (retainedDirectory && !published) {
         try { await fsImpl.promises.rm(retainedDirectory, { recursive: true, force: true }); }
@@ -702,27 +666,38 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     shell,
     updateAuthority,
     updateService = createDefaultUpdateService({ shell }),
-    registerCoreHandlers: registerCoreHandlersOverride,
   } = dependencies;
 
   const currentVersion = app.getVersion();
 
-  if (registerCoreHandlersOverride) {
-    registerCoreHandlersOverride(dependencies);
-  } else {
-    registerCoreHandlers(dependencies);
-  }
+  registerCoreHandlers(dependencies);
 
-  const versionHandler = () => currentVersion;
-  ipcMain.handle('app:getVersion', versionHandler);
-  ipcMain.handle('version:get', versionHandler);
+  ipcMain.handle('documents:openLink', async (event, href: unknown): Promise<boolean> => {
+    const owner = dependencies.mainWindowProvider()?.webContents;
+    const frame = event.senderFrame;
+    if (!owner || event.sender !== owner || !frame || frame !== owner.mainFrame ||
+        frame.url !== dependencies.pageUrl || typeof href !== 'string') return false;
+    try {
+      const url = new URL(href);
+      const project = `/${RELEASES_REPOSITORY.toLowerCase()}`;
+      const pathname = url.pathname.toLowerCase();
+      const supported = (url.origin === 'https://github.com' && (pathname === project || pathname.startsWith(project + '/'))) ||
+        (url.origin === 'https://cloud.baidu.com' && pathname === '/doc/agreements/index.html') ||
+        (url.origin === 'https://docs.github.com' && pathname.startsWith('/site-policy/privacy-policies/'));
+      if (!supported || url.username || url.password) return false;
+      await shell.openExternal(url.href);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 
-  ipcMain.handle('updates:getChangelog', () => ({
+  ipcMain.handle('updates:getVersionInfo', (): VersionInfo => ({
     entries: updateService.getChangelog(currentVersion),
     currentVersion,
   }));
 
-  const checkHandler = async (
+  ipcMain.handle('updates:check', async (
     _event: unknown,
     options?: { includePrerelease?: boolean }
   ): Promise<UpdateCheckResult> => {
@@ -751,13 +726,9 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         ),
       };
     }
-  };
+  });
 
-  ipcMain.handle('updates:check', checkHandler);
-  ipcMain.handle('app:checkForUpdates', checkHandler);
-  ipcMain.handle('update:check', checkHandler);
-
-  const openReleasePageHandler = async (): Promise<{ success: boolean; error?: UpdateCheckResult['error'] }> => {
+  ipcMain.handle('updates:openReleasePage', async (): Promise<{ success: boolean; error?: UpdateCheckResult['error'] }> => {
     if (updateAuthority !== 'github-manual') {
       return { success: false, error: createStructuredError('UPDATE_MANAGED_EXTERNALLY', 'Updates are not managed by this application channel') };
     }
@@ -772,15 +743,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         ),
       };
     }
-  };
-
-  ipcMain.handle('updates:openReleasePage', openReleasePageHandler);
-  ipcMain.handle('app:openReleasesPage', openReleasePageHandler);
-  ipcMain.handle('update:openReleases', openReleasePageHandler);
+  });
 }
 
 export const updateConstants = {
-  GITHUB_RELEASES_URL,
+  GITHUB_RELEASES_URL: RELEASES_PAGE_URL,
   GITHUB_RELEASES_API_URL,
   UPDATE_TIMEOUT_MS,
 };

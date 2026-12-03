@@ -7,11 +7,6 @@
       "sha256": "25209a1f73b20106621f11abe5e1a4e87c1d9f5c596795d246de7bb64446df17",
       "directory": "tools/net8.0/any"
     },
-    "ba": {
-      "id": "wixtoolset.bootstrapperapplications.wixext",
-      "sha256": "2941272cb438bbd44798fb655fba9f818480c52044742fccacf3db0695f7fb8d",
-      "directory": "wixext7"
-    },
     "util": {
       "id": "wixtoolset.util.wixext",
       "sha256": "e654f578e0a7d433819fe4cc343f9e37cb14f600fa061a6480857ba51334a075",

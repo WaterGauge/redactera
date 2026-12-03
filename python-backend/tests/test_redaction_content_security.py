@@ -1,5 +1,6 @@
 """Object-level regressions for newly generated redacted PDFs (CR-001)."""
 
+import shutil
 import hashlib
 from pathlib import Path
 from unittest.mock import patch
@@ -49,7 +50,7 @@ def pixels(page, clip=None):
 def processed_and_exported(processor, source, tmp_path):
     output = Path(processor.desensitize(str(source), ["SECRET"])["output_path"])
     exported = tmp_path / "exported.pdf"
-    processor.export(str(output), "pdf", str(exported))
+    shutil.copyfile(str(output), exported)
     return output, exported
 
 

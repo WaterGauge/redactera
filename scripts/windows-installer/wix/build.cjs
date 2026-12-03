@@ -2,12 +2,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
-const { assertReleaseVersion } = require('../../release-version.cjs');
 const { verifyPackage } = require('../../backend-contract.cjs');
 const { verifyWindowsPayload } = require('../../application-payload.cjs');
 const { branding, installIdentity, productName, version: packageVersion } = require('../../../package.json');
 const { msiVersionForRelease } = require('./version.cjs');
-const { packages, vcRedist: lockedRedist } = require('./toolchain.json');
+const { vcRedist: lockedRedist } = require('./toolchain.json');
 const { withToolchain } = require('./prepare.cjs');
 const project = path.resolve(__dirname, '../../..');
 const output = path.join(project, 'out', 'make', 'wix', 'x64');
@@ -15,7 +14,7 @@ const defaultApp = path.join(project, 'out', 'Redactera-win32-x64');
 const evidenceDirectory = path.join(project, '.project-state', 'windows-installer', 'evidence');
 const hashFile = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
-function buildLocationCheck(staging, source) {
+function buildNativeInstallerResources(staging, source, icon) {
   const programFiles = process.env['ProgramFiles(x86)'];
   const vswhere = path.join(programFiles, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
   const installation = execFileSync(vswhere, [
@@ -36,17 +35,22 @@ function buildLocationCheck(staging, source) {
     '/link', '/OUT:' + path.join(staging, 'Redactera.InstallLocation.dll'), 'msi.lib', 'advapi32.lib',
   ], { cwd: staging, stdio: 'inherit', env: { ...process.env, PATH: binaries + ';' + process.env.PATH,
     INCLUDE: include.join(';'), LIB: lib.join(';') } });
+  // Advertised MSI shortcuts require their own small PE with the target extension.
+  fs.copyFileSync(icon, path.join(staging, 'shortcut.ico'));
+  fs.writeFileSync(path.join(staging, 'shortcut.rc'), '1 ICON "shortcut.ico"\r\n');
+  execFileSync(path.join(sdk, 'bin', sdkVersion, 'x64', 'rc.exe'),
+    ['/nologo', '/fo', 'shortcut.res', 'shortcut.rc'], { cwd: staging, stdio: 'inherit' });
+  execFileSync(path.join(binaries, 'link.exe'),
+    ['/NOLOGO', '/DLL', '/NOENTRY', '/MACHINE:X64', '/OUT:RedacteraShortcut.exe', 'shortcut.res'],
+    { cwd: staging, stdio: 'inherit' });
 }
 
 function buildManagedBootstrapper(apiPackage, staging, resources) {
-  if (hashFile(apiPackage) !== packages.api.sha256) {
-    throw new Error('Expected the official WixToolset.BootstrapperApplicationApi 7.0.1 package.');
-  }
   const system = process.env.SystemRoot || 'C:\\Windows';
   const tar = path.join(system, 'System32', 'tar.exe');
   const framework = path.join(system, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
   const source = path.join(__dirname, 'wpf');
-  buildLocationCheck(staging, source);
+  buildNativeInstallerResources(staging, source, path.join(resources, 'icon.ico'));
   const api = path.join(staging, 'WixToolset.BootstrapperApplicationApi.dll');
   const notices = path.join(staging, 'third-party-licenses.zip');
   execFileSync(tar, ['-a', '-cf', notices, '-C', resources, 'third-party-licenses',
@@ -83,36 +87,19 @@ function buildManagedBootstrapper(apiPackage, staging, resources) {
 
 async function verifyApp(appDirectory) {
   const evidence = await verifyPackage(project, appDirectory, 'win32', 'x64', 'normal', false);
-  return verifyWindowsPayload(project, appDirectory, evidence);
+  return { appBuild: evidence.appBuild, resources: evidence.resources,
+    ...verifyWindowsPayload(project, appDirectory, evidence) };
 }
 
-async function buildInstaller(toolchain, vcRedist, appDirectory, apiPackage, sealed = false) {
-  let sealedApp;
-  if (sealed) {
-    if (!apiPackage) throw new Error('The sealed installer requires the managed WiX bootstrapper API.');
-    if (hashFile(vcRedist) !== lockedRedist.sha256) throw new Error('The VC++ redistributable does not match the locked input.');
-    sealedApp = await verifyApp(appDirectory);
-  }
-  const resources = path.join(appDirectory, 'resources');
-  const appBuild = JSON.parse(fs.readFileSync(path.join(resources, 'app-build.json'), 'utf8'));
-  const backend = JSON.parse(fs.readFileSync(path.join(resources, 'dist', 'backend-manifest.json'), 'utf8'));
-  if (appBuild.schema !== 2 || appBuild.flavor !== 'normal' || backend.platform !== 'win32' || backend.arch !== 'x64') {
-    throw new Error('Package a normal Windows x64 app before building the installer.');
-  }
-  const version = assertReleaseVersion(appBuild.contract.appVersion);
-  let msiVersion = version;
-  if (apiPackage) msiVersion = msiVersionForRelease(version);
-  else {
-    const [major, minor, patch] = version.split('.').map(Number);
-    if (version.includes('-') || major > 255 || minor > 255 || patch > 65535) {
-      throw new Error('The WixStdBA compatibility build requires a three-part MSI version.');
-    }
-  }
+async function buildInstaller(toolchain, vcRedist, apiPackage) {
+  const appDirectory = defaultApp;
+  const { appBuild, resources, executableSha256, payloadSha256 } = await verifyApp(appDirectory);
+  const version = appBuild.contract.appVersion;
+  const msiVersion = msiVersionForRelease(version);
 
   fs.mkdirSync(output, { recursive: true });
   const staging = fs.mkdtempSync(path.join(output, 'build-'));
-  const setup = sealed ? `Redactera-${version} Setup.exe` :
-    `Redactera-${version}-WiX-${apiPackage ? 'wpf-' : ''}dev-Setup.exe`;
+  const setup = `Redactera-${version} Setup.exe`;
   const wix = path.join(toolchain, 'cli', 'wix.dll');
   const productCode = '{' + randomUUID().toUpperCase() + '}';
   const runWix = (command, args) => execFileSync(process.env.WIX_DOTNET || 'dotnet',
@@ -123,36 +110,33 @@ async function buildInstaller(toolchain, vcRedist, appDirectory, apiPackage, sea
   ]);
 
   try {
-    if (apiPackage) buildManagedBootstrapper(apiPackage, staging, resources);
-    const bootstrapper = apiPackage ? ['-d', 'ManagedBootstrapper=1', '-b', `ManagedBA=${staging}`] : [];
-    const profile = apiPackage ? [
+    buildManagedBootstrapper(apiPackage, staging, resources);
+    const bootstrapper = ['-b', `ManagedBA=${staging}`];
+    const profile = [
       '-d', `AppProfile=${productName}`,
-      '-d', `AppExeSha256=${hashFile(path.join(appDirectory, 'Redactera.exe'))}`,
-    ] : [];
+      '-d', `AppExeSha256=${executableSha256}`,
+    ];
     const msi = path.join(staging, 'Redactera.msi');
     const bundle = path.join(staging, setup);
     buildWix(['-d', `MsiVersion=${msiVersion}`, '-d', `AppUserModelId=com.squirrel.${installIdentity.squirrelName}.${branding.name}`,
       ...bootstrapper, '-o', msi, path.join(__dirname, 'Package.wxs')]);
-    buildWix(['-b', __dirname, '-ext', path.join(toolchain, 'ba', 'WixToolset.BootstrapperApplications.wixext.dll'),
-      '-ext', path.join(toolchain, 'util', 'WixToolset.Util.wixext.dll'),
+    buildWix(['-ext', path.join(toolchain, 'util', 'WixToolset.Util.wixext.dll'),
       '-b', staging, '-d', `VcRedist=${vcRedist}`, '-d', `SquirrelName=${installIdentity.squirrelName}`,
       ...bootstrapper, ...profile, '-o', bundle, path.join(__dirname, 'Bundle.wxs')]);
-    if (sealedApp) {
-      const attached = path.join(staging, 'attached');
-      runWix(['burn', 'extract'], [bundle, '-o', attached]);
-      const msiSha256 = hashFile(msi);
-      const expected = [msiSha256, lockedRedist.sha256].sort();
-      const actual = fs.readdirSync(attached).map(name => hashFile(path.join(attached, name))).sort();
-      if (actual.length !== expected.length || actual.some((digest, index) => digest !== expected[index])) {
-        throw new Error('The Setup does not contain the verified MSI and offline VC++ redistributable.');
-      }
-      const installerSha256 = hashFile(bundle);
-      fs.mkdirSync(evidenceDirectory, { recursive: true });
-      fs.writeFileSync(path.join(evidenceDirectory, installerSha256 + '.json'),
-        JSON.stringify({ installerSha256, version, msiVersion, productCode, msiSha256, vcRedistSha256: lockedRedist.sha256,
-          appBuildId: appBuild.buildId, applicationSourceSha256: appBuild.applicationSourceSha256,
-          applicationPayloadSha256: sealedApp.payloadSha256 }, null, 2) + '\n');
+    const attached = path.join(staging, 'attached');
+    runWix(['burn', 'extract'], [bundle, '-o', attached]);
+    const msiSha256 = hashFile(msi);
+    const expected = [msiSha256, lockedRedist.sha256].sort();
+    const actual = fs.readdirSync(attached).map(name => hashFile(path.join(attached, name))).sort();
+    if (actual.length !== expected.length || actual.some((digest, index) => digest !== expected[index])) {
+      throw new Error('The Setup does not contain the verified MSI and offline VC++ redistributable.');
     }
+    const installerSha256 = hashFile(bundle);
+    fs.mkdirSync(evidenceDirectory, { recursive: true });
+    fs.writeFileSync(path.join(evidenceDirectory, installerSha256 + '.json'),
+      JSON.stringify({ installerSha256, version, msiVersion, productCode, msiSha256, vcRedistSha256: lockedRedist.sha256,
+        appBuildId: appBuild.buildId, applicationSourceSha256: appBuild.applicationSourceSha256,
+        applicationPayloadSha256: payloadSha256 }, null, 2) + '\n');
     const destination = path.join(output, setup);
     fs.renameSync(bundle, destination);
     return destination;
@@ -162,7 +146,7 @@ async function buildInstaller(toolchain, vcRedist, appDirectory, apiPackage, sea
 }
 
 async function buildRelease() {
-  return withToolchain(project, (toolchain, redist, api) => buildInstaller(toolchain, redist, defaultApp, api, true));
+  return withToolchain(project, buildInstaller);
 }
 
 async function checkRelease(appDirectory, setup) {
@@ -177,19 +161,9 @@ async function checkRelease(appDirectory, setup) {
 }
 
 async function main(args) {
-  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Use native Windows x64 to build or check this installer.');
-  if (args[0] === '--check' && args.length <= 3) {
-    await checkRelease(args[1] || defaultApp, args[2] || path.join(output, `Redactera-${packageVersion} Setup.exe`));
-    return;
-  }
-  const sealed = args[0] === '--sealed';
-  const [toolchain, vcRedist, appDirectory = defaultApp, apiPackage, ...extra] = args.slice(sealed ? 1 : 0);
-  if (!toolchain || !vcRedist || extra.length) {
-    throw new Error('On Windows x64, run npm run make:windows:wix -- [--sealed] <wix-toolchain> <vc_redist.x64.exe> [app-directory] [wix-ba-api.nupkg].');
-  }
-  const installer = await buildInstaller(path.resolve(toolchain), path.resolve(vcRedist), path.resolve(appDirectory),
-    apiPackage && path.resolve(apiPackage), sealed);
-  console.log(installer);
+  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Use native Windows x64 to check this installer.');
+  const [appDirectory = defaultApp, setup = path.join(output, `Redactera-${packageVersion} Setup.exe`)] = args;
+  await checkRelease(appDirectory, setup);
 }
 
 module.exports = { buildRelease };

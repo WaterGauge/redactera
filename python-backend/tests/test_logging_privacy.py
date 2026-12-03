@@ -31,7 +31,7 @@ def test_cli_diagnostics_do_not_echo_inputs_or_errors_but_keep_protocol(tmp_path
     assert len(responses) == 3
     assert responses[1]['requestId'] == SECRET and responses[1]['success'] is True
     assert responses[2]['requestId'] == 'req-control' and responses[2]['success'] is False
-    assert str(path) in responses[2]['error'] if debug else str(path) not in responses[2]['error']
+    assert 'SYNTHETIC' not in responses[2]['error'] and str(path) not in responses[2]['error']
     assert not enabled or 'upload' in logs
     assert 'ERROR' in logs  # Errors remain observable without their bodies.
 

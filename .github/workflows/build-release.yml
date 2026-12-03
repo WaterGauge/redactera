@@ -135,14 +135,7 @@ jobs:
 
       - name: Install Tesseract OCR (macOS)
         if: matrix.os == 'macos-latest'
-        run: |
-          brew install tesseract tesseract-lang
-        shell: bash
-
-      - name: Verify Tesseract Installation (macOS)
-        if: matrix.os == 'macos-latest'
-        run: |
-          tesseract --version
+        run: brew install tesseract
         shell: bash
 
       - name: Install pinned Python dependencies
@@ -150,10 +143,6 @@ jobs:
           cd python-backend
           python -m pip install -r requirements.txt
         shell: bash
-
-      - name: Verify release tag and source version
-        if: github.ref_type == 'tag'
-        run: node scripts/release-version.cjs
 
       - name: Install Node dependencies
         run: npm ci
@@ -285,25 +274,19 @@ jobs:
               curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 180 \
                 --output "release-input/upstream/$name" "$url"
             done
-      - name: Require both installers and archive the tagged source
+      - name: Prepare both installers, corresponding source and release notes
         run: node scripts/prepare-release-assets.cjs release-input release-ready
-      - name: Prepare joint release notes
-        shell: bash
-        run: |
-          {
-            printf 'Source commit `%s`.\n\n' "$(git rev-parse HEAD)"
-            cat docs/release-notes/release.md
-          } > release-ready/RELEASE_NOTES.md
       - name: Create draft with both installers
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/release-version.cjs
+          version="${GITHUB_REF_NAME#v}"
           flags=(--verify-tag --draft)
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
           gh release create "$GITHUB_REF_NAME" "${flags[@]}" \
-            --title "Redactera ${GITHUB_REF_NAME#v}" --notes-file release-ready/RELEASE_NOTES.md \
-            release-ready/*.dmg release-ready/*Setup.exe release-ready/*.tar.gz release-ready/*.tar.xz release-ready/SHA256SUMS.txt
+            --title "Redactera $version" --notes-file release-ready/RELEASE_NOTES.md \
+            "release-ready/Redactera-${version}-arm64.dmg" "release-ready/Redactera-${version}-Setup.exe" \
+            "release-ready/Redactera-${version}-source.tar.gz" release-ready/SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

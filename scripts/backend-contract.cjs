@@ -3,9 +3,14 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const cp = require('node:child_process');
 const { verifyPackageNotices } = require('./package-notices.cjs');
-const { backendFiles } = require('./backend-source.cjs');
 const pythonLicensesFile = 'python-licenses.zip';
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+
+function backendFiles(root) {
+  const python = process.env.PDF_BUILD_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  return JSON.parse(cp.execFileSync(python, [path.join(__dirname, '../python-backend/source_inventory.py'),
+    '--inventory', path.resolve(root)], { encoding: 'utf8', timeout: 30000 }));
+}
 
 function applicationSource(root, releaseCommit = process.env.PDF_REQUIRE_RELEASE_RUNTIME === '1'
   ? process.env.PDF_RELEASE_SOURCE_COMMIT || 'HEAD' : undefined) {
@@ -28,8 +33,8 @@ function applicationSource(root, releaseCommit = process.env.PDF_REQUIRE_RELEASE
   const configuration = ['package.json', 'package-lock.json', 'forge.config.ts', 'webpack.main.config.ts',
     'webpack.renderer.config.ts', 'webpack.rules.ts', 'webpack.plugins.ts', 'webpack.pdf-assets.ts',
     'tsconfig.json', 'tsconfig.e2e.json', 'tsconfig.build.json', 'LICENSE', 'CHANGELOG.md',
-    'scripts/icon-requirements.txt', 'assets/icon.icns', 'assets/icon.ico', 'assets/icon-manifest.json',
-    'assets/redactera-macos.png', 'assets/redactera-windows.png', 'assets/installer.gif',
+    'scripts/icon-requirements.txt', 'assets/icon.icns', 'assets/icon.ico',
+    'assets/redactera-macos.png', 'assets/redactera-windows.png',
     'redactera-icon-sources/redactera-macos-source.png', 'redactera-icon-sources/redactera-windows-source.png',
     'redactera-icon-sources/redactera-macos-cutout.png', 'redactera-icon-sources/redactera-windows-cutout.png'];
   for (const name of configuration) {
@@ -96,6 +101,7 @@ function preparePackageBackend(root, platform = process.platform, arch = process
     fs.copyFileSync(path.join(root, 'python-backend', 'dist', file), path.join(destination, file));
   }
   fs.writeFileSync(path.join(destination, 'backend-manifest.json'), JSON.stringify(runtimeManifest(manifest), null, 2));
+  return manifest;
 }
 function packagedAppName(pkg, platform, flavor) {
   if (flavor !== 'e2e') return pkg.branding.name;
@@ -134,11 +140,14 @@ async function verifyPackage(root, output, platform, arch, flavor, currentDist =
     throw Error('Packaged backend manifest contains build-only information.');
   }
   const manifest = currentDist ? verify(root, platform, arch) : bundled;
-  if (JSON.stringify(manifest.contract) !== JSON.stringify(contract(root)) || manifest.platform !== platform || manifest.arch !== arch ||
-      manifest.executable !== (platform === 'win32' ? 'python_backend.exe' : 'python_backend')) throw Error('Packaged backend is stale or targets another platform.');
+  if (!currentDist && (JSON.stringify(manifest.contract) !== JSON.stringify(contract(root)) || manifest.platform !== platform ||
+      manifest.arch !== arch || manifest.executable !== (platform === 'win32' ? 'python_backend.exe' : 'python_backend'))) {
+    throw Error('Packaged backend is stale or targets another platform.');
+  }
   if (pkg.version !== manifest.contract.appVersion || appBuild.flavor !== flavor ||
       JSON.stringify(appBuild.contract) !== JSON.stringify(manifest.contract) || appBuild.backendSha256 !== manifest.executableSha256 ||
-      JSON.stringify(bundled) !== JSON.stringify(runtimeManifest(manifest)) || sha256(fs.readFileSync(path.join(resources, 'dist', manifest.executable))) !== manifest.executableSha256) {
+      (currentDist && JSON.stringify(bundled) !== JSON.stringify(runtimeManifest(manifest))) ||
+      sha256(fs.readFileSync(path.join(resources, 'dist', manifest.executable))) !== manifest.executableSha256) {
     throw Error('Packaged application and backend identities do not match.');
   }
   verifyPythonLicenses(path.join(resources, 'dist'), manifest);

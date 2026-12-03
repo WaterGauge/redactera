@@ -23,7 +23,7 @@ void app.whenReady().then(() => {
   const manager = createSettingsManager({ app, safeStorage });
   const fields = ['paddle_token', 'baidu_api_key', 'baidu_secret_key'] as const;
   const dummy = Object.fromEntries(fields.map(key => [key, 'synthetic-' + createHash('sha256').update(owner.runId + key).digest('hex')]));
-  const file = manager.getSettingsPath();
+  const file = path.join(profile, 'settings.json');
   const report: Record<string, unknown> = { phase, realSafeStorage: true, realFileSystem: true,
     electron: process.versions.electron, node: process.versions.node, chrome: process.versions.chrome,
     platform: process.platform, arch: process.arch, verified: false };
@@ -39,14 +39,23 @@ void app.whenReady().then(() => {
     return raw;
   };
   try {
-    verifyElectronRuntime(process.versions);
+    verifyElectronRuntime(process.versions, owner.electronRuntime);
     report.encryptionAvailable = safeStorage.isEncryptionAvailable();
     assert(report.encryptionAvailable);
     if (phase === 'save') {
       manager.writeSettings({ ...DEFAULT_SETTINGS, ...dummy });
-      checkCipher();
+      const before = JSON.parse(checkCipher());
+      assert.equal(manager.readLegalStatus().acknowledged, false);
+      assert.equal(manager.acknowledgeLegalDocuments('en'), true);
+      const after = JSON.parse(checkCipher());
+      for (const key of fields) assert.equal(after[key], before[key]);
+      assert.equal(after.ui_language, 'en');
+      assert.equal(manager.readPreferences().cloud_ocr_authorized, false);
+      report.legalAcknowledgementPreservedCiphertext = true;
       report.encryptedWithoutPlaintext = true;
     } else {
+      assert.deepEqual(manager.readLegalStatus(), { acknowledged: true, languagePreference: 'en' });
+      report.legalAcknowledgementRetainedAfterRestart = true;
       const loaded = manager.readSettings();
       report.loadedStorageStatus = loaded.credential_storage_status;
       report.credentialsMatchAfterRestart = fields.every(key => loaded[key] === dummy[key]);
@@ -69,6 +78,7 @@ void app.whenReady().then(() => {
       for (const key of fields) assert.equal(recovered[key], dummy[key]);
       manager.writeSettings({ ...recovered, export_dpi: 300 });
       checkCipher();
+      assert.deepEqual(manager.readLegalStatus(), { acknowledged: true, languagePreference: 'en' });
       report.restoredCiphertextCanBeReadAndSaved = true;
     }
     report.verified = true;

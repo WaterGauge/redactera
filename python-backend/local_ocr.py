@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from PIL import Image
 import pytesseract
+from diagnostics import UserFacingError
 
 _TSV_HEADER = 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext'
 
@@ -22,11 +23,11 @@ def _windows_ocr_data(png: bytes, lang: str, timeout: float | None, psm: int | N
         result = subprocess.run(command, input=png, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 timeout=timeout, check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except FileNotFoundError:
-        raise RuntimeError('Tesseract is not installed or not in your PATH') from None
+        raise UserFacingError('Tesseract is not installed or not in your PATH') from None
     except subprocess.TimeoutExpired:
         raise TimeoutError('Local OCR timed out') from None
     except (OSError, subprocess.CalledProcessError):
-        raise RuntimeError('Tesseract could not process the page') from None
+        raise UserFacingError('Tesseract could not process the page') from None
 
     try:
         tsv = result.stdout.decode('utf-8').replace('\r\n', '\n')
@@ -50,7 +51,16 @@ def read_ocr_data(png: bytes, lang: str, *, timeout: float | None = None, psm: i
             with io.BytesIO() as buffer:
                 image.save(buffer, format='PNG')
                 return _windows_ocr_data(buffer.getvalue(), lang, timeout, psm)
-        return cast(dict[str, list[Any]], pytesseract.image_to_data(
-            image, lang=lang, output_type=pytesseract.Output.DICT,
-            timeout=timeout if timeout is not None else 0, config=f'--psm {psm}' if psm is not None else '',
-        ))
+        try:
+            return cast(dict[str, list[Any]], pytesseract.image_to_data(
+                image, lang=lang, output_type=pytesseract.Output.DICT,
+                timeout=timeout if timeout is not None else 0, config=f'--psm {psm}' if psm is not None else '',
+            ))
+        except pytesseract.TesseractNotFoundError:
+            raise UserFacingError('Tesseract is not installed or not in your PATH') from None
+        except pytesseract.TesseractError:
+            raise UserFacingError('Tesseract could not process the page') from None
+        except RuntimeError as error:
+            if str(error) == 'Tesseract process timeout':
+                raise TimeoutError('Local OCR timed out') from None
+            raise

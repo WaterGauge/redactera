@@ -13,6 +13,7 @@ from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 
+from diagnostics import UserFacingError
 from request_context import check_deadline, request_timeout
 
 
@@ -165,5 +166,5 @@ def paddle_request(method: str, url: str, *, timeout: float,
         check_deadline()
         if 300 <= result.status_code < 400:
             result.close()
-            raise requests.HTTPError("Paddle redirects are not allowed")
+            raise UserFacingError("PaddleOCR redirects are not allowed")
         return result

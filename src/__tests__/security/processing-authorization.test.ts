@@ -17,18 +17,14 @@ function harness() {
   const temp = path.join(root, 'temp');
   fs.mkdirSync(temp);
   const source = path.join(root, 'selected.pdf'), secret = path.join(root, 'unselected.pdf');
-  const output = path.join(temp, 'result.pdf'), png = path.join(temp, 'page.png'), zip = path.join(temp, 'pages.zip');
-  [source, secret, output, png, zip].forEach(file => fs.writeFileSync(file, 'synthetic:' + path.basename(file)));
+  const output = path.join(temp, 'result.pdf'), zip = path.join(temp, 'pages.zip');
+  [source, secret, output, zip].forEach(file => fs.writeFileSync(file, 'synthetic:' + path.basename(file)));
   const validator = createPathValidator();
   validator.addAllowedPath(source);
   const handlers = new Map<string, Handler>();
-  const send = vi.fn(async (action: string, payload: Record<string, unknown>) => {
+  const send = vi.fn(async (action: string) => {
     if (action === 'upload') return { pages: [{ page_num: 1, text: 'PUBLIC' }] };
-    if (action === 'export') {
-      if (payload.format === 'pdf') return { output_path: payload.file_path };
-      if (payload.format === 'png') return { output_files: [png] };
-      return { zip_path: zip };
-    }
+    if (action === 'export') return { zip_path: zip };
     return { output_path: output };
   });
   const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: undefined as string | undefined }));
@@ -53,9 +49,9 @@ function harness() {
   };
   const request = (action = 'desensitize', extra: Record<string, unknown> = {}) => ({
     action, payload: { file_path: source, ...(action === 'desensitize' ? { keywords: ['TARGET'], settings: DEFAULT_SETTINGS } : {}),
-      ...(action === 'export' ? { format: 'pdf' } : {}), ...extra },
+      ...(action === 'export' ? { format: 'png_zip' } : {}), ...extra },
   });
-  return { root, temp, source, secret, output, png, zip, validator, send, cancel, sender, handlers, call, request, showSaveDialog, log };
+  return { root, temp, source, secret, output, zip, validator, send, cancel, sender, handlers, call, request, showSaveDialog, log };
 }
 
 it('retains useful action logs without OCR credentials, keywords, URLs or complete paths', async () => {
@@ -96,12 +92,10 @@ describe('CR-016 IPC operation ownership', () => {
 });
 
 describe('processing authorization through real Main handlers and filesystem', () => {
-  it.each(['png', 'png_zip', 'pdf'])('forwards only supported explicit DPI for %s', async format => {
-    for (const dpi of [150, 200, 300]) {
-      const h = harness();
-      await h.call('pdf:process', h.request('export', { format, dpi }));
-      expect(h.send).toHaveBeenCalledWith('export', { file_path: h.source, format, dpi });
-    }
+  it.each([150, 200, 300])('forwards supported PNG ZIP DPI %s', async dpi => {
+    const h = harness();
+    await h.call('pdf:process', h.request('export', { dpi }));
+    expect(h.send).toHaveBeenCalledWith('export', { file_path: h.source, format: 'png_zip', dpi });
   });
 
   it.each([0, 149, 600, true, '300', null, NaN, Infinity])('rejects invalid DPI before dispatch: %j', async dpi => {
@@ -126,10 +120,10 @@ describe('processing authorization through real Main handlers and filesystem', (
     expect(h.send).not.toHaveBeenCalled();
   });
 
-  it.each(['pdf', 'png', 'png_zip'])('rejects renderer-chosen save_path in %s requests before writing', async format => {
+  it('rejects a renderer-chosen save_path in a ZIP request before writing', async () => {
     const h = harness();
     const before = fs.readFileSync(h.secret);
-    await expect(h.call('pdf:process', h.request('export', { format, save_path: h.secret }))).rejects.toThrow();
+    await expect(h.call('pdf:process', h.request('export', { save_path: h.secret }))).rejects.toThrow();
     expect(h.send).not.toHaveBeenCalled();
     expect(fs.readFileSync(h.secret)).toEqual(before);
   });
@@ -209,11 +203,12 @@ describe('processing authorization through real Main handlers and filesystem', (
 
   }
 
-  it('validates the entire PNG result list before granting any member', async () => {
+  it('rejects a ZIP response pointing outside the session', async () => {
     const h = harness();
-    h.send.mockResolvedValueOnce({ output_files: [h.png, h.secret] } as never);
-    await expect(h.call('pdf:process', h.request('export', { format: 'png' }))).rejects.toThrow();
-    expect(h.validator.isResolvedPathAllowed(h.png)).toBe(false);
+    h.send.mockResolvedValueOnce({ zip_path: h.secret, output_path: h.zip } as never);
+    await expect(h.call('pdf:process', h.request('export'))).rejects.toThrow();
+    expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
+    expect(h.validator.isResolvedPathAllowed(h.zip)).toBe(false);
   });
 
   it.each([null, [], 'invalid'].map(value => [value]))('rejects invalid settings: %j', async settings => {
@@ -222,7 +217,7 @@ describe('processing authorization through real Main handlers and filesystem', (
     expect(h.send).not.toHaveBeenCalled();
   });
 
-  it.each(['PDF', 'zip', ''])('rejects unsupported formats: %s', async format => {
+  it.each(['pdf', 'png', 'zip', ''])('rejects unsupported formats: %s', async format => {
     const h = harness();
     await expect(h.call('pdf:process', h.request('export', { format }))).rejects.toThrow();
     expect(h.send).not.toHaveBeenCalled();
@@ -250,11 +245,11 @@ describe('processing authorization through real Main handlers and filesystem', (
     expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
   });
 
-  it.each(['upload', 'desensitize', 'pdf', 'png', 'png_zip'])('keeps authorized %s processing and exact result access working', async mode => {
-    const h = harness(), exporting = ['pdf', 'png', 'png_zip'].includes(mode);
-    await h.call('pdf:process', h.request(exporting ? 'export' : mode, exporting ? { format: mode } : {}));
+  it.each(['upload', 'desensitize', 'export'])('keeps authorized %s processing and exact result access working', async action => {
+    const h = harness();
+    await h.call('pdf:process', h.request(action));
     expect(h.send).toHaveBeenCalledTimes(1);
-    const file = mode === 'desensitize' ? h.output : mode === 'png' ? h.png : mode === 'png_zip' ? h.zip : h.source;
+    const file = action === 'desensitize' ? h.output : action === 'export' ? h.zip : h.source;
     expect(h.validator.isResolvedPathAllowed(file)).toBe(true);
     expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
   });

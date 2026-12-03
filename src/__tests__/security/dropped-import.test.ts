@@ -42,6 +42,7 @@ describe('Dropped PDF import boundary', () => {
     const saved = await h.call({ kind: 'path', fileName: '中文 # + original.pdf', sourcePath: source, size: PDF.length });
     expect(typeof saved).toBe('string');
     expect(saved).not.toBe(source);
+    expect(path.basename(saved as string)).toBe('input.pdf');
     expect(fs.readFileSync(saved as string)).toEqual(PDF);
     expect(fs.readFileSync(source)).toEqual(PDF);
     expect(h.validators.isResolvedPathAllowed(source)).toBe(false);
@@ -67,9 +68,9 @@ describe('Dropped PDF import boundary', () => {
     expect(h.validators.allowedPaths.size).toBe(0);
   });
 
-  it('rejects an overlong name before normalization', async () => {
+  it('rejects an overlong name', async () => {
     const h = harness();
-    await expect(h.call({ fileName: 'x'.repeat(1025) + '.pdf', buffer: [...PDF] })).resolves.toBeNull();
+    await expect(h.call({ kind: 'bytes', fileName: 'x'.repeat(1025) + '.pdf', bytes: new Uint8Array(PDF) })).resolves.toBeNull();
     expect(h.validators.allowedPaths.size).toBe(0);
   });
 

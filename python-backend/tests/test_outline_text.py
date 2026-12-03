@@ -1,5 +1,6 @@
 """Preserve the matching, privacy and page geometry contracts for outline OCR."""
 
+import shutil
 import importlib.util
 import math
 from io import BytesIO
@@ -59,7 +60,7 @@ def test_second_keyword_appearance_is_removed_locally(processor, tmp_path, monke
     warning, = result["warnings"]
     assert (warning["type"], warning["page"]) == ("outline_text", 1)
     assert "可能仍留在导出文件中" in warning["message"]
-    processor.export(result["output_path"], "pdf", str(output))
+    shutil.copyfile(result["output_path"], output)
     outline.verify_result(source, output)
     assert source.read_bytes() == before
 

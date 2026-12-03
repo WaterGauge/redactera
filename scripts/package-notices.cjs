@@ -11,14 +11,23 @@ const files = [
   ['scheduler', 'LICENSE'],
   ['css-loader', 'LICENSE'],
   ['style-loader', 'LICENSE'],
-  ['electron-squirrel-startup', 'LICENSE'],
-  // Webpack bundles the resolved startup dependencies into Main. These are
-  // nested in the current lockfile and are not the root debug/ms versions.
-  ['debug', 'LICENSE', 'electron-squirrel-startup/node_modules/debug'],
-  ['ms', 'license.md', 'electron-squirrel-startup/node_modules/ms'],
   ['@fontsource/dm-sans', 'LICENSE'],
   ['@fontsource/ibm-plex-sans', 'LICENSE'],
 ];
+
+function dependencyNotices(root) {
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  const covered = new Set(files.map(([component]) => 'node_modules/' + component));
+  return Object.entries(lock.packages).flatMap(([location, entry]) => {
+    if (!location.startsWith('node_modules/') || entry.dev || covered.has(location)) return [];
+    const directory = path.join(root, location);
+    if (entry.optional && !fs.existsSync(directory)) return [];
+    const legalFiles = fs.readdirSync(directory).filter(file =>
+      /^(?:licen[cs]e|notice|copying)(?:\..+)?$/i.test(file)).sort();
+    return legalFiles.map(file => `${location.slice(location.lastIndexOf('node_modules/') + 'node_modules/'.length)} ${entry.version} · ${file}\n` +
+      fs.readFileSync(path.join(directory, file), 'utf8'));
+  }).join('\n\n');
+}
 
 function stagePackageNotices(root, extractedRuntime, platform) {
   const resources = platform === 'darwin' || platform === 'mas'
@@ -34,6 +43,8 @@ function stagePackageNotices(root, extractedRuntime, platform) {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
   }
+  fs.writeFileSync(path.join(resources, 'third-party-licenses/NPM-LICENSES.txt'),
+    dependencyNotices(root), { flag: 'wx' });
   if (platform === 'win32') {
     fs.cpSync(path.join(root, installerNotices),
       path.join(resources, 'third-party-licenses/windows-installer'), { recursive: true, force: false, errorOnExist: true });
@@ -53,6 +64,10 @@ function verifyPackageNotices(root, resources, platform) {
     if (component !== 'electron' && !fs.readFileSync(destination).equals(fs.readFileSync(path.join(root, 'node_modules', modulePath, file)))) {
       throw Error('Changed packaged license: ' + component + '/' + file);
     }
+  }
+  const dependencyFile = path.join(resources, 'third-party-licenses/NPM-LICENSES.txt');
+  if (!fs.existsSync(dependencyFile) || fs.readFileSync(dependencyFile, 'utf8') !== dependencyNotices(root)) {
+    throw Error('Missing or changed bundled dependency notices.');
   }
   if (platform === 'win32') {
     const source = path.join(root, installerNotices);

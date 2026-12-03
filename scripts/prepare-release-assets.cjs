@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { verifyReleaseVersion } = require('./release-version.cjs');
 const { applicationSource } = require('./backend-contract.cjs');
+const { parseChangelog } = require('../src/data/changelog-format.cjs');
 
 function installerFiles(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
@@ -20,24 +21,33 @@ function prepare(input, output, root, ref) {
   input = path.resolve(input); output = path.resolve(output);
   const git = args => execFileSync('git', ['--no-optional-locks', ...args], { cwd: root, encoding: 'utf8' }).trim();
   const { version } = verifyReleaseVersion(root, ref);
+  const prefix = 'Redactera-' + version;
   const commit = git(['rev-parse', '--verify', ref + '^{commit}']);
   if (git(['rev-parse', 'HEAD']) !== commit || git(['status', '--porcelain', '--untracked-files=no'])) {
     throw Error('Release assets require a clean tracked checkout of the tagged commit');
   }
   applicationSource(root, commit);
   git(['cat-file', '-e', commit + ':LICENSE']);
+  const release = parseChangelog(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'))
+    .find(entry => entry.version.replace(/^v/i, '') === version);
+  if (!release?.publishedAt || !release.markdown) throw Error('A dated release entry is required in CHANGELOG.md for ' + version);
+  const template = fs.readFileSync(path.join(root, 'docs/release-notes/release.md'), 'utf8').replaceAll('{{version}}', version);
   if (fs.existsSync(output)) throw Error('The release output directory must not already exist');
-  const files = ['macOS', 'Windows'].map(platform => {
+  const installers = [
+    { platform: 'macOS', name: `${prefix}-arm64.dmg` },
+    { platform: 'Windows', name: `${prefix}-Setup.exe`, buildName: `${prefix} Setup.exe` },
+  ];
+  const files = installers.map(({ platform, name, buildName = name }) => {
     const directory = path.join(input, platform);
     if (!fs.lstatSync(directory).isDirectory() || fs.lstatSync(directory).isSymbolicLink()) throw Error('A real artifact directory is required for each platform');
     const found = installerFiles(directory);
-    if (found.length !== 1 || !fs.statSync(found[0]).size ||
-        !(platform === 'macOS' ? found[0].endsWith('.dmg') : found[0].endsWith('Setup.exe'))) {
+    const [source] = found;
+    if (found.length !== 1 || !fs.statSync(source).size) {
       throw Error('Exactly one nonempty installer is required for ' + platform);
     }
-    const name = path.basename(found[0]);
-    if (/[\r\n\\]/.test(name)) throw Error('Installer names must be valid checksum filenames');
-    return { source: found[0], name };
+    const inputName = path.basename(source);
+    if (inputName !== buildName && inputName !== name) throw Error(`Expected installer ${buildName} for ${platform}`);
+    return { source, name };
   });
   const upstream = JSON.parse(fs.readFileSync(path.join(root, 'scripts', 'release-upstream.json'), 'utf8'));
   const requirements = fs.readFileSync(path.join(root, 'python-backend', 'requirements.txt'), 'utf8').split(/\r?\n/);
@@ -53,24 +63,38 @@ function prepare(input, output, root, ref) {
     if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isFile()) throw Error('Missing upstream source: ' + name);
     return { source, name, sha256 };
   });
-  const attachments = [...files, ...sourceFiles];
-  if (new Set(attachments.map(file => file.name)).size !== attachments.length) throw Error('Attachment names must be distinct');
+  for (const file of sourceFiles) {
+    if (crypto.createHash('sha256').update(fs.readFileSync(file.source)).digest('hex') !== file.sha256) {
+      throw Error('Upstream source checksum mismatch: ' + file.name);
+    }
+  }
   fs.mkdirSync(output);
   try {
-    const lines = attachments.map(file => {
+    const lines = files.map(file => {
       const destination = path.join(output, file.name);
       fs.copyFileSync(file.source, destination, fs.constants.COPYFILE_EXCL);
       const digest = crypto.createHash('sha256').update(fs.readFileSync(destination)).digest('hex');
-      if (file.sha256 && digest !== file.sha256) throw Error('Upstream source checksum mismatch: ' + file.name);
       return `${digest}  ${file.name}\n`;
     });
-    const prefix = 'Redactera-' + version;
     const sourceArchive = path.join(output, prefix + '-source.tar.gz');
-    git(['archive', '--format=tar.gz', '--prefix=' + prefix + '/', '--output=' + sourceArchive, commit]);
+    const upstreamDir = prefix + '/upstream/';
+    const sourceReadme = [
+      '# Corresponding source / 对应源码', '',
+      `Redactera v${version} · Git commit \`${commit}\``, '',
+      'The project source and licenses are in the parent directory. See [build instructions](../docs/public/development.md) and [licenses](../docs/public/licensing.md).',
+      'The upstream archives retain their original bytes. See [source locations, pinned versions and checksums](../scripts/release-upstream.json).',
+      '',
+    ].join('\n');
+    git(['archive', '--format=tar.gz', '--prefix=' + upstreamDir,
+      ...sourceFiles.map(file => '--add-file=' + file.source),
+      '--add-virtual-file=' + upstreamDir + 'README.md:' + sourceReadme,
+      '--prefix=' + prefix + '/', '--output=' + sourceArchive, commit]);
     const sourceDigest = crypto.createHash('sha256').update(fs.readFileSync(sourceArchive)).digest('hex');
     lines.push(`${sourceDigest}  ${path.basename(sourceArchive)}\n`);
     fs.writeFileSync(path.join(output, 'SHA256SUMS.txt'), lines.join(''), { flag: 'wx' });
-    return [...attachments.map(file => path.join(output, file.name)), sourceArchive];
+    fs.writeFileSync(path.join(output, 'RELEASE_NOTES.md'),
+      `## ${version} 更新日志 / What's New\n\n${release.markdown}\n\n${template.trim()}\n\nSource commit \`${commit}\`.\n`, { flag: 'wx' });
+    return [...files.map(file => path.join(output, file.name)), sourceArchive, path.join(output, 'SHA256SUMS.txt')];
   } catch (error) {
     // This invocation created this exact directory; never clear an existing one.
     fs.rmSync(output, { recursive: true });

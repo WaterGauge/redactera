@@ -7,7 +7,7 @@ describe('Electron App Launch', () => {
     await $('[data-testid=upload-zone]').waitForDisplayed();
     expect(await browser.execute(() => ({ api: typeof window.electronAPI, require: typeof window.require })))
       .toEqual({ api: 'object', require: 'undefined' });
-    expect(await browser.execute(() => window.electronAPI.getAppVersion())).toBe(pkg.version);
+    expect(await browser.execute(async () => (await window.electronAPI.getVersionInfo()).currentVersion)).toBe(pkg.version);
   });
 
   it('owns an isolated real backend and keeps export unavailable before processing', async () => {

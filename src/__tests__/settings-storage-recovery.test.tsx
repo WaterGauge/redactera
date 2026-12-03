@@ -39,7 +39,8 @@ function harness(initial?: unknown, available = true) {
   const call = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({ sender, senderFrame: sender.mainFrame }, ...args);
   const api = { getSettings: vi.fn(async (includeCredentials?: boolean) => call('settings:get', includeCredentials) as AppSettings),
     saveSettings: vi.fn(async (value: AppSettings, includeCredentials?: boolean, consent?: boolean) => call('settings:save', value, includeCredentials, consent)),
-    getAppVersion: async () => '1.2.1-beta.3', getChangelog: async () => ({ entries: [] }) };
+    getVersionInfo: async () => ({ currentVersion: '1.2.1-beta.3', entries: [] }),
+    getLegalState: async () => ({ acknowledged: true, languagePreference: 'system', systemLanguage: 'zh-Hans' }) };
   Object.defineProperty(window, 'electronAPI', { configurable: true, writable: true, value: api });
   const onClose = vi.fn();
   const mount = async () => { await act(async () => { render(<SettingsModal onClose={onClose} />); }); };

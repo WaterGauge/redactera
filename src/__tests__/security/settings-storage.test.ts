@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import path from 'path';
 import { createSettingsManager } from '../../main/settingsManager';
+import { LEGAL_DOCUMENT_REVISIONS } from '../../types/legal';
 import { DEFAULT_SETTINGS, type AppSettings } from '../../types/settings';
 
 const SECRET = 'SYNTHETIC_CREDENTIAL_DO_NOT_PERSIST';
@@ -69,6 +70,43 @@ function harness(initial?: unknown, available = true, platform = 'darwin') {
 }
 
 describe('real settings manager credential boundary', () => {
+  it('records only the current legal revisions without changing credentials or granting cloud access', () => {
+    const initial = { ...encrypted(), ocr_mode: 'paddle', paddle_api_url: 'https://ocr.example.com' };
+    const h = harness(initial, false);
+    const preferences = h.manager.readPreferences();
+    expect(h.manager.readLegalStatus().acknowledged).toBe(false);
+    expect(h.manager.acknowledgeLegalDocuments('en')).toBe(true);
+    expect(h.stored).toEqual({ ...initial, ui_language: 'en', _legal_notice: LEGAL_DOCUMENT_REVISIONS });
+    expect(h.manager.readLegalStatus()).toEqual({ acknowledged: true, languagePreference: 'en' });
+    expect(h.manager.readProcessingOcr({ ocr_mode: 'paddle', paddle_api_url: initial.paddle_api_url })).toEqual({ ocr_mode: 'local' });
+    h.manager.writePreferences({ ...preferences, export_dpi: 200 });
+    expect(h.manager.readLegalStatus()).toEqual({ acknowledged: true, languagePreference: 'en' });
+    expect(h.manager.saveLegalLanguagePreference('system')).toBe(true);
+    expect(h.manager.readLegalStatus()).toEqual({ acknowledged: true, languagePreference: 'system' });
+    expect(h.stored).not.toHaveProperty('ui_language');
+    expect(h.stored.paddle_token).toBe(initial.paddle_token);
+    expect(h.safeStorage.isEncryptionAvailable).not.toHaveBeenCalled();
+    expect(h.safeStorage.decryptString).not.toHaveBeenCalled();
+  });
+
+  it.each(['terms', 'privacy'] as const)('requires acknowledgement again after a change to %s', document => {
+    const h = harness({ _legal_notice: { ...LEGAL_DOCUMENT_REVISIONS, [document]: LEGAL_DOCUMENT_REVISIONS[document] - 1 } });
+    expect(h.manager.readLegalStatus().acknowledged).toBe(false);
+    expect(h.manager.acknowledgeLegalDocuments('system')).toBe(true);
+    expect(h.manager.readLegalStatus().acknowledged).toBe(true);
+    h.files.delete(location);
+    expect(h.manager.readLegalStatus().acknowledged).toBe(false);
+  });
+
+  it('leaves the original settings and unconfirmed state intact when confirmation cannot be saved', () => {
+    const h = harness(encrypted());
+    const original = h.raw;
+    h.state.renameError = true;
+    expect(h.manager.acknowledgeLegalDocuments('system')).toBe(false);
+    expect(h.manager.readLegalStatus().acknowledged).toBe(false);
+    expect([...h.files.values()]).toEqual([original]);
+  });
+
   it('verifies the captured installer revision only when the original credentials are readable', () => {
     const h = harness(encrypted(), true, 'win32');
     const original = h.raw!;

@@ -130,6 +130,7 @@ function makeAPI() {
     processAction: vi.fn<Window['electronAPI']['processAction']>().mockImplementation(async (action, payload) =>
       action === 'desensitize' ? output : payload.format === 'png_zip' ? { zip_path: '/generated/pages.zip' } : {}),
     importDroppedFile: vi.fn().mockResolvedValue('/fixtures/dropped.pdf'),
+    getLegalState: vi.fn().mockResolvedValue({ acknowledged: true, languagePreference: 'system', systemLanguage: 'zh-Hans' }),
     copyFile: vi.fn().mockResolvedValue({ success: true }),
     revealLastExport: vi.fn().mockResolvedValue({ success: true }),
     getSettings: vi.fn().mockResolvedValue({ ...DEFAULT_SETTINGS }),
@@ -140,13 +141,11 @@ function makeAPI() {
     onPythonCrashed: vi.fn<Window['electronAPI']['onPythonCrashed']>(),
     onProcessingProgress: vi.fn<Window['electronAPI']['onProcessingProgress']>().mockReturnValue(vi.fn()),
     cancelAction: vi.fn<Window['electronAPI']['cancelAction']>().mockResolvedValue({ confirmed: true }),
-    getAppVersion: vi.fn().mockResolvedValue('1.2.1-beta.3'),
-    getChangelog: vi.fn().mockResolvedValue({ currentVersion: '1.2.1-beta.3', entries: [] }),
+    getVersionInfo: vi.fn().mockResolvedValue({ currentVersion: '1.2.1-beta.3', entries: [] }),
     selectLogFolder: vi.fn().mockResolvedValue({ success: false }),
     validateBaidu: vi.fn().mockResolvedValue({ valid: true }),
     checkForUpdates: vi.fn().mockResolvedValue({ updateAvailable: false }),
     openReleasePage: vi.fn().mockResolvedValue({ success: true }),
-    openReleasesPage: vi.fn().mockResolvedValue({ success: true }),
     readPdfPreview: vi.fn(),
   };
   return api;

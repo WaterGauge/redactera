@@ -2,7 +2,6 @@ import sys
 import io
 import json
 import os
-import re
 import tempfile
 from typing import Any, Iterable, Mapping
 
@@ -28,14 +27,13 @@ if __name__ == '__main__' and sys.argv[1:] == ['--session-probe']:
     sys.exit(0)
 
 import logging
+from pymupdf import FileDataError, EmptyFileError
 from windows_lifecycle import worker_identity
 from datetime import datetime
 from pdf_processor import PDFProcessor
 from request_context import check_deadline, report_progress, request_scope
-from diagnostics import configure_diagnostics, log_event
+from diagnostics import UserFacingError, configure_diagnostics, error_kind, log_event
 from build_info import backend_contract, self_check
-
-DEBUG_MODE = os.getenv('DEBUG_MODE', '0') == '1'
 
 # 配置日志
 log_enabled = os.getenv('LOG_ENABLED', '0') == '1'
@@ -95,77 +93,19 @@ def send_progress(message: str, request_id: object = None, generation: object = 
     budget.emit(progress)
 
 
-def _looks_like_path(value: str) -> bool:
-    """Heuristically identify path-like strings that should be scrubbed."""
-
-    return any(separator in value for separator in ('/', '\\')) or bool(re.match(r'^[A-Za-z]:[\\/]', value))
-
-
-def _iter_payload_paths(payload: Mapping[str, Any]) -> list[str]:
-    """Collect path-like values from nested payload structures."""
-
-    discovered: list[str] = []
-
-    def visit(value: Any, key_hint: str = '') -> None:
-        if isinstance(value, Mapping):
-            for key, item in value.items():
-                visit(item, str(key))
-            return
-        if isinstance(value, (list, tuple)):
-            for item in value:
-                visit(item, key_hint)
-            return
-        if not isinstance(value, str):
-            return
-        lowered_hint = key_hint.lower()
-        if 'path' in lowered_hint or _looks_like_path(value):
-            discovered.append(value)
-
-    visit(payload)
-    return discovered
-
-
-def _path_replacements(path_value: str) -> list[tuple[str, str]]:
-    """Build raw and fragment replacements for a sensitive path."""
-
-    raw = path_value.strip()
-    if not raw:
-        return []
-
-    normalized = os.path.normpath(raw)
-    variants: list[tuple[str, str]] = [
-        (raw, '<path>'),
-        (normalized, '<path>'),
-    ]
-
-    basename = os.path.basename(normalized)
-    if basename:
-        variants.append((basename, '<file>'))
-
-    parts = [part for part in re.split(r'[\\/]+', normalized) if part and part not in ('.', '..')]
-    for index in range(len(parts)):
-        fragment = '/'.join(parts[index:])
-        if len(fragment) >= len(basename or '') and _looks_like_path(fragment):
-            variants.append((fragment, '<path>'))
-
-    unique: list[tuple[str, str]] = []
-    seen: set[tuple[str, str]] = set()
-    for variant in sorted(variants, key=lambda item: len(item[0]), reverse=True):
-        if not variant[0] or variant in seen:
-            continue
-        seen.add(variant)
-        unique.append(variant)
-    return unique
-
-
-def sanitize_error_message(message: str, payload: Mapping[str, Any]) -> str:
-    """Scrub path values and trailing path fragments from an error message."""
-
-    sanitized = message
-    for path_value in _iter_payload_paths(payload):
-        for target, replacement in _path_replacements(path_value):
-            sanitized = re.sub(re.escape(target), replacement, sanitized, flags=re.IGNORECASE)
-    return sanitized
+def request_error(error: Exception) -> str:
+    if isinstance(error, UserFacingError):
+        return str(error)
+    if isinstance(error, TimeoutError):
+        return 'Request deadline exceeded'
+    if isinstance(error, (FileDataError, EmptyFileError)):
+        return 'FileDataError'
+    if isinstance(error, ResponseLimitError):
+        return RESPONSE_LIMIT_ERROR
+    kind = error_kind(error)
+    if kind in ('FileNotFoundError', 'ENOENT', 'PermissionError', 'EACCES', 'EPERM', 'ENOSPC'):
+        return kind
+    return 'Backend processing failed'
 
 
 def handle_message(message: Mapping[str, Any]) -> None:
@@ -192,11 +132,11 @@ def handle_message(message: Mapping[str, Any]) -> None:
         result: Any
         if action == 'upload':
             if not isinstance(payload, Mapping) or 'file_path' not in payload:
-                raise ValueError('Missing required field: file_path')
+                raise UserFacingError('Missing required field: file_path')
             result = processor.extract_text(str(payload['file_path']))
         elif action == 'desensitize':
             if not isinstance(payload, Mapping) or 'file_path' not in payload or 'keywords' not in payload:
-                raise ValueError('Missing required fields: file_path or keywords')
+                raise UserFacingError('Missing required fields: file_path or keywords')
             result = processor.desensitize(
                 str(payload['file_path']),
                 payload['keywords'],
@@ -205,11 +145,10 @@ def handle_message(message: Mapping[str, Any]) -> None:
             )
         elif action == 'export':
             if not isinstance(payload, Mapping) or 'file_path' not in payload or 'format' not in payload:
-                raise ValueError('Missing required fields: file_path or format')
+                raise UserFacingError('Missing required fields: file_path or format')
             result = processor.export(
                 str(payload['file_path']),
                 str(payload['format']),
-                str(payload['save_path']) if payload.get('save_path') else None,
                 dpi=payload.get('dpi', 150),
             )
         else:
@@ -230,12 +169,9 @@ def handle_message(message: Mapping[str, Any]) -> None:
         }
     except Exception as e:
         log_event('request.failed', action, e)
-        error_msg = str(e)
-        if not DEBUG_MODE and isinstance(payload, Mapping):
-            error_msg = sanitize_error_message(error_msg, payload)
         response = {
             'success': False,
-            'error': error_msg,
+            'error': request_error(e),
             'requestId': request_id
         }
 

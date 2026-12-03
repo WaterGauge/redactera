@@ -1,4 +1,5 @@
 """Final-file vector removal and public-geometry regressions (R2-SEC-001)."""
+import shutil
 from pathlib import Path
 from unittest.mock import patch
 
@@ -80,7 +81,7 @@ def process_and_export(processor, source, tmp_path, origin="native", secret=None
     else:
         result = processor.desensitize(str(source), ["SECRET"], kwargs)
     exported = tmp_path / "exported.pdf"
-    processor.export(result["output_path"], "pdf", str(exported))
+    shutil.copyfile(result["output_path"], exported)
     return result, [Path(result["output_path"]), exported]
 
 

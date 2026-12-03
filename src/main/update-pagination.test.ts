@@ -14,7 +14,7 @@ function harness() {
   registerIpcHandlers({
     updateAuthority: 'github-manual',
     ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
-    app: { getVersion: () => '2.0.0' }, shell: { openExternal: vi.fn() }, registerCoreHandlers: vi.fn(),
+    app: { getVersion: () => '2.0.0' }, shell: { openExternal: vi.fn() },
   } as unknown as Parameters<typeof registerIpcHandlers>[0]);
   const handler = handlers.get('updates:check');
   if (!handler) throw new Error('Update handler was not registered');

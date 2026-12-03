@@ -23,7 +23,8 @@ async function mount() {
   } as unknown as Parameters<typeof registerCoreHandlers>[0]);
   const invoke = (name: string, ...args: unknown[]) => handlers.get(name)?.({}, ...args);
   const api = { getSettings: async (includeCredentials?: boolean) => invoke('settings:get', includeCredentials),
-    getAppVersion: async () => '1.2.0', getChangelog: async () => ({ entries: [] }),
+    getVersionInfo: async () => ({ currentVersion: '1.2.0', entries: [] }),
+    getLegalState: async () => ({ acknowledged: true, languagePreference: 'system', systemLanguage: 'zh-Hans' }),
     selectLogFolder: vi.fn(async () => invoke('select-log-folder')),
     saveSettings: vi.fn(async (settings, includeCredentials?: boolean) => invoke('settings:save', settings, includeCredentials)),
   };

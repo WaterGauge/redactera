@@ -4,9 +4,10 @@ const os = require('node:os');
 const cp = require('node:child_process');
 const crypto = require('node:crypto');
 const webpack = require('webpack');
+const electronVersions = require('./electron-versions.cjs');
 const root = path.resolve(__dirname, '..');
 const run = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-native-storage-')));
-fs.writeFileSync(path.join(run, 'owner.json'), JSON.stringify({ run, runId: crypto.randomUUID() }));
+fs.writeFileSync(path.join(run, 'owner.json'), JSON.stringify({ run, runId: crypto.randomUUID(), electronRuntime: electronVersions() }));
 console.log('Isolated native storage run: ' + run);
 
 (async () => {

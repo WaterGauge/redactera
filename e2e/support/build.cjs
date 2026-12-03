@@ -13,8 +13,8 @@ module.exports = async function build(root, output) {
   const forge = require(path.join(root, 'forge.config.ts')).default;
   const plugin = forge.plugins.find(item => item.constructor.name === 'WebpackPlugin');
   if (!plugin) throw Error('Production Webpack plugin not found');
-  // Forge 8 exports only the plugin entry. Its locked production generator
-  // remains adjacent to that entry, and is now an ES module.
+  // Forge exposes production compilation through its package lifecycle.
+  // Use the locked Forge generator to compile into the isolated source E2E run.
   const generatorFile = path.join(path.dirname(require.resolve('@electron-forge/plugin-webpack')), 'WebpackConfig.js');
   const { default: Generator } = await import(pathToFileURL(generatorFile).href);
   const generator = new Generator(plugin.config, root, true, 0);

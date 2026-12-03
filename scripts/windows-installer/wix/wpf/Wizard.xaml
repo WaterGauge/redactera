@@ -98,9 +98,6 @@
               <Button x:Name="Privacy" Margin="0,0,8,8"/>
               <Button x:Name="ThirdParty" Margin="0,0,0,8"/>
             </WrapPanel>
-            <CheckBox x:Name="AcceptTerms" IsChecked="False" Margin="0,8,0,0">
-              <TextBlock x:Name="AcceptTermsText" TextWrapping="Wrap"/>
-            </CheckBox>
           </StackPanel>
           <StackPanel x:Name="ScopeOptions" Margin="0,20,0,0" Visibility="Collapsed">
             <RadioButton x:Name="ForMe" IsChecked="True" Margin="0,0,0,8"/>

@@ -58,7 +58,7 @@ export function userError(error: unknown, context: ErrorContext): string {
   if (/带数字签名/.test(message)) return '暂不处理带数字签名的 PDF，请先生成不带签名的副本。';
   if (/无法安全清理嵌入字体/.test(message)) return '无法处理这份 PDF 的字体，请先另存为标准 PDF 后重试。';
   if (/图像无法安全地局部打码/.test(message)) return '无法安全处理这份 PDF 中的图片，本次未生成结果。请先转换为普通 PDF 后重试。';
-  if (/tesseract.*(?:not installed|not in your PATH)|Error opening data file|Failed loading language/i.test(message)) return '本地文字识别组件无法使用，请重新安装应用，或在设置中选择其他识别方式。';
+  if (/tesseract.*(?:not installed|not in your PATH|could not process the page)/i.test(message)) return '本地文字识别组件无法使用，请重新安装应用，或在设置中选择其他识别方式。';
   if (/Paddle|Baidu|百度|HTTPS|paddle_api_url/.test(message)) {
     if (/401|403|Token Invalid|invalid.*(?:token|key)|token.*(?:invalid|required)|凭证|requires both/i.test(message)) return '文字识别服务拒绝了请求，请检查服务凭证和可用额度后重试。';
     if (/HTTPS|URL|paddle_api_url/.test(message)) return '文字识别服务地址不可用，请在设置中填写有效的 HTTPS 地址。';

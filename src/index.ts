@@ -1,6 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, shell } from 'electron';
 import path from 'path';
-import { execFileSync } from 'node:child_process';
 import pkg from '../package.json';
 import { logger } from './logger';
 import { registerIpcHandlers } from './main/ipcHandlers';
@@ -13,58 +12,27 @@ import { createPdfPreviewHandler, registerPdfPreviewReader, registerPdfPreviewSc
 import { diagnosticErrorKind } from './main/diagnostics';
 import { macApplicationMenu } from './main/applicationMenu';
 import { createWindowsRecoveryProbe } from './main/windowsRecovery';
-import { updateWindowsInstallIcon, updateWindowsShortcuts, windowsAppUserModelId } from './main/windowsShortcuts';
 import { BACKEND_CONTRACT } from './main/backendContract';
 import { captureDesktopProfile, desktopDistribution } from './main/distribution';
+import { isLegalLanguage, systemLegalLanguage } from './types/legal';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
 
 const isTestEnvironment = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
 const distribution = isTestEnvironment ? null : desktopDistribution({ windowsStore: process.windowsStore, mas: process.mas });
-// Reject unsupported packaged contexts before legacy installation hooks, settings,
+// Reject unsupported packaged contexts before settings,
 // credentials, Chromium windows or document-session recovery can run.
 if (!isTestEnvironment && !distribution) {
   dialog.showErrorBox('不支持的发行渠道', '此版本尚未支持当前应用包身份。请使用正式桌面安装版。');
   app.exit(1);
 }
-const shouldBootstrapApp = distribution !== null && !handleSquirrelStartup();
-if (!isTestEnvironment && distribution && !shouldBootstrapApp) app.quit();
+const shouldBootstrapApp = distribution !== null;
 const profile = shouldBootstrapApp ? captureDesktopProfile(app.getPath('userData'), app.getPath('sessionData')) : undefined;
 
-function handleSquirrelStartup(): boolean {
-  if (process.platform !== 'win32') return false;
-  const executable = process.execPath;
-  const binary = path.basename(executable);
-  const event = process.argv[1];
-  const installing = event === '--squirrel-install' || event === '--squirrel-updated';
-  const uninstalling = event === '--squirrel-uninstall';
-
-  if (app.isPackaged && binary.toLowerCase() === `${pkg.branding.name}.exe`.toLowerCase()) {
-    app.setAppUserModelId(windowsAppUserModelId);
-    if (!uninstalling) {
-      try { updateWindowsInstallIcon(executable, path.join(process.resourcesPath, 'icon.ico')); }
-      catch (error) { console.warn('Unable to update Windows installation icon:', diagnosticErrorKind(error)); }
-    }
-    if (installing || uninstalling) {
-      try {
-        if (installing) {
-          const update = path.resolve(path.dirname(executable), '..', 'Update.exe');
-          // Localize the stock desktop link only after Update.exe has created it.
-          execFileSync(update, [`--createShortcut=${binary}`], { windowsHide: true, stdio: 'ignore', timeout: 8000 });
-        }
-        updateWindowsShortcuts(executable, app.getPath('desktop'), app.getPath('appData'), shell,
-          app.getPreferredSystemLanguages()[0], uninstalling ? 'uninstall' : 'install');
-        if (installing) return true;
-      } catch (error) {
-        console.warn('Unable to localize Windows shortcuts:', diagnosticErrorKind(error));
-      }
-    }
-  }
-
-  // Keep the Squirrel handler after the controlled shortcut migration.
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  return Boolean(require('electron-squirrel-startup'));
+if (shouldBootstrapApp && process.platform === 'win32' && app.isPackaged &&
+    path.basename(process.execPath).toLowerCase() === `${pkg.branding.name}.exe`.toLowerCase()) {
+  app.setAppUserModelId(`com.squirrel.${pkg.installIdentity.squirrelName}.${pkg.branding.name}`);
 }
 
 // Electron requires scheme privileges before app.ready, exactly once.
@@ -171,12 +139,30 @@ if (shouldBootstrapApp && distribution && profile) {
       fetchFile: fileUrl => net.fetch(fileUrl),
     });
     protocol.handle('pdf-safe', previewHandler);
-    registerPdfPreviewReader({ ipcMain: fileLifecycle.wrap(ipcMain), mainWindowProvider: () => mainWindow,
+    const applicationIpc = fileLifecycle.wrap(ipcMain);
+    registerPdfPreviewReader({ ipcMain: applicationIpc, mainWindowProvider: () => mainWindow,
       pageUrl: MAIN_WINDOW_WEBPACK_ENTRY, handler: previewHandler });
+
+    let acknowledgedThisLaunch = false;
+    const systemLanguage = systemLegalLanguage(app.getPreferredSystemLanguages());
+    applicationIpc.handle('legal:state', () => {
+      const state = settingsManager.readLegalStatus();
+      return { ...state, acknowledged: acknowledgedThisLaunch || state.acknowledged, systemLanguage };
+    });
+    applicationIpc.handle('legal:acknowledge', (_event, preference: unknown) => {
+      if (preference !== 'system' && !isLegalLanguage(preference)) throw new Error('Invalid language preference');
+      acknowledgedThisLaunch = true;
+      return settingsManager.acknowledgeLegalDocuments(preference);
+    });
+    applicationIpc.handle('legal:saveLanguage', (_event, preference: unknown) => {
+      if (preference !== 'system' && !isLegalLanguage(preference)) throw new Error('Invalid language preference');
+      return settingsManager.saveLegalLanguagePreference(preference);
+    });
+    applicationIpc.handle('legal:exit', () => app.quit());
 
     registerIpcHandlers({
       pageUrl: MAIN_WINDOW_WEBPACK_ENTRY,
-      ipcMain: fileLifecycle.wrap(ipcMain),
+      ipcMain: applicationIpc,
       session: fileSession,
       trackWrite: fileLifecycle.trackWrite,
       app,

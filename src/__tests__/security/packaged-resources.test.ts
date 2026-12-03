@@ -59,10 +59,8 @@ describe('shipped dependency notices', () => {
     const files = [
       ['electron', 'LICENSE'], ['electron', 'LICENSES.chromium.html'], ['pdfjs-dist', 'LICENSE'],
       ['@fontsource/dm-sans', 'LICENSE'], ['@fontsource/ibm-plex-sans', 'LICENSE'],
-      ['react', 'LICENSE'], ['react-dom', 'LICENSE'], ['electron-squirrel-startup', 'LICENSE'],
+      ['react', 'LICENSE'], ['react-dom', 'LICENSE'],
       ['scheduler', 'LICENSE'], ['css-loader', 'LICENSE'], ['style-loader', 'LICENSE'],
-      ['debug', 'LICENSE', 'electron-squirrel-startup/node_modules/debug'],
-      ['ms', 'license.md', 'electron-squirrel-startup/node_modules/ms'],
     ];
     for (const [component, file, modulePath = component] of files) {
       const source = component === 'electron' ? path.join(staging, file)
@@ -70,11 +68,19 @@ describe('shipped dependency notices', () => {
       fs.mkdirSync(path.dirname(source), { recursive: true });
       fs.writeFileSync(source, modulePath + '/' + file);
     }
+    fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify({
+      packages: { 'node_modules/remark-gfm': { version: '4.0.1' },
+        'node_modules/@napi-rs/canvas-android-arm64': { version: '1.0.0', optional: true } },
+    }));
+    fs.mkdirSync(path.join(root, 'node_modules/remark-gfm'));
+    fs.writeFileSync(path.join(root, 'node_modules/remark-gfm/license'), 'synthetic Markdown notice');
 
     const noticeSource = 'scripts/windows-installer/wix/notices';
     const installerNotices = path.join(root, noticeSource);
     fs.cpSync(noticeSource, installerNotices, { recursive: true });
     notices.stagePackageNotices(root, staging, platform);
+    expect(fs.readFileSync(path.join(resources, 'third-party-licenses/NPM-LICENSES.txt'), 'utf8'))
+      .toContain('synthetic Markdown notice');
     for (const [component, file, modulePath = component] of files) {
       const published = path.join(resources, 'third-party-licenses', component, file);
       expect(fs.readFileSync(published, 'utf8')).toBe(modulePath + '/' + file);
@@ -97,8 +103,8 @@ describe('shipped dependency notices', () => {
     fs.unlinkSync(path.join(resources, 'third-party-licenses/electron/LICENSES.chromium.html'));
     expect(() => notices.verifyPackageNotices(root, resources, platform)).toThrow(/Missing or empty packaged license/);
     fs.copyFileSync(path.join(staging, 'LICENSES.chromium.html'), path.join(resources, 'third-party-licenses/electron/LICENSES.chromium.html'));
-    fs.writeFileSync(path.join(resources, 'third-party-licenses/debug/LICENSE'), 'root debug license instead');
-    expect(() => notices.verifyPackageNotices(root, resources, platform)).toThrow(/Changed packaged license: debug/);
+    fs.writeFileSync(path.join(resources, 'third-party-licenses/react/LICENSE'), 'different React license');
+    expect(() => notices.verifyPackageNotices(root, resources, platform)).toThrow(/Changed packaged license: react/);
   });
 });
 

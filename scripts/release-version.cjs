@@ -10,15 +10,12 @@ function assertReleaseVersion(version) {
 }
 
 function readVersionFiles(root) {
-  const packagePath = path.join(root, 'package.json');
-  const lockPath = path.join(root, 'package-lock.json');
-  const pkg = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
-  const lockBytes = fs.readFileSync(lockPath);
-  const lock = JSON.parse(lockBytes.toString('utf8'));
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   if (!pkg.name || lock.name !== pkg.name || lock.packages?.['']?.name !== pkg.name) {
     throw Error('package-lock.json does not identify the root package.');
   }
-  return { packagePath, lockPath, pkg, lock, lockBytes };
+  return { pkg, lock };
 }
 
 function verifyReleaseVersion(root, ref) {

@@ -4,9 +4,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { MakerDMG } from '@electron-forge/maker-dmg';
-import { MakerDeb } from '@electron-forge/maker-deb';
-import { MakerRpm } from '@electron-forge/maker-rpm';
-import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives';
 import { WebpackPlugin } from '@electron-forge/plugin-webpack';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
@@ -15,16 +12,13 @@ import { mainConfig, backendSourceSha256 } from './webpack.main.config';
 import { rendererConfig } from './webpack.renderer.config';
 import pkg from './package.json';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { verifyIcons } = require('./scripts/check-icons.cjs') as { verifyIcons(root: string): unknown };
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const { stagePackageNotices } = require('./scripts/package-notices.cjs') as {
   stagePackageNotices(root: string, extractedRuntime: string, platform: string): void;
 };
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { applicationSource, verify, preparePackageBackend, verifyPackage, packagedAppName, macBundleNames } = require('./scripts/backend-contract.cjs') as {
+const { applicationSource, preparePackageBackend, verifyPackage, packagedAppName, macBundleNames } = require('./scripts/backend-contract.cjs') as {
   applicationSource(root: string): { sha256: string };
-  verify(root: string, platform: string, arch: string): { contract: { sourceSha256: string }; executableSha256: string };
-  preparePackageBackend(root: string, platform: string, arch: string): void;
+  preparePackageBackend(root: string, platform: string, arch: string): { contract: { sourceSha256: string }; executableSha256: string };
   packagedAppName(metadata: typeof pkg, platform: string, flavor: string): string;
   macBundleNames(branding: typeof pkg.branding, localization: string, flavor: string): string;
   verifyPackage(root: string, output: string, platform: string, arch: string, flavor: string, currentDist?: boolean): Promise<Record<string, unknown>>;
@@ -107,18 +101,12 @@ const config: ForgeConfig = {
   rebuildConfig: {},
   hooks: {
     generateAssets: async (_config, platform, arch) => {
-      verifyIcons(__dirname);
-      const manifest = verify(__dirname, platform, arch);
       if (applicationSource(__dirname).sha256 !== applicationSourceSha256) throw new Error('Application source changed during packaging.');
+      const manifest = preparePackageBackend(__dirname, platform, arch);
       if (manifest.contract.sourceSha256 !== backendSourceSha256) throw new Error('Source changed after build configuration was loaded.');
-      preparePackageBackend(__dirname, platform, arch);
       fs.mkdirSync(buildDirectory, { recursive: true });
       fs.writeFileSync(appBuildFile, JSON.stringify({ schema: 2, buildId: crypto.randomUUID(), flavor, applicationSourceSha256,
         contract: manifest.contract, backendSha256: manifest.executableSha256 }, null, 2));
-    },
-    prePackage: async (_config, platform, arch) => {
-      verify(__dirname, platform, arch);
-      if (applicationSource(__dirname).sha256 !== applicationSourceSha256) throw new Error('Application source changed during packaging.');
     },
     preMake: async () => {
       if (testBuild) throw new Error('E2E test packages cannot be made into release installers.');
@@ -146,11 +134,8 @@ const config: ForgeConfig = {
         { x: 320, y: 184, type: 'file', path: path.join(__dirname, 'docs', 'legal'), name: 'Legal Notices' },
       ],
     }, ['darwin']),
-    new MakerRpm({}),
-    new MakerDeb({}),
   ],
   plugins: [
-    new AutoUnpackNativesPlugin({}),
     new WebpackPlugin({
       mainConfig,
       // Keep in sync with index.html. Only development source maps need eval;

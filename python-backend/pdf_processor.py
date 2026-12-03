@@ -23,8 +23,8 @@ import requests
 from fontTools.cffLib import CFFFontSet
 from fontTools.ttLib import TTFont
 
-from request_context import check_deadline, has_deadline, report_progress, request_timeout, wait_for
-from diagnostics import log_event
+from request_context import check_deadline, report_progress, request_timeout, wait_for
+from diagnostics import UserFacingError, log_event
 from local_ocr import read_ocr_data
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
 
@@ -205,6 +205,12 @@ def normalize_settings(settings: Optional[Mapping[str, object]]) -> RedactionSet
     )
 
 
+def _ocr_http_failure(message: str, error: Exception) -> UserFacingError:
+    if isinstance(error, requests.HTTPError) and error.response is not None and error.response.status_code in (401, 403):
+        return UserFacingError(f"{message} (HTTP {error.response.status_code})")
+    return UserFacingError(message)
+
+
 class PDFProcessor:
     """Process PDFs for text extraction, redaction, and export."""
 
@@ -255,7 +261,7 @@ class PDFProcessor:
         if png is None:
             png = page.get_pixmap(dpi=dpi).tobytes("png")
         check_deadline()
-        data = read_ocr_data(png, lang, timeout=request_timeout(15 * 60) if has_deadline() else None)
+        data = read_ocr_data(png, lang, timeout=request_timeout())
 
         tokens: list[dict[str, Any]] = []
         low_score_text: list[str] = []
@@ -411,13 +417,15 @@ class PDFProcessor:
             http_response = requests.post(url, data=data, timeout=request_timeout(10), allow_redirects=False)
             if 300 <= http_response.status_code < 400:
                 http_response.close()
-                raise requests.HTTPError("Baidu token redirects are not allowed")
+                raise UserFacingError("Baidu token redirects are not allowed")
             http_response.raise_for_status()
             response = http_response.json()
             if not isinstance(response, dict):
                 raise ValueError("Baidu returned an invalid token response")
             if "error" in response:
-                raise RuntimeError(f"Baidu token error: {response.get('error_description', response['error'])}")
+                if response["error"] == "invalid_client":
+                    raise UserFacingError("Baidu token error: invalid client key")
+                raise UserFacingError("Baidu token error")
             token = response["access_token"]
             if not isinstance(token, str) or not token.strip():
                 raise ValueError("Baidu returned no access token")
@@ -425,7 +433,7 @@ class PDFProcessor:
             cache.update(token=token, expires_at=expires_at)
             return token
         except (requests.RequestException, KeyError, ValueError) as exc:
-            raise RuntimeError(f"Failed to get Baidu token: {exc}") from exc
+            raise _ocr_http_failure("Failed to get Baidu token", exc) from exc
 
     def _get_page_ocr_data_baidu(
         self,
@@ -448,7 +456,7 @@ class PDFProcessor:
                 http_response = requests.post(url, data={"image": image_b64, "detect_direction": "false"}, timeout=request_timeout(30), allow_redirects=False)
                 if 300 <= http_response.status_code < 400:
                     http_response.close()
-                    raise requests.HTTPError("Baidu OCR redirects are not allowed")
+                    raise UserFacingError("Baidu OCR redirects are not allowed")
                 http_response.raise_for_status()
                 response = http_response.json()
                 if not isinstance(response, dict):
@@ -458,7 +466,9 @@ class PDFProcessor:
                     continue
                 break
             if "error_code" in response:
-                raise RuntimeError(f"Baidu OCR error: {response.get('error_msg', response['error_code'])}")
+                if response["error_code"] in (110, 111):
+                    raise UserFacingError("Baidu OCR error: invalid access token")
+                raise UserFacingError("Baidu OCR error")
             if not isinstance(response.get("words_result"), list):
                 raise ValueError("Baidu OCR returned no valid words_result")
             tokens: list[dict[str, Any]] = []
@@ -480,7 +490,7 @@ class PDFProcessor:
             wait_for(0.15)
             return {"tokens": tokens, "scale_to_pdf": 72.0 / dpi}
         except (requests.RequestException, KeyError, ValueError, TypeError) as exc:
-            raise RuntimeError(f"Failed to call Baidu OCR: {exc}") from exc
+            raise _ocr_http_failure("Failed to call Baidu OCR", exc) from exc
 
     def _fetch_paddle_all_pages(
         self,
@@ -495,9 +505,12 @@ class PDFProcessor:
         import json as json_module
 
         normalized_path = os.path.normpath(file_path)
-        headers = {"Authorization": f"bearer {token}"}
         try:
             base_url = normalize_paddle_url(api_url.strip(), base=True)
+        except ValueError as exc:
+            raise UserFacingError("PaddleOCR requires a valid https service URL") from exc
+        headers = {"Authorization": f"bearer {token}"}
+        try:
             job_url = f"{base_url.rstrip('/')}/api/v2/ocr/jobs"
             for attempt in range(5):
                 report_progress('ocr', f'正在提交 OCR 任务（第{attempt + 1}次）')
@@ -525,9 +538,11 @@ class PDFProcessor:
                 if error_payload.get("code") == 10010:
                     wait_for((attempt + 1) * 10)
                     continue
-                raise RuntimeError(f"PaddleOCR job submit failed {response.status_code}: {response.text[:200]}")
+                if response.status_code in (401, 403):
+                    raise UserFacingError(f"PaddleOCR job submit failed (HTTP {response.status_code})")
+                raise UserFacingError("PaddleOCR job submit failed")
             else:
-                raise RuntimeError("PaddleOCR job submit failed: queue full after 5 retries")
+                raise UserFacingError("PaddleOCR job submit failed: queue full after 5 retries")
 
             job_id = response.json()["data"]["jobId"]
             if not isinstance(job_id, str) or not job_id:
@@ -547,9 +562,9 @@ class PDFProcessor:
                     jsonl_url = poll_response.json()["data"]["resultUrl"]["jsonUrl"]
                     break
                 if state == "failed":
-                    raise RuntimeError(f"PaddleOCR job failed: {poll_response.json()['data'].get('errorMsg', '')}")
+                    raise UserFacingError("PaddleOCR job failed")
             else:
-                raise RuntimeError("PaddleOCR job did not complete within 120 polls")
+                raise UserFacingError("PaddleOCR job did not complete within 120 polls")
 
             result_response = paddle_request("GET", jsonl_url, timeout=request_timeout(30))
             result_response.raise_for_status()
@@ -573,7 +588,7 @@ class PDFProcessor:
                         or (preprocessing_settings.get("use_doc_orientation_classify") and angle is None)
                         or (pruned.get("model_settings", {}).get("use_doc_preprocessor") and not preprocessing)
                     ):
-                        raise ValueError("PaddleOCR returned transformed page coordinates; disable orientation and unwarping")
+                        raise UserFacingError("PaddleOCR returned transformed page coordinates; disable orientation and unwarping")
                     image_width = float(pruned.get("width") or 0)
                     image_height = float(pruned.get("height") or 0)
                     tokens: list[dict[str, Any]] = []
@@ -606,7 +621,7 @@ class PDFProcessor:
                     pages.append({"tokens": tokens, "img_w": image_width, "img_h": image_height})
             return pages
         except (requests.RequestException, KeyError, ValueError) as exc:
-            raise RuntimeError(f"Failed to call PaddleOCR: {exc}") from exc
+            raise _ocr_http_failure("Failed to call PaddleOCR", exc) from exc
 
     def _get_page_ocr_data_by_mode(self, page: fitz.Page, settings: RedactionSettings, page_key: str) -> dict[str, Any]:
         """Return OCR data for a page according to the configured OCR mode."""
@@ -714,22 +729,6 @@ class PDFProcessor:
             line_text_by_id[line_id] = " ".join(parts).strip()
 
         return "".join(stream_chars), char_meta, line_rects, block_rects, line_text_by_id
-
-    def _search_cross_line(self, page: Any, keyword: str) -> tuple[list[fitz.Rect], Optional[WarningDict]]:
-        """Search for cross-line text matches and return match rectangles plus one warning."""
-
-        matches = self._search_text_stream(page, keyword, approximate=False)
-        rects: list[fitz.Rect] = []
-        warning: Optional[WarningDict] = None
-        for match in matches:
-            self._append_unique_rect(rects, fitz.Rect(match.rect))
-            if warning is None and len(match.line_ids) > 1:
-                _, _, _, _, line_text_by_id = self._build_page_char_stream(page)
-                lines = [line_text_by_id.get(line_id, "").strip() for line_id in match.line_ids]
-                lines = [line for line in lines if line]
-                warning = _cross_line_warning(keyword, lines,
-                    f'关键词"{keyword}"跨越{len(lines)}行，已按当前范围打码，请复核各行及其间区域。')
-        return rects, warning
 
     def _search_text_stream(
         self,
@@ -1287,32 +1286,13 @@ class PDFProcessor:
 
         return rects, warnings
 
-    def _find_rects_for_keyword(
-        self,
-        tokens: Sequence[OcrTokenLike],
-        keyword: str,
-        page_height: float,
-        scale_to_pdf: float,
-        settings: Optional[RedactionSettings] = None,
-    ) -> list[fitz.Rect]:
-        """Backward-compatible OCR match helper used by existing tests."""
-
-        normalized_settings = settings or normalize_settings({})
-        rects, _ = self._find_ocr_rects_with_warnings(
-            tokens=tokens,
-            keyword=keyword,
-            page_height=page_height,
-            page_width=1_000_000,
-            scale_to_pdf=scale_to_pdf,
-            settings=normalized_settings,
-        )
-        return rects
-
     def extract_text(self, file_path: str) -> dict[str, list[dict[str, Any]]]:
         """Extract text for every page of a PDF."""
 
         normalized_path = os.path.normpath(file_path)
         with fitz.open(normalized_path) as document:
+            if document.needs_pass:
+                raise UserFacingError("PDF password required")
             pages: list[dict[str, Any]] = []
             for page_num in range(len(document)):
                 check_deadline()
@@ -1352,8 +1332,10 @@ class PDFProcessor:
 
         if not source.is_pdf:
             raise RuntimeError("仅支持PDF文件")
+        if source.needs_pass:
+            raise UserFacingError("PDF password required")
         if source.xref_get_key(source.pdf_catalog(), "AcroForm/XFA")[0] != "null":
-            raise RuntimeError("暂不支持XFA动态表单，请先生成静态PDF副本")
+            raise UserFacingError("暂不支持XFA动态表单，请先生成静态PDF副本")
         for xref in range(1, source.xref_length()):
             kind = source.xref_get_key(xref, "Type")[1]
             field_type = source.xref_get_key(xref, "FT")[1]
@@ -1366,7 +1348,7 @@ class PDFProcessor:
                 or (source.xref_get_key(xref, "V/ByteRange")[0] == "array"
                     and source.xref_get_key(xref, "V/Contents")[0] == "string")
             ):
-                raise RuntimeError("暂不处理带数字签名的PDF，请先生成无签名的静态副本")
+                raise UserFacingError("暂不处理带数字签名的PDF，请先生成无签名的静态副本")
 
         geometry: list[tuple[Any, Any, int, float]] = []
         redactions: list[list[fitz.Quad]] = []
@@ -1572,7 +1554,7 @@ class PDFProcessor:
         image_hit = any((rect.rect if isinstance(rect, fitz.Quad) else rect).intersects(fitz.Rect(info["bbox"]))
                         for rect in rects for info in page.get_image_info())
         if image_hit and (source_inline or self._page_has_inline_images(page)):
-            raise RuntimeError(f"第{page.number + 1}页图像无法安全地局部打码，本次未生成结果；请先转换该PDF。")
+            raise UserFacingError(f"第{page.number + 1}页图像无法安全地局部打码，本次未生成结果；请先转换该PDF。")
         rotation = page.rotation
         try:
             page.set_rotation(0)
@@ -1715,7 +1697,7 @@ class PDFProcessor:
                         else:
                             raise ValueError("unsupported embedded font format")
                     except Exception as error:
-                        raise RuntimeError("无法安全清理嵌入字体，请先生成标准静态PDF副本") from error
+                        raise UserFacingError("无法安全清理嵌入字体，请先生成标准静态PDF副本") from error
                     document.update_stream(xref, buffer.getvalue())
                     streams[xref] = name
                 names[descriptor] = name
@@ -1957,51 +1939,16 @@ class PDFProcessor:
                 raise ValueError(invalid)
             ids.add(identity)
 
-    def export(self, file_path: str, format_type: str, save_path: Optional[str] = None, dpi: int = 150) -> dict[str, Any]:
-        """Export a processed PDF in the requested format."""
+    def export(self, file_path: str, format_type: str, *, dpi: int = 150) -> dict[str, str]:
+        """Export each processed page as a PNG in a temporary ZIP."""
 
         report_progress('exporting', '正在生成导出文件...')
         if type(dpi) is not int or dpi not in ALLOWED_EXPORT_DPI:
             raise ValueError("dpi must be one of 150, 200, 300")
-        normalized_path = os.path.normpath(file_path)
-        normalized_save_path = os.path.normpath(save_path) if save_path else None
+        if format_type != "png_zip":
+            raise ValueError("Unsupported export format")
 
-        if format_type == "pdf":
-            if normalized_save_path:
-                shutil.copy2(normalized_path, normalized_save_path)
-                return {"output_path": normalized_save_path}
-            return {"output_path": normalized_path}
-        if format_type == "png":
-            return self._export_to_png(normalized_path, dpi=dpi)
-        if format_type == "png_zip":
-            return self._export_to_png_zip(normalized_path, dpi=dpi)
-        raise ValueError(f"Unsupported export format: {format_type}")
-
-    def _export_to_png(self, file_path: str, dpi: int = 150) -> dict[str, list[str]]:
-        """Export each page of a PDF to a temporary PNG file."""
-
-        normalized_path = os.path.normpath(file_path)
-        temp_dir = tempfile.mkdtemp()
-        self._temp_files.append(temp_dir)
-        output_files: list[str] = []
-
-        with fitz.open(normalized_path) as document:
-            for page_num in range(len(document)):
-                report_progress('exporting', f'正在渲染第{page_num + 1}/{len(document)}页', page_num, len(document))
-                page = document[page_num]
-                pix = page.get_pixmap(dpi=dpi)
-                output_file = os.path.join(temp_dir, f"page_{page_num + 1}.png")
-                pix.save(output_file)
-                output_files.append(output_file)
-                report_progress('exporting', f'已渲染{page_num + 1}/{len(document)}页', page_num + 1, len(document))
-
-        return {"output_files": output_files}
-
-    def _export_to_png_zip(self, file_path: str, dpi: int = 150) -> dict[str, str]:
-        """Export PNG pages and bundle them into a temporary ZIP archive."""
-
-        # Keep only one intermediate PNG at a time. The ordinary PNG export
-        # still returns a complete file list; ZIP export need not retain it.
+        # Keep only one intermediate PNG at a time.
         temp_dir = tempfile.mkdtemp()
         self._temp_files.append(temp_dir)
         png_file = os.path.join(temp_dir, "page.png")
