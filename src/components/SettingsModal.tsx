@@ -411,7 +411,9 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                 {updateResult.publishedAt && (
                   <div className="update-result-meta">发布时间：{updateResult.publishedAt}</div>
                 )}
-                {updateResult.releaseNotes && <p className="update-result-notes">{updateResult.releaseNotes}</p>}
+                {updateResult.releaseNotes && <div className="update-result-notes">
+                  <MarkdownContent markdown={updateResult.releaseNotes} />
+                </div>}
                 <button className="btn-validate" onClick={handleOpenReleases}>打开下载页面</button>
               </div>
             )}
