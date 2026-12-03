@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { registerIpcHandlers, updateConstants } from './ipcHandlers';
+import { TENCENT_LATEST_RELEASE_URL } from '../types/updates';
 
 type Handler = (...args: unknown[]) => unknown;
 const pageUrl = (page: number) => `${updateConstants.GITHUB_RELEASES_API_URL}?per_page=100&page=${page}`;
@@ -7,19 +8,31 @@ const nextLink = (page: number) => `<https://api.github.com/repositories/123/rel
 const release = (tag_name: string, draft = false, prerelease = false) => ({ tag_name, draft, prerelease, body: tag_name });
 const json = (data: unknown, headers: Record<string, string> = {}, status = 200) => new Response(JSON.stringify(data), { status, headers });
 
-function harness() {
+function mirrorRelease(tag: string) {
+  const version = tag.slice(1);
+  return { ...release(tag), is_latest: true, assets: [
+    `Redactera-${version}-Setup.exe`, `Redactera-${version}-arm64.dmg`,
+    `Redactera-${version}-source.tar.gz`, 'SHA256SUMS.txt',
+  ].map(name => ({ name, size: 123 })) };
+}
+
+function harness(region = 'US') {
   const handlers = new Map<string, Handler>();
   const fetcher = vi.fn<typeof fetch>();
-  vi.stubGlobal('fetch', fetcher);
+  const mirror = vi.fn<typeof fetch>().mockRejectedValue(new Error('mirror offline'));
+  vi.stubGlobal('fetch', (url: string, options?: RequestInit) =>
+    (url === TENCENT_LATEST_RELEASE_URL ? mirror : fetcher)(url, options));
+  const openExternal = vi.fn();
   registerIpcHandlers({
     updateAuthority: 'github-manual',
+    getUpdateRegion: () => region,
     ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
-    app: { getVersion: () => '2.0.0' }, shell: { openExternal: vi.fn() },
+    app: { getVersion: () => '2.0.0' }, shell: { openExternal },
   } as unknown as Parameters<typeof registerIpcHandlers>[0]);
   const handler = handlers.get('updates:check');
   if (!handler) throw new Error('Update handler was not registered');
   const check = (includePrerelease = false) => handler({}, { includePrerelease });
-  return { fetcher, check };
+  return { fetcher, mirror, check, openExternal, open: (target?: unknown) => handlers.get('updates:openReleasePage')?.({}, target) };
 }
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -114,4 +127,50 @@ it('does not propagate credentials or signed URLs from network exceptions', asyn
   const result = await h.check();
   expect(result).toMatchObject({ ...failed(), error: { code: 'UPDATE_CHECK_FAILED', message: 'Update check failed' } });
   expect(JSON.stringify(result)).not.toContain('PRIVATE');
+});
+
+describe('GitHub and Tencent Mirror update checks', () => {
+  it.each([['CN', 'tencent', 'github'], ['US', 'github', 'tencent']])(
+    'uses the operating-system region %s only to break a same-version tie', async (region, primary, backup) => {
+      const h = harness(region);
+      h.fetcher.mockResolvedValueOnce(json([{ ...release('v2.1.1'), body: 'Official notes' }]));
+      h.mirror.mockResolvedValueOnce(json(mirrorRelease('v2.1.1')));
+      expect(await h.check()).toMatchObject({
+        latestVersion: '2.1.1', releaseNotes: 'Official notes',
+        download: { source: primary, tag: 'v2.1.1' }, alternativeDownload: { source: backup, tag: 'v2.1.1' },
+      });
+    },
+  );
+
+  it('prefers the newer available version when the preferred mirror is one release behind', async () => {
+    const h = harness('CN');
+    h.fetcher.mockResolvedValueOnce(json([release('v2.1.2')]));
+    h.mirror.mockResolvedValueOnce(json(mirrorRelease('v2.1.1')));
+    const result = await h.check();
+    expect(result).toMatchObject({ latestVersion: '2.1.2', download: { source: 'github', tag: 'v2.1.2' } });
+    expect(result).not.toHaveProperty('alternativeDownload');
+  });
+
+  it('can offer a Tencent download when GitHub is unreachable', async () => {
+    const h = harness('US');
+    h.fetcher.mockRejectedValueOnce(new Error('GitHub offline'));
+    h.mirror.mockResolvedValueOnce(json(mirrorRelease('v2.1.1')));
+    const result = await h.check();
+    expect(result).toMatchObject({ latestVersion: '2.1.1', unavailableSources: ['github'],
+      download: { source: 'tencent', tag: 'v2.1.1' } });
+    expect(result).not.toHaveProperty('alternativeDownload');
+    expect(await h.open({ source: 'tencent', tag: 'v2.1.1' })).toMatchObject({ success: true });
+    expect(h.openExternal).toHaveBeenCalledWith('https://cnb.cool/redactera/mirror/-/releases/tag/v2.1.1');
+    expect(await h.open({ source: 'tencent', tag: '../phishing' })).toMatchObject({ success: false });
+    expect(h.openExternal).toHaveBeenCalledOnce();
+  });
+
+  it.each([{ prerelease: true }, { assets: [] }, { is_latest: false }])(
+    'does not offer incomplete or nonstable mirror metadata %j', async change => {
+      const h = harness('CN');
+      h.fetcher.mockRejectedValueOnce(new Error('GitHub offline'));
+      h.mirror.mockResolvedValueOnce(json({ ...mirrorRelease('v2.1.1'), ...change }));
+      expect(await h.check()).toMatchObject(failed());
+    },
+  );
 });

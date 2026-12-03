@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AppSettings } from './types/settings';
 import type { OperationProgress } from './types/processing';
-import type { UpdateCheckResult, VersionInfo } from './types/updates';
+import type { UpdateCheckResult, UpdateDownload, VersionInfo } from './types/updates';
 import type { LegalLanguagePreference, LegalStartupState } from './types/legal';
 import { PDF_IMPORT_ERRORS, PDF_IMPORT_LIMITS } from './types/fileImport';
 
@@ -24,7 +24,7 @@ declare global {
       saveSettings(settings: AppSettings, includeCredentials?: boolean, requestCloudConsent?: boolean): Promise<{ success: boolean; cancelled?: boolean }>;
       getVersionInfo(): Promise<VersionInfo>;
       checkForUpdates(options: { includePrerelease: boolean }): Promise<UpdateCheckResult>;
-      openReleasePage(): Promise<{ success: boolean }>;
+      openReleasePage(download?: UpdateDownload): Promise<{ success: boolean }>;
       validateBaidu(keys: { apiKey: string; secretKey: string }): Promise<{ valid: boolean }>;
       onPythonCrashed(callback: (data: { code: number | null }) => void): () => void;
       copyFile(sourcePath: string, destPath: string): Promise<{ success: boolean }>;
@@ -126,8 +126,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('updates:check', options);
   },
 
-  openReleasePage(): Promise<{ success: boolean }> {
-    return ipcRenderer.invoke('updates:openReleasePage');
+  openReleasePage(download?: UpdateDownload): Promise<{ success: boolean }> {
+    return ipcRenderer.invoke('updates:openReleasePage', download);
   },
 
   validateBaidu(keys: { apiKey: string; secretKey: string }): Promise<{ valid: boolean }> {

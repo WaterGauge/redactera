@@ -9,7 +9,7 @@
     "macBundleId": "com.electron.pdf-desensitization",
     "squirrelName": "pdf_desensitization_new"
   },
-  "version": "2.1.2-rc.1",
+  "version": "2.1.2-rc.2",
   "description": "PDF 文档脱敏工具",
   "main": ".webpack/main/index.cjs",
   "private": true,

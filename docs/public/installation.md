@@ -2,6 +2,8 @@
 
 从 [正式发行](https://github.com/WaterGauge/redactera/releases) 下载与你的系统对应的安装包和同版 `SHA256SUMS.txt`。核对安装包的 SHA-256 后再打开。升级前先退出旧版。
 
+也可选用 [腾讯源](https://cnb.cool/redactera/mirror/-/releases) 获取同一正式版。腾讯源由页隐维护，使用腾讯云 CNB 提供的分发服务。使用 2.1.2 之前的客户端时，可直接打开该页面手动下载。
+
 ## Windows 11 x64
 
 运行离线 Setup。GitHub 提供的安装包未签名，可在命令提示符中用 `certutil -hashfile "安装包文件名.exe" SHA256` 核对。安装向导默认只为当前用户安装。全机安装或补装随包提供的 Microsoft Visual C++ 运行库时，按系统提示授权。安装可能因系统策略耗时数分钟。
@@ -17,6 +19,8 @@
 ## English
 
 Download the installer and `SHA256SUMS.txt` from [official releases](https://github.com/WaterGauge/redactera/releases). Verify the installer’s SHA-256 before opening it. Close the older app before upgrading.
+
+The same stable files are available from the [Tencent Mirror](https://cnb.cool/redactera/mirror/-/releases). Redactera maintains the mirror and Tencent Cloud CNB provides distribution. With an app version earlier than 2.1.2, open this page to download an update manually.
 
 On **Windows 11 x64**, run the offline Setup. The GitHub installer is unsigned. Use `certutil -hashfile "installer.exe" SHA256` to verify it. Setup defaults to your account. Windows requests administrator approval for an all-users install or when it needs to install the bundled Microsoft Visual C++ runtime. Some system policies can extend installation by several minutes. When upgrading from 1.2.0, 2.0.0, or 2.0.1, Setup checks the original account’s settings and credentials before offering to remove the earlier version. Use the same Setup for repair or uninstallation.
 
