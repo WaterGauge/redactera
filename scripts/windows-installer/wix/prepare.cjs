@@ -25,7 +25,7 @@ async function cachedInput(cache, file, url, digest) {
   return destination;
 }
 
-async function withToolchain(root, build) {
+async function withToolchain(root, includeVcRedist, build) {
   const state = path.join(root, '.project-state', 'windows-installer');
   const cache = path.join(state, 'inputs', 'wix');
   fs.mkdirSync(cache, { recursive: true });
@@ -34,7 +34,8 @@ async function withToolchain(root, build) {
     const url = `https://api.nuget.org/v3-flatcontainer/${spec.id}/${version}/${file}`;
     return [name, spec.directory, await cachedInput(cache, file, url, spec.sha256)];
   }));
-  const [inputs, redist] = await Promise.all([archives, cachedInput(cache, vcRedist.file, vcRedist.url, vcRedist.sha256)]);
+  const [inputs, redist] = await Promise.all([archives,
+    includeVcRedist ? cachedInput(cache, vcRedist.file, vcRedist.url, vcRedist.sha256) : null]);
   const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
   const tools = fs.mkdtempSync(path.join(state, 'wix-'));
   try {

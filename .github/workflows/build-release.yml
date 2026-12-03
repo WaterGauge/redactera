@@ -172,23 +172,15 @@ jobs:
         env:
           PDF_TESSDATA_DIR: ${{ github.workspace }}/.project-state/ocr-data
 
-      - name: Build normal Windows application payload
-        if: runner.os == 'Windows'
-        run: npm run package
-        shell: bash
-        env:
-          ELECTRON_ENABLE_NODE_CLI_INSPECT_ARGUMENTS: 'false'
-          PDF_TESSDATA_DIR: ${{ github.workspace }}/.project-state/ocr-data
-
       - name: Set up the .NET SDK for WiX
         if: runner.os == 'Windows'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.404'
 
-      - name: Make Windows installer from the sealed application payload
+      - name: Build and seal the Windows application and installer
         if: runner.os == 'Windows'
-        run: npm run make -- --from-package
+        run: npm run make
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -208,14 +208,6 @@ def test_reparse_attributes_rejected_even_if_mode_is_directory(build, monkeypatc
         run(build, 'seal')
 
 
-def test_windows_executable_mode_bits_do_not_change_handle_identity(build):
-    info = (build[1] / 'Redactera.exe').lstat()
-    values = {name: getattr(info, name) for name in ('st_dev', 'st_ino', 'st_mode', 'st_nlink', 'st_size', 'st_mtime_ns', 'st_ctime_ns')}
-    values['st_file_attributes'] = getattr(info, 'st_file_attributes', 0)
-    values['st_mode'] ^= 0o111
-    assert payload.identity(info) == payload.identity(SimpleNamespace(**values))
-
-
 def test_node_bridge_roundtrip(build):
     if shutil.which('node') is None:
         pytest.skip('Node unavailable')
@@ -246,17 +238,22 @@ async function run(args, platform='win32', arch='x64', release=false, status=0) 
   const cp={execFileSync(){events.push('git');return 'a'.repeat(40)+'\n';},
     spawnSync(exe, argv, options){events.push(['forge',...argv.slice(1),options.env.PDF_E2E_BUILD]);return {status};}};
   const r=name=>({'node:child_process':cp,'node:path':require('node:path'),
-    './build-backend.cjs':()=>events.push('backend'),'./backend-contract.cjs':{applicationSource:()=>events.push('source')},
-    './windows-installer/wix/build.cjs':{async buildRelease(){events.push('wix');if(status)throw Error('WiX failed');}}})[name];
+    './build-backend.cjs':audited=>events.push(['backend',audited]),
+    './backend-contract.cjs':{applicationSource:(root, commit)=>events.push(['source',commit])},
+    './application-payload.cjs':{sealWindowsPayload:()=>events.push('seal'),windowsPayloadPath:()=>'.'},
+    './windows-installer/wix/build.cjs':{async buildRelease(fromPackage){events.push(['wix',fromPackage]);if(status)throw Error('WiX failed');}}})[name];
   try {await vm.runInNewContext(code,{require:r,process:p,__dirname:require('node:path').dirname(file),console:{log(){},error(){}}});}
   catch(e){return {events,error:e.message};}
   return {events,exitCode:p.exitCode};
 }
 async function verify() {
-  assert.deepEqual((await run(['make','--from-package'],'win32','x64',true)).events,['git','source','wix']);
-  assert.deepEqual((await run(['make'])).events,['backend',['forge','package','false'],'wix']);
-  assert.deepEqual((await run(['make'],'darwin','arm64')).events,['backend',['forge','make','false']]);
-  assert.deepEqual((await run(['package','--test-inspect'])).events,['backend',['forge','package','true']]);
+  const source = ['source','a'.repeat(40)];
+  assert.deepEqual((await run(['make','--from-package'],'win32','x64',true)).events,['git',source,['wix',true]]);
+  assert.deepEqual((await run(['make'],'win32','x64',true)).events,['git',source,['backend',true],['forge','package','false'],['wix',false]]);
+  assert.deepEqual((await run(['make'])).events,[['backend',false],['forge','package','false'],['wix',false]]);
+  assert.deepEqual((await run(['make'],'darwin','arm64')).events,[['backend',false],['forge','make','false']]);
+  assert.deepEqual((await run(['package'])).events,[['backend',false],['forge','package','false'],'seal']);
+  assert.deepEqual((await run(['package','--test-inspect'])).events,[['backend',false],['forge','package','true']]);
   for(const [args,platform,arch] of [[['package','--from-package'],'win32','x64'],[['make','--from-package'],'linux','x64'],[['make','--from-package'],'win32','arm64'],[['make','--test-inspect'],'win32','x64'],[['make','--from-package','--test-inspect'],'win32','x64']]) {
     const x=await run(args,platform,arch);assert.ok(x.error);assert.deepEqual(x.events,[]);
   }

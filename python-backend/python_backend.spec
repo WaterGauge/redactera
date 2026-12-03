@@ -57,10 +57,11 @@ a = Analysis(
 # Check the actual collected Python sources, not only the input hash.
 verify_analysis_toc(source_directory.parent, [*a.pure, *a.scripts])
 if sys.platform == "win32":
-    # Use the installed Microsoft x64 redistributable at runtime. PyInstaller
-    # can otherwise pick up a machine's copy while resolving MuPDF imports.
-    microsoft_runtime = {"msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"}
+    # Use the pinned application-local inputs when building that candidate.
+    # Analysis can otherwise pick up the build machine's system copies.
+    microsoft_runtime = build_input['windowsVcRuntime']
     a.binaries = [entry for entry in a.binaries if Path(entry[0]).name.casefold() not in microsoft_runtime]
+    a.binaries.extend((name, source, 'BINARY') for name, source in microsoft_runtime.items() if source)
     # The separate OCR executable has its own verified DLL closure. Add it after
     # Analysis so PyInstaller does not also copy its dependencies into the Python root.
     a.datas.extend((str(Path('tesseract') / Path(item).name), item, 'DATA') for item in resources['binaries'])
@@ -82,7 +83,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    upx_exclude=[],
+    upx_exclude=list(build_input['windowsVcRuntime']),
     # Keep onefile DLL extraction short on Windows. Document TEMP remains
     # the Main-owned session directory passed by the process manager.
     runtime_tmpdir=(r'%LOCALAPPDATA%\Temp\pdf-desensitization-runtime'

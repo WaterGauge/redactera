@@ -1,6 +1,16 @@
 {
   "pymupdfVersion": "1.28.2",
   "mupdfVersion": "1.28.2",
+  "windowsVcRuntime": {
+    "redistDirectory": "VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC145.CRT",
+    "redistributionUrl": "https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution",
+    "runtimeTermsUrl": "https://visualstudio.microsoft.com/license-terms/vs2026-ga-visualcpp-v14-redist-runtime/",
+    "dlls": {
+      "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
+      "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0",
+      "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63"
+    }
+  },
   "pythonRuntime": {
     "python": "3.11.18",
     "openssl": "3.5.9",

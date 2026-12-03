@@ -37,6 +37,7 @@ namespace Redactera.Setup
         private StackPanel scopeOptions;
         private StackPanel locationOptions;
         private TextBox locationPath;
+        private CheckBox desktopShortcut;
         private Button language;
         private bool chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
         private Action refreshPage;
@@ -103,6 +104,7 @@ namespace Redactera.Setup
             scopeOptions = (StackPanel)window.FindName("ScopeOptions");
             locationOptions = (StackPanel)window.FindName("LocationOptions");
             locationPath = (TextBox)window.FindName("LocationPath");
+            desktopShortcut = (CheckBox)window.FindName("DesktopShortcut");
             language = (Button)window.FindName("Language");
             forAllUsers = (RadioButton)window.FindName("ForAllUsers");
             progress = (ProgressBar)window.FindName("Progress");
@@ -175,6 +177,7 @@ namespace Redactera.Setup
             ((TextBlock)window.FindName("LocationLabel")).Text = location;
             AutomationProperties.SetName(locationPath, location);
             ((Button)window.FindName("Browse")).Content = L("选择文件夹…", "Choose folder…");
+            desktopShortcut.Content = L("创建桌面快捷方式", "Create a desktop shortcut");
             AutomationProperties.SetName(progress, L("安装进度", "Setup progress"));
             if (stage == Stage.Detecting)
             {
@@ -554,6 +557,7 @@ namespace Redactera.Setup
             licenseOptions.Visibility = Visibility.Collapsed;
             scopeOptions.Visibility = Visibility.Collapsed;
             locationOptions.Visibility = Visibility.Collapsed;
+            desktopShortcut.Visibility = Visibility.Collapsed;
             progress.Visibility = Visibility.Collapsed;
             actions.IsEnabled = true;
             actions.Children.Clear();
@@ -602,6 +606,7 @@ namespace Redactera.Setup
             bool keepLocation = relatedScope != BundleScope.Default;
             ShowPage("Options", L("安装选项", "Installation options"), keepLocation ? KeepLocationNotice() : "");
             if (!keepLocation) scopeOptions.Visibility = locationOptions.Visibility = Visibility.Visible;
+            if (MayCreateDesktopShortcut()) desktopShortcut.Visibility = Visibility.Visible;
             AddButton(L("上一步", "Back"), ShowLicense);
             AddButton(L("取消", "Cancel"), RequestCancel);
             AddButton(L("继续", "Continue"), delegate
@@ -613,7 +618,9 @@ namespace Redactera.Setup
         }
 
         private string KeepLocationNotice() { return L("保留现有安装位置。", "Setup will keep the current install folder."); }
-        private bool NeedsRuntime() { return !Engine.EvaluateCondition(Engine.GetVariableString("VcReadyCondition")); }
+        private bool MayCreateDesktopShortcut() { return !registered && relatedScope == BundleScope.Default && migration == null; }
+        private bool NeedsRuntime() { return Engine.GetVariableNumeric("AppLocalVcRuntime") == 0 &&
+            !Engine.EvaluateCondition(Engine.GetVariableString("VcReadyCondition")); }
         private string RuntimeNotice() { return L("需要安装 Microsoft Visual C++ 运行库。", "The Microsoft Visual C++ runtime needs to be installed."); }
 
         private void ShowReview()
@@ -624,6 +631,8 @@ namespace Redactera.Setup
             bool needsRuntime = NeedsRuntime();
             var summary = (allUsers ? L("为所有用户安装", "Install for all users") : L("仅为我安装", "Install just for me"))
                 + Environment.NewLine + (keepLocation ? KeepLocationNotice() : locationPath.Text);
+            if (MayCreateDesktopShortcut() && desktopShortcut.IsChecked == true)
+                summary += Environment.NewLine + L("创建桌面快捷方式", "Create a desktop shortcut");
             if (needsRuntime) summary += Environment.NewLine + Environment.NewLine + RuntimeNotice();
             ShowPage("Review", L("确认安装", "Ready to install"), summary);
             AddButton(L("上一步", "Back"), ShowOptions);
@@ -665,6 +674,22 @@ namespace Redactera.Setup
             try
             {
                 if (location != null) Engine.SetVariableString("CustomInstallFolder", location, false);
+                if (action == LaunchAction.Install && MayCreateDesktopShortcut())
+                {
+                    string requested = "0";
+                    if (command.Display == Display.Full) requested = desktopShortcut.IsChecked == true ? "1" : "0";
+                    else
+                    {
+                        string option;
+                        if (command.ParseCommandLine().Variables.TryGetValue("DesktopShortcut", out option)) requested = option;
+                    }
+                    if (requested != "0" && requested != "1")
+                    {
+                        Finish(1639, L("DesktopShortcut 只能设为 0 或 1。", "DesktopShortcut must be 0 or 1."));
+                        return;
+                    }
+                    Engine.SetVariableNumeric("DesktopShortcut", requested == "1" ? 1 : 0);
+                }
                 if (migration != null && action == LaunchAction.Install)
                 {
                     SetStatus(L("正在准备升级……", "Preparing the upgrade…"));

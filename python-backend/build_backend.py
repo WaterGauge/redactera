@@ -62,6 +62,20 @@ def windows_ocr_binaries(executable: Path) -> list[Path]:
     return [executable, *sorted(included - {executable})]
 
 
+def windows_vc_runtime(lock: dict[str, Any]) -> dict[str, str]:
+    vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    installations = subprocess.check_output([str(vswhere), "-products", "*", "-format", "json", "-utf8"],
+                                            encoding="utf-8", timeout=20)
+    for installed in json.loads(installations):
+        if installed["isPrerelease"]:
+            continue
+        directory = Path(installed["installationPath"]) / lock["redistDirectory"]
+        files = {name: directory / name for name in lock["dlls"]}
+        if all(path.is_file() and sha256(path) == lock["dlls"][name] for name, path in files.items()):
+            return {name: str(path) for name, path in files.items()}
+    raise RuntimeError("The locked x64 Visual Studio redistributable DLLs are missing or differ from their SHA-256 values")
+
+
 def ocr_resources() -> dict[str, Any]:
     configured = os.environ.get("PDF_TESSERACT_PATH")
     candidate = configured or shutil.which("tesseract")
@@ -85,7 +99,8 @@ def ocr_resources() -> dict[str, Any]:
             "sha256": {str(file): sha256(file) for file in binaries + data}}
 
 
-def write_python_notices(run: Path, project_license: Path, openssl_license: Path | None) -> str:
+def write_python_notices(run: Path, project_license: Path, openssl_license: Path | None,
+                         windows_runtime: dict[str, Any] | None) -> str:
     analysis = json.loads((run / "analyzed-inputs.json").read_text(encoding="utf-8"))
     origins = {Path(source).resolve() for rows in analysis.values()
                for _, source, kind in rows if kind != "SYMLINK"}
@@ -102,6 +117,11 @@ def write_python_notices(run: Path, project_license: Path, openssl_license: Path
         archive.writestr("CPython/LICENSE.txt", cpython_license.read_bytes())
         if openssl_license is not None:
             archive.writestr("OpenSSL/LICENSE.txt", openssl_license.read_bytes())
+        if windows_runtime is not None:
+            archive.writestr("Microsoft-Visual-Cpp-Runtime/NOTICE.txt",
+                             "Microsoft Visual C++ runtime, copyright Microsoft Corporation.\n"
+                             + "\n".join(windows_runtime["dlls"]) + "\n\n"
+                             + windows_runtime["redistributionUrl"] + "\n" + windows_runtime["runtimeTermsUrl"] + "\n")
         for distribution in importlib.metadata.distributions():
             files = distribution.files or ()
             name = distribution.metadata["Name"]
@@ -135,7 +155,7 @@ def verify_frozen_dependencies(check: dict[str, Any], upstream: dict[str, Any], 
         raise RuntimeError("Frozen PDF engine, HTTP client or image decoder does not match the build environment")
 
 
-def build() -> None:
+def build(release_source_audited: bool = False) -> None:
     root = Path(__file__).resolve().parent.parent
     if sys.platform not in ("darwin", "win32"):
         raise RuntimeError("Run Windows builds with native Windows Python; macOS builds require macOS Python")
@@ -158,26 +178,24 @@ def build() -> None:
         raise RuntimeError("Release builds require the pinned Python and OpenSSL versions")
     if fitz.VersionBind != upstream["pymupdfVersion"] or fitz.VersionFitz != upstream["mupdfVersion"]:
         raise RuntimeError("Installed PDF engine does not match the corresponding release source")
-    release_commit = None
-    if os.environ.get("PDF_REQUIRE_RELEASE_RUNTIME") == "1":
-        release_commit = subprocess.check_output(["git", "rev-parse", "--verify",
-            os.environ.get("PDF_RELEASE_SOURCE_COMMIT", "HEAD") + "^{commit}"], cwd=root, text=True).strip()
-
-    def verify_release_source() -> None:
-        if release_commit is not None:
-            names = [*backend_files(root), "scripts/release-upstream.json", "package.json"]
-            inputs = {name: sha256(root / name) for name in names}
-            subprocess.run([sys.executable, str(root / "scripts/verify-release-source.py"), str(root), release_commit],
-                           input=json.dumps(inputs), text=True, check=True, timeout=120)
-
-    verify_release_source()
+    if os.environ.get("PDF_REQUIRE_RELEASE_RUNTIME") == "1" and not release_source_audited:
+        # Standalone backend builds have no enclosing application source audit.
+        release_commit = os.environ.get("PDF_RELEASE_SOURCE_COMMIT", "HEAD")
+        names = [*backend_files(root), "scripts/release-upstream.json", "package.json"]
+        inputs = {name: sha256(root / name) for name in names}
+        subprocess.run([sys.executable, str(root / "scripts/verify-release-source.py"), str(root), release_commit],
+                       input=json.dumps(inputs), text=True, check=True, timeout=120)
     identity = source_contract()
     resources = ocr_resources()
+    runtime_lock = upstream["windowsVcRuntime"]
+    vc_runtime = windows_vc_runtime(runtime_lock) if sys.platform == "win32" and os.environ.get("PDF_APP_LOCAL_VC") == "1" else {}
     base = root / ".project-state/backend-builds"
     base.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="run-", dir=base))
     inputs = run / "backend-build.json"
-    inputs.write_text(json.dumps({"contract": identity, "resources": resources}, indent=2), encoding="utf-8")
+    inputs.write_text(json.dumps({"contract": identity, "resources": resources,
+                                  "windowsVcRuntime": {name: vc_runtime.get(name) for name in runtime_lock["dlls"]}},
+                                 indent=2), encoding="utf-8")
     environment = dict(os.environ, PDF_BACKEND_BUILD_INPUT=str(inputs))
     if sys.platform == "win32":
         python_dlls = str(Path(sys.base_prefix) / "DLLs")
@@ -196,6 +214,9 @@ def build() -> None:
             member = str(Path("tesseract") / Path(source).name)
             if hashlib.sha256(archive.extract(member)).hexdigest() != resources["sha256"][source]:
                 raise RuntimeError("Frozen OCR binary does not match the locked input: " + member)
+        for name in vc_runtime:
+            if hashlib.sha256(archive.extract(name)).hexdigest() != runtime_lock["dlls"][name]:
+                raise RuntimeError("Frozen VC++ runtime does not match the locked input: " + name)
     # No Homebrew/Tesseract PATH fallback is available during this actual bundle check.
     isolated = dict(os.environ, PATH=os.environ.get("SystemRoot", r"C:\Windows") + r"\System32" if sys.platform == "win32" else "/usr/bin:/bin")
     isolated.pop("TESSDATA_PREFIX", None)
@@ -208,11 +229,12 @@ def build() -> None:
     verify_frozen_dependencies(check, upstream, tools)
     if any(check.get(name) != version for name, version in runtime.items()):
         raise RuntimeError("Frozen Python or OpenSSL does not match the build environment")
-    verify_release_source()
     openssl_license = root / "python-backend/openssl-license.txt" if runtime["openssl"] == pinned_runtime["openssl"] else None
-    notices_sha256 = write_python_notices(run, root / "LICENSE", openssl_license)
+    notices_sha256 = write_python_notices(run, root / "LICENSE", openssl_license, runtime_lock if vc_runtime else None)
     manifest = {"contract": identity, "platform": sys.platform, "arch": architecture, "executable": executable.name,
                 "executableSha256": sha256(executable), "pythonLicensesSha256": notices_sha256, "tools": tools, "ocrSha256": resources["sha256"], "selfCheck": check}
+    if vc_runtime:
+        manifest["appLocalVcRuntime"] = True
     (run / "dist/backend-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     destination = root / "python-backend/dist"
     previous = run / "previous-dist"
@@ -229,4 +251,4 @@ def build() -> None:
 
 
 if __name__ == "__main__":
-    build()
+    build(sys.argv[1:] == ["--release-source-audited"])
