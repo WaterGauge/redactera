@@ -28,7 +28,7 @@ function buildNativeInstallerResources(staging, source, icon) {
   const sdk = path.join(programFiles, 'Windows Kits', '10');
   const sdkVersion = '10.0.26100.0';
   const binaries = path.join(vc, 'bin', 'Hostx64', 'x64');
-  const include = [path.join(vc, 'include'), ...['shared', 'um', 'ucrt'].map(name => path.join(sdk, 'Include', sdkVersion, name))];
+  const include = [path.join(vc, 'include'), ...['shared', 'um', 'ucrt', 'winrt'].map(name => path.join(sdk, 'Include', sdkVersion, name))];
   const lib = [path.join(vc, 'lib', 'x64'), ...['um', 'ucrt'].map(name => path.join(sdk, 'Lib', sdkVersion, name, 'x64'))];
   execFileSync(path.join(binaries, 'cl.exe'), [
     '/nologo', '/std:c++17', '/O2', '/MT', '/EHsc', '/DUNICODE', '/D_UNICODE', '/LD',
