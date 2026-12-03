@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### 简体中文
+
+#### 新增
+
+- Windows 新装时可在安装选项中选择是否创建桌面快捷方式，默认勾选。
+
+#### 修复
+
+- Windows 安装向导正常显示离线使用条款和隐私说明的标题、列表和表格。
+- 检查更新后，新版本说明按 Markdown 排版，长链接和文本在设置窗口内折行。
+
+### English
+
+#### Added
+
+- Windows Setup lets you choose whether to create a desktop shortcut for a fresh installation. The option is selected by default.
+
+#### Fixed
+
+- Windows Setup formats headings, lists, and tables in the offline Terms of Use and Privacy Notice.
+- New release notes use Markdown formatting after an update check. Long links and text wrap inside Settings.
+
 ## [2.1.1] - 2026-12-03
 
 ### 简体中文
