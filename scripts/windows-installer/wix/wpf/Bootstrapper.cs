@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
@@ -106,8 +107,8 @@ namespace Redactera.Setup
             forAllUsers = (RadioButton)window.FindName("ForAllUsers");
             progress = (ProgressBar)window.FindName("Progress");
             ((Button)window.FindName("ProjectLicense")).Click += delegate { ViewNotice("GNU AGPL v3", "License"); };
-            ((Button)window.FindName("Terms")).Click += delegate { ViewNotice(L("使用条款", "Terms of Use"), L("Terms.zh-CN", "Terms.en")); };
-            ((Button)window.FindName("Privacy")).Click += delegate { ViewNotice(L("隐私说明", "Privacy Notice"), L("Privacy.zh-CN", "Privacy.en")); };
+            ((Button)window.FindName("Terms")).Click += delegate { ViewLegalDocument(L("使用条款", "Terms of Use"), L("Terms.zh-CN", "Terms.en")); };
+            ((Button)window.FindName("Privacy")).Click += delegate { ViewLegalDocument(L("隐私说明", "Privacy Notice"), L("Privacy.zh-CN", "Privacy.en")); };
             ((Button)window.FindName("ThirdParty")).Click += delegate { ViewNotice(L("第三方组件许可", "Third-party licenses"), "Notices", true); };
             ((Button)window.FindName("Browse")).Click += delegate { ChooseLocation(); };
             ((RadioButton)window.FindName("ForMe")).Checked += delegate { ResetLocation(); };
@@ -212,6 +213,18 @@ namespace Redactera.Setup
             DwmSetWindowAttribute(new WindowInteropHelper((Window)sender).Handle, useImmersiveDarkMode, ref followTheme, sizeof(int));
         }
 
+        private void ViewLegalDocument(string title, string resource)
+        {
+            FlowDocument document;
+            using (var markup = Resource(resource)) document = (FlowDocument)XamlReader.Load(markup);
+            document.FontFamily = window.FontFamily;
+            document.Foreground = window.Foreground;
+            var reader = new FlowDocumentScrollViewer { Document = document, IsSelectionEnabled = true,
+                IsToolBarVisible = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            ViewDocument(title, new Border { BorderBrush = (Brush)window.FindResource("Line"),
+                BorderThickness = new Thickness(1), Child = reader }, false);
+        }
+
         private void ViewNotice(string title, string resource, bool thirdParty = false)
         {
             string text;
@@ -221,7 +234,13 @@ namespace Redactera.Setup
                     "Save the complete licenses as a ZIP file to read them before installing.\n\n") + text;
             var document = new TextBox { Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12),
-                Background = window.Background, Foreground = window.Foreground, Margin = new Thickness(0, 0, 0, 12) };
+                Background = window.Background, Foreground = window.Foreground };
+            ViewDocument(title, document, thirdParty);
+        }
+
+        private void ViewDocument(string title, FrameworkElement document, bool thirdParty)
+        {
+            document.Margin = new Thickness(0, 0, 0, 12);
             var content = new DockPanel { Margin = new Thickness(20) };
             var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
             var close = new Button { Content = L("关闭", "Close"), IsCancel = true, Style = (Style)window.FindResource(typeof(Button)) };

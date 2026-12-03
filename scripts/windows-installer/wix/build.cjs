@@ -45,7 +45,8 @@ function buildNativeInstallerResources(staging, source, icon) {
     { cwd: staging, stdio: 'inherit' });
 }
 
-function buildManagedBootstrapper(apiPackage, staging, resources) {
+async function buildManagedBootstrapper(apiPackage, staging, resources) {
+  const { renderLegalDocument } = await import('./legal-document.mjs');
   const system = process.env.SystemRoot || 'C:\\Windows';
   const tar = path.join(system, 'System32', 'tar.exe');
   const framework = path.join(system, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
@@ -56,6 +57,14 @@ function buildManagedBootstrapper(apiPackage, staging, resources) {
   execFileSync(tar, ['-a', '-cf', notices, '-C', resources, 'third-party-licenses',
     '-C', path.join(resources, 'dist'), 'python-licenses.zip']);
   const legal = path.join(project, 'docs', 'legal');
+  const legalResources = ['zh-CN', 'en'].flatMap(locale =>
+    Object.entries({ Terms: 'TERMS_OF_USE', Privacy: 'PRIVACY' }).map(([resource, document]) => {
+      const name = `${resource}.${locale}`;
+      const xaml = path.join(staging, `${name}.xaml`);
+      const markdown = fs.readFileSync(path.join(legal, `${document}.${locale}.md`), 'utf8');
+      fs.writeFileSync(xaml, renderLegalDocument(markdown));
+      return `/resource:${xaml},Redactera.${name}`;
+    }));
   fs.writeFileSync(api, execFileSync(tar, ['-xOf', apiPackage, 'lib/net462/WixToolset.BootstrapperApplicationApi.dll']));
   fs.writeFileSync(path.join(staging, 'mbanative.dll'),
     execFileSync(tar, ['-xOf', apiPackage, 'runtimes/win-x64/native/mbanative.dll']));
@@ -69,10 +78,7 @@ function buildManagedBootstrapper(apiPackage, staging, resources) {
     '/resource:' + path.join(project, 'LICENSE') + ',Redactera.License',
     '/resource:' + path.join(__dirname, 'notices/NOTICE.txt') + ',Redactera.Notices',
     '/resource:' + notices + ',Redactera.NoticeArchive',
-    ...['zh-CN', 'en'].flatMap(locale => [
-      '/resource:' + path.join(legal, `TERMS_OF_USE.${locale}.md`) + ',Redactera.Terms.' + locale,
-      '/resource:' + path.join(legal, `PRIVACY.${locale}.md`) + ',Redactera.Privacy.' + locale,
-    ]),
+    ...legalResources,
     '/reference:' + api,
     '/reference:' + path.join(framework, 'System.Xaml.dll'),
     '/reference:' + path.join(framework, 'System.Web.Extensions.dll'),
@@ -110,7 +116,7 @@ async function buildInstaller(toolchain, vcRedist, apiPackage) {
   ]);
 
   try {
-    buildManagedBootstrapper(apiPackage, staging, resources);
+    await buildManagedBootstrapper(apiPackage, staging, resources);
     const bootstrapper = ['-b', `ManagedBA=${staging}`];
     const profile = [
       '-d', `AppProfile=${productName}`,
