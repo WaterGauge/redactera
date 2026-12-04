@@ -14,7 +14,7 @@ xattr -dr com.apple.quarantine "/Applications/Redactera.app"
 
 历史发行版的 App 名为 `PDF Desensitization.app`。使用命令时请填写实际安装的 App 路径。若文件校验失败或签名无效，请重新获取匹配的安装包。
 
-维护者可运行 `npm run check:mac-signing` 检查签名环境，运行 `npm run check:mac-release` 核对普通 App、内置后端、资源、签名和 DMG。采用 Developer ID 与 Apple 公证的发行需通过显式 `--notarized` 检查。签名凭据和私钥保存在仓库之外。
+维护者运行 `npm run check:mac-release` 核对普通 App、内置后端和各原生组件的签名，以及实际 DMG 中的应用、法律文件和图标。
 
 ## 从旧名版本升级
 

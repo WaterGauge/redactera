@@ -198,7 +198,7 @@ jobs:
 
       - name: Verify manual-install Mac release integrity
         if: runner.os == 'macOS'
-        run: node scripts/verify-mac-release.cjs --manual
+        run: npm run check:mac-release
         shell: bash
 
       - name: Upload build and E2E evidence
@@ -236,7 +236,7 @@ jobs:
 
   draft_release:
     name: Prepare a joint draft release
-    if: ${{ github.ref_type == 'tag' && vars.REDACTERA_RELEASE_ASSET_SOURCE != 'local' }}
+    if: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') && vars.REDACTERA_RELEASE_ASSET_SOURCE != 'local' }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -273,9 +273,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          flags=(--verify-tag --draft)
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
-          gh release create "$GITHUB_REF_NAME" "${flags[@]}" \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
             --title "Redactera $version" --notes-file release-ready/RELEASE_NOTES.md \
             "release-ready/Redactera-${version}-arm64.dmg" "release-ready/Redactera-${version}-Setup.exe" \
             "release-ready/Redactera-${version}-source.tar.gz" release-ready/SHA256SUMS.txt

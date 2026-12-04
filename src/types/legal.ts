@@ -4,7 +4,7 @@ export interface LegalDocumentRevisions {
 }
 
 // Advance a revision when that document changes substantively.
-export const LEGAL_DOCUMENT_REVISIONS: Readonly<LegalDocumentRevisions> = { terms: 1, privacy: 1 };
+export const LEGAL_DOCUMENT_REVISIONS: Readonly<LegalDocumentRevisions> = { terms: 1, privacy: 2 };
 
 export type LegalLanguage = 'zh-Hans' | 'en';
 export type LegalLanguagePreference = LegalLanguage | 'system';

@@ -5,7 +5,10 @@ import { TENCENT_LATEST_RELEASE_URL } from '../types/updates';
 type Handler = (...args: unknown[]) => unknown;
 const pageUrl = (page: number) => `${updateConstants.GITHUB_RELEASES_API_URL}?per_page=100&page=${page}`;
 const nextLink = (page: number) => `<https://api.github.com/repositories/123/releases?per_page=100&page=${page}>; rel="next"`;
-const release = (tag_name: string, draft = false, prerelease = false) => ({ tag_name, draft, prerelease, body: tag_name });
+const release = (tag_name: string, draft = false, prerelease = false) => ({
+  tag_name, draft, prerelease, body: tag_name,
+  assets: ['Setup.exe', 'arm64.dmg'].map(suffix => ({ name: `Redactera-${tag_name.slice(1)}-${suffix}`, state: 'uploaded', size: 123 })),
+});
 const json = (data: unknown, headers: Record<string, string> = {}, status = 200) => new Response(JSON.stringify(data), { status, headers });
 
 function mirrorRelease(tag: string) {
@@ -31,7 +34,7 @@ function harness(region = 'US') {
   } as unknown as Parameters<typeof registerIpcHandlers>[0]);
   const handler = handlers.get('updates:check');
   if (!handler) throw new Error('Update handler was not registered');
-  const check = (includePrerelease = false) => handler({}, { includePrerelease });
+  const check = () => handler({});
   return { fetcher, mirror, check, openExternal, open: (target?: unknown) => handlers.get('updates:openReleasePage')?.({}, target) };
 }
 
@@ -42,11 +45,12 @@ function failed(code = 'UPDATE_CHECK_FAILED') {
 }
 
 describe('bounded release pagination and rate-limit recovery', () => {
-  it.each([false, true])('chooses across pages, including old-date newer tags (prerelease=%s)', async includePrerelease => {
+  it('chooses the newest eligible stable release across pages', async () => {
     const h = harness();
     h.fetcher.mockResolvedValueOnce(json([release('v2.1.0'), release('v3.0.0-rc.1')], { link: nextLink(2) }))
-      .mockResolvedValueOnce(json([release('v9.0.0', true), release('v2.2.0'), release('v8.0.0', false, true)]));
-    expect(await h.check(includePrerelease)).toMatchObject({ updateAvailable: true, latestVersion: includePrerelease ? '8.0.0' : '2.2.0' });
+      .mockResolvedValueOnce(json([release('v9.0.0', true), release('v2.2.0'), release('v8.0.0', false, true),
+        { ...release('v7.0.0'), assets: [] }]));
+    expect(await h.check()).toMatchObject({ updateAvailable: true, latestVersion: '2.2.0' });
     expect(h.fetcher.mock.calls.map(call => call[0])).toEqual([pageUrl(1), pageUrl(2)]);
     expect(h.fetcher.mock.calls[0][1]?.signal).toBe(h.fetcher.mock.calls[1][1]?.signal);
     expect(h.fetcher.mock.calls[1][1]?.redirect).toBe('error');
@@ -93,7 +97,7 @@ describe('bounded release pagination and rate-limit recovery', () => {
     h.fetcher.mockResolvedValueOnce(json(body, headers, status));
     expect(await h.check()).toMatchObject(failed('UPDATE_CHECK_RATE_LIMITED'));
     await vi.advanceTimersByTimeAsync(wait - 1);
-    expect(await h.check(true)).toMatchObject(failed('UPDATE_CHECK_RATE_LIMITED')); expect(h.fetcher).toHaveBeenCalledOnce();
+    expect(await h.check()).toMatchObject(failed('UPDATE_CHECK_RATE_LIMITED')); expect(h.fetcher).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1); h.fetcher.mockResolvedValueOnce(json([release('v2.0.1')]));
     expect(await h.check()).toMatchObject({ updateAvailable: true, latestVersion: '2.0.1' }); expect(h.fetcher).toHaveBeenCalledTimes(2);
   });
@@ -112,11 +116,11 @@ describe('bounded release pagination and rate-limit recovery', () => {
   it('serializes simultaneous update checks rather than issuing extra API calls', async () => {
     const h = harness(); let complete!: (response: Response) => void;
     h.fetcher.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
-    const first = h.check(); expect(await h.check(true)).toMatchObject(failed('UPDATE_CHECK_BUSY'));
+    const first = h.check(); expect(await h.check()).toMatchObject(failed('UPDATE_CHECK_BUSY'));
     expect(h.fetcher).toHaveBeenCalledOnce(); complete(json([release('v2.1.0')]));
     expect(await first).toMatchObject({ updateAvailable: true });
-    h.fetcher.mockResolvedValueOnce(json([release('v2.2.0-rc.1')]));
-    expect(await h.check(true)).toMatchObject({ updateAvailable: true, latestVersion: '2.2.0-rc.1' });
+    h.fetcher.mockResolvedValueOnce(json([release('v2.2.0')]));
+    expect(await h.check()).toMatchObject({ updateAvailable: true, latestVersion: '2.2.0' });
   });
 });
 
@@ -162,6 +166,7 @@ describe('GitHub and Tencent Mirror update checks', () => {
     expect(await h.open({ source: 'tencent', tag: 'v2.1.1' })).toMatchObject({ success: true });
     expect(h.openExternal).toHaveBeenCalledWith('https://cnb.cool/redactera/mirror/-/releases/tag/v2.1.1');
     expect(await h.open({ source: 'tencent', tag: '../phishing' })).toMatchObject({ success: false });
+    expect(await h.open({ source: 'github', tag: 'v2.1.1-rc.1' })).toMatchObject({ success: false });
     expect(h.openExternal).toHaveBeenCalledOnce();
   });
 

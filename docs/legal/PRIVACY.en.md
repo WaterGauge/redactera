@@ -1,6 +1,6 @@
 # Redactera Privacy Notice
 
-**Applicable version:** 2.1.0  
+**Applicable version:** 2.1.2  
 **Maintainer:** Jonann  
 **Contact email:** jonannlei731@gmail.com
 
@@ -70,17 +70,22 @@ Users may switch to local OCR in the Software's settings at any time to stop sub
 
 Data already transmitted to third-party services is managed in accordance with the relevant service provider's rules. Requests for access, correction, deletion or other rights relating to such data may be directed to the actual service provider.
 
-## 4. Version checks and external links
+## 4. Version checks, software updates and external links
 
-The Software uses GitHub for version checks and release information.
+The Software uses GitHub and Tencent Mirror for version checks, release information and access to software update files. Tencent Mirror is a software distribution mirror established by the maintainer using Tencent Cloud Native Build (CNB).
 
-Version checks may send necessary network requests to GitHub. GitHub may thereby obtain the user's IP address, access time and related network request information. Version checks do not transmit documents being processed or redaction keywords.
+To improve the availability of version checks and software updates, the Software may select or switch between these sources based on operating system region settings, version information and network connectivity.
 
-When users visit official release pages, issue reporting pages or other external websites, the relevant data processing is subject to the privacy policies of those websites.
+Version checks and retrieval of update files involve necessary network requests. The relevant service providers may thereby obtain the user's IP address, access time and related network request information. These operations do not transmit user documents, redaction keywords, recognition results, exported files or access credentials for cloud OCR services.
 
-GitHub Privacy Statement:
+The Software's local document processing features do not depend on the network availability of these services.
 
-https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
+When users visit official release pages, issue reporting pages or other external websites, the relevant data processing is subject to the privacy policies of the respective service providers.
+
+The relevant service providers' privacy policies are available at:
+
+- GitHub Privacy Statement: https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
+- Tencent Cloud Native Build Privacy Policy: https://docs.cnb.cool/en/saas/privacy.html
 
 ## 5. Feedback and contact
 
@@ -112,4 +117,4 @@ Project: https://github.com/WaterGauge/redactera
 
 ---
 
-This Notice takes effect on the date of the official release of Redactera 2.1.0.
+This Notice takes effect on the date of the official release of Redactera 2.1.2.

@@ -4,7 +4,7 @@
 
 页隐采用 [SemVer](https://semver.org/lang/zh-CN/) 管理版本。兼容的修复增加修订号，兼容的新功能增加次版本号，影响安装、数据或公开接口兼容性的重大变更增加主版本号并提供迁移说明。
 
-`alpha.N` 用于早期验证，`beta.N` 用于功能基本完成后的测试，`rc.N` 用于发布候选。每个阶段的序号从 1 开始，同阶段依次增加。正式版使用三段版本号，例如 `2.0.0`。Git 标签加小写 `v`，例如 `v2.0.0-rc.1`。预发布标记为 prerelease。历史 debug 构建保留在[变更日志](../CHANGELOG.md)中。
+`alpha.N` 用于早期验证，`beta.N` 用于功能基本完成后的测试，`rc.N` 用于发布候选。这三个阶段用于内部构建和验证，序号分别从 1 开始。正式版使用三段版本号，例如 `2.1.2`，正式 Git 标签加小写 `v`，例如 `v2.1.2`。历史 debug 构建保留在[变更日志](../CHANGELOG.md)中。
 
 `develop` 是集成分支。稳定版来自 `main` 已验收的提交。稳定版热修复以受影响的稳定源码为基线，发布修订版后再同步到 `develop`。
 
@@ -19,9 +19,9 @@
 
 从 2.1 起，Windows 11 x64 提供一个完整离线 Setup。WiX Burn 随包提供应用 MSI 与微软 VC++ x64 可再发行组件，支持按用户和全机安装。构建核对共同应用包及实际嵌入的两个安装组件，按 Setup 的 SHA-256 保存回执。项目源码归档包含安装器源码和构建输入锁。 [Windows 安装器构建](../scripts/windows-installer/wix/README.md)
 
-`develop` 上的版本和构建配置变更会构建两端候选并上传到该次 CI 的产物。版本标签触发双端验证。验证通过后，默认由工作流准备 GitHub Release 草稿。采用已验收的本地发行附件时，维护者在推送版本标签前设置 `REDACTERA_RELEASE_ASSET_SOURCE=local`，再用同一套已验收附件准备草稿。
+`develop` 上的版本和构建配置变更会构建两端候选并上传到该次 CI 的产物。版本标签触发双端验证。正式版本验证通过后，默认由工作流准备 GitHub Release 草稿。采用已验收的本地发行附件时，维护者在推送正式标签前设置 `REDACTERA_RELEASE_ASSET_SOURCE=local`，再用同一套已验收附件准备草稿。
 
-公开发行从 Redactera 2.0.0 开始。2.0.0 及后续版本通过 [WaterGauge/redactera 的公开 Releases](https://github.com/WaterGauge/redactera/releases) 检查更新和下载。测试者可使用获授权的账号下载私有验证产物。
+公开发行从 Redactera 2.0.0 开始。从 2.1.2 起，应用通过 GitHub 源和腾讯源检查正式稳定版，用户在对应的发行页面手动下载。 [安装与升级指南](public/installation.md)
 
 从旧版升级时，请从同一 Releases 页面下载对应平台的安装包，核对 SHA-256 后手动安装。Windows 2.1 向导可从 1.2.0、2.0.0 或 2.0.1 迁移。新版核对原账户的设置和凭据后，可立即移除旧版，也可稍后重新打开向导再移除。macOS 从旧名应用升级时按 [安装指南](handbook/mac-signing-notarization.md#从旧名版本升级)操作。
 

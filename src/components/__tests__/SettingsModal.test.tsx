@@ -166,7 +166,7 @@ describe('SettingsModal', () => {
     });
 
     await vi.waitFor(() => {
-      expect(mockElectronAPI.checkForUpdates).toHaveBeenCalledWith({ includePrerelease: false });
+      expect(mockElectronAPI.checkForUpdates).toHaveBeenCalledWith();
     });
 
     expect((await screen.findAllByText('发现新版本：v1.2.1')).length).toBeGreaterThan(0);

@@ -23,7 +23,7 @@ declare global {
       getSettings(includeCredentials?: boolean): Promise<AppSettings>;
       saveSettings(settings: AppSettings, includeCredentials?: boolean, requestCloudConsent?: boolean): Promise<{ success: boolean; cancelled?: boolean }>;
       getVersionInfo(): Promise<VersionInfo>;
-      checkForUpdates(options: { includePrerelease: boolean }): Promise<UpdateCheckResult>;
+      checkForUpdates(): Promise<UpdateCheckResult>;
       openReleasePage(download?: UpdateDownload): Promise<{ success: boolean }>;
       validateBaidu(keys: { apiKey: string; secretKey: string }): Promise<{ valid: boolean }>;
       onPythonCrashed(callback: (data: { code: number | null }) => void): () => void;
@@ -122,8 +122,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('updates:getVersionInfo');
   },
 
-  checkForUpdates(options: { includePrerelease: boolean }): Promise<UpdateCheckResult> {
-    return ipcRenderer.invoke('updates:check', options);
+  checkForUpdates(): Promise<UpdateCheckResult> {
+    return ipcRenderer.invoke('updates:check');
   },
 
   openReleasePage(download?: UpdateDownload): Promise<{ success: boolean }> {

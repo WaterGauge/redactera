@@ -8,6 +8,7 @@
 
 - Windows 新装时可在安装选项中选择是否创建桌面快捷方式，默认勾选。
 - 检查更新同时查询 GitHub 源和腾讯源。两源提供同一版本时，按系统地区推荐手动下载入口。
+- 检查更新仅显示正式稳定版。隐私说明新增腾讯源的网络访问说明，升级后需重新知悉确认。
 
 #### 修复
 
@@ -20,6 +21,7 @@
 
 - Windows Setup lets you choose whether to create a desktop shortcut for a fresh installation. The option is selected by default.
 - Update checks use GitHub and the Tencent Mirror. When both offer the same version, your system region determines the recommended download page.
+- Update checks show stable releases only. The Privacy Notice now describes access to the Tencent Mirror and requires renewed acknowledgement after upgrading.
 
 #### Fixed
 

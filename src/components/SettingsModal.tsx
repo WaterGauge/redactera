@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
 import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
-import { RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload, type VersionInfo } from '../types/updates';
+import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
 import { ModalDialog } from './ModalDialog';
@@ -69,9 +69,8 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const currentChangelog = versionInfo?.entries.find(entry =>
     withVersionPrefix(entry.version) === withVersionPrefix(versionInfo.currentVersion));
   const changelogHistory = versionInfo?.entries.filter(entry => entry !== currentChangelog).reverse() ?? [];
-  const [includePrerelease, setIncludePrerelease] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [updateFeedback, setUpdateFeedback] = useState<{ message?: string; release?: UpdateCheckResult }>({});
+  const [updateFeedback, setUpdateFeedback] = useState<{ message?: string; release?: UpdateCheckResult; manualDownload?: string }>({});
 
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
     const sequence = ++settingsReadSequence.current;
@@ -184,11 +183,15 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const handleOpenReleases = async (download?: UpdateDownload) => {
     try {
       const result = await (download ? window.electronAPI.openReleasePage(download) : window.electronAPI.openReleasePage());
-      if (result.success) return;
+      if (result.success) {
+        setUpdateFeedback(feedback => feedback.manualDownload ? { ...feedback, message: undefined, manualDownload: undefined } : feedback);
+        return;
+      }
     } catch {
       // Opening the browser can fail at the IPC boundary as well as in Main.
     }
-    setUpdateFeedback(feedback => ({ ...feedback, message: '无法打开下载页面，请手动访问下方链接' }));
+    setUpdateFeedback(feedback => ({ ...feedback, message: '无法打开下载页面，请手动访问下方链接',
+      manualDownload: download?.source === 'tencent' ? TENCENT_RELEASES_PAGE_URL : RELEASES_PAGE_URL }));
   };
 
   const handleCheckUpdates = async () => {
@@ -196,7 +199,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     setUpdateFeedback({});
     const failed = '检查更新失败，请检查网络后重试';
     try {
-      const result = await window.electronAPI.checkForUpdates({ includePrerelease });
+      const result = await window.electronAPI.checkForUpdates();
       if (result.error) {
         setUpdateFeedback({ message: result.error.code === 'UPDATE_CHECK_RATE_LIMITED'
           ? '检查更新失败：GitHub 请求已达限制，请稍后重试或打开下载页面。' : failed });
@@ -393,17 +396,6 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
               <span className="form-label">当前版本</span>
               <div className="version-chip">{displayCurrentVersion}</div>
             </div>
-            <div className="form-field">
-              <label className="form-label">
-                <input
-                  type="checkbox"
-                  checked={includePrerelease}
-                  onChange={(e) => setIncludePrerelease(e.target.checked)}
-                  style={{ marginRight: '8px' }}
-                />
-                包含测试版
-              </label>
-            </div>
             <div className="validate-row">
               <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates}>
                 {checkingUpdates ? '检查中...' : '检查更新'}
@@ -438,7 +430,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                 </div>
               </div>
             )}
-            <p className="form-help-text">下载页面：{RELEASES_PAGE_URL}</p>
+            <p className="form-help-text">下载页面：{updateFeedback.manualDownload ?? RELEASES_PAGE_URL}</p>
             <div className="changelog-wrapper">
               <h3 className="form-label">更新日志</h3>
               {currentChangelog ? <MarkdownContent markdown={currentChangelog.markdown} /> :

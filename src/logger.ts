@@ -3,18 +3,12 @@ import * as path from 'path';
 import { diagnosticErrorKind } from './main/diagnostics';
 
 export class Logger {
-  private logFilePath: string | null = null;
   private logStream: fs.WriteStream | null = null;
   private enabled = false;
 
   initialize(logFolderPath: string, enabled: boolean) {
     this.cleanup();
-    this.enabled = enabled;
-
-    if (!enabled || !logFolderPath) {
-      this.cleanup();
-      return;
-    }
+    if (!enabled || !logFolderPath) return;
 
     try {
       // 确保文件夹存在
@@ -24,15 +18,16 @@ export class Logger {
 
       // 创建日志文件名: log_YYYY-MM-DD_HH-mm-ss.txt
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      this.logFilePath = path.join(logFolderPath, `log_${timestamp}.txt`);
+      const logFilePath = path.join(logFolderPath, `log_${timestamp}.txt`);
 
       // 创建写入流
-      this.logStream = fs.createWriteStream(this.logFilePath, { flags: 'a' });
+      this.logStream = fs.createWriteStream(logFilePath, { flags: 'a' });
+      this.enabled = true;
       const stream = this.logStream;
       stream.on('error', (error) => {
         console.error('Failed to write log:', diagnosticErrorKind(error));
         if (this.logStream === stream) {
-          this.logStream = null; this.logFilePath = null; this.enabled = false;
+          this.logStream = null; this.enabled = false;
         }
         stream.destroy();
       });
@@ -67,7 +62,6 @@ export class Logger {
       this.logStream.end();
       this.logStream = null;
     }
-    this.logFilePath = null;
     this.enabled = false;
   }
 }

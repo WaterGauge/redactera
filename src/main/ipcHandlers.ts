@@ -72,13 +72,13 @@ interface ReleaseRecord {
   published_at?: unknown;
   prerelease?: boolean;
   draft?: boolean;
+  assets?: unknown;
 }
 
 interface UpdateService {
   getChangelog(currentVersion: string): ChangelogEntry[];
   checkForUpdates(options: {
     currentVersion: string;
-    includePrerelease: boolean;
     timeoutMs: number;
   }): Promise<UpdateCheckResult>;
   openReleasePage(download?: UpdateDownload): Promise<{ success: boolean }>;
@@ -212,7 +212,6 @@ function getChangelogForVersion(currentVersion: string): ChangelogEntry[] {
 interface UpdateCandidate {
   download: UpdateDownload;
   release: ReleaseRecord;
-  prerelease: boolean;
 }
 
 function downloadPage({ source, tag }: UpdateDownload): string {
@@ -230,7 +229,7 @@ function createDefaultUpdateService(dependencies: {
   let checking = false;
   const rateLimited = () => new UpdateQueryError('UPDATE_CHECK_RATE_LIMITED', 'GitHub Releases API rate limited');
 
-  const checkGitHub = async (currentVersion: string, includePrerelease: boolean, signal: AbortSignal) => {
+  const checkGitHub = async (currentVersion: string, signal: AbortSignal) => {
     if (Date.now() < limitedUntil) throw rateLimited();
     const current = parseVersion(currentVersion);
     let newest: UpdateCandidate | undefined;
@@ -275,14 +274,15 @@ function createDefaultUpdateService(dependencies: {
         throw new Error('GitHub Releases API returned invalid release data');
       }
       for (const release of data as ReleaseRecord[]) {
-        if (release.draft) continue;
+        if (release.draft || release.prerelease) continue;
         const version = release.tag_name ?? release.name ?? '';
         const parsed = parseVersion(version);
-        if (!parsed || (!includePrerelease && (release.prerelease || parsed.prerelease.length)) ||
-            (current && compareVersions(version, current.raw) <= 0)) continue;
+        if (!parsed || parsed.prerelease.length || (current && compareVersions(version, current.raw) <= 0)) continue;
+        const installer = `Redactera-${parsed.raw}-${process.platform === 'win32' ? 'Setup.exe' : 'arm64.dmg'}`;
+        if (!Array.isArray(release.assets) || !release.assets.some(asset => isRecord(asset) &&
+          asset.name === installer && asset.state === 'uploaded' && typeof asset.size === 'number' && asset.size > 0)) continue;
         if (!newest || compareVersions(version, newest.download.tag) > 0) {
-          newest = { download: { source: 'github', tag: version.trim() }, release,
-            prerelease: Boolean(release.prerelease || parsed.prerelease.length) };
+          newest = { download: { source: 'github', tag: version.trim() }, release };
         }
       }
       if (!hasNextReleasePage(response.headers?.get('link') ?? null, page)) break;
@@ -323,19 +323,19 @@ function createDefaultUpdateService(dependencies: {
       throw new Error('Tencent Mirror has incomplete release files');
     }
     if (compareVersions(tag, currentVersion) <= 0) return undefined;
-    return { download: { source: 'tencent', tag }, release: data, prerelease: false };
+    return { download: { source: 'tencent', tag }, release: data };
   };
 
   return {
     getChangelog: getChangelogForVersion,
-    async checkForUpdates({ currentVersion, includePrerelease, timeoutMs }): Promise<UpdateCheckResult> {
+    async checkForUpdates({ currentVersion, timeoutMs }): Promise<UpdateCheckResult> {
       if (checking) throw new UpdateQueryError('UPDATE_CHECK_BUSY', 'Update check already running');
       checking = true;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const [github, tencent] = await Promise.allSettled([
-          checkGitHub(currentVersion, includePrerelease, controller.signal),
+          checkGitHub(currentVersion, controller.signal),
           checkTencent(currentVersion, controller.signal),
         ]);
         if (github.status === 'rejected' && tencent.status === 'rejected') throw github.reason;
@@ -346,14 +346,12 @@ function createDefaultUpdateService(dependencies: {
         const backup = primary === github ? tencent : github;
         const candidates = [primary, backup].flatMap(result =>
           result.status === 'fulfilled' && result.value ? [result.value] : []);
-        candidates.sort((left, right) => compareVersions(right.download.tag, left.download.tag) ||
-          Number(left.prerelease) - Number(right.prerelease));
+        candidates.sort((left, right) => compareVersions(right.download.tag, left.download.tag));
         const [newest, alternative] = candidates;
         const availability = unavailableSources.length ? { unavailableSources } : {};
         if (!newest) return { updateAvailable: false, currentVersion, latestVersion: currentVersion, ...availability };
 
-        const sameVersion = alternative && newest.prerelease === alternative.prerelease &&
-          compareVersions(alternative.download.tag, newest.download.tag) === 0;
+        const sameVersion = alternative && compareVersions(alternative.download.tag, newest.download.tag) === 0;
         const githubNotes = sameVersion && github.status === 'fulfilled' ? github.value?.release : undefined;
         const notes = githubNotes ?? newest.release;
         return {
@@ -362,8 +360,6 @@ function createDefaultUpdateService(dependencies: {
           latestVersion: normalizeVersion(newest.download.tag),
           releaseNotes: typeof notes.body === 'string' ? notes.body : '',
           publishedAt: typeof notes.published_at === 'string' ? notes.published_at : undefined,
-          url: downloadPage(newest.download),
-          prerelease: newest.prerelease,
           download: newest.download,
           ...(sameVersion ? { alternativeDownload: alternative.download } : {}),
           ...availability,
@@ -740,7 +736,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
       const pathname = url.pathname.toLowerCase();
       const supported = (url.origin === 'https://github.com' && (pathname === project || pathname.startsWith(project + '/'))) ||
         (url.origin === 'https://cloud.baidu.com' && pathname === '/doc/agreements/index.html') ||
-        (url.origin === 'https://docs.github.com' && pathname.startsWith('/site-policy/privacy-policies/'));
+        (url.origin === 'https://docs.github.com' && pathname.startsWith('/site-policy/privacy-policies/')) ||
+        (url.origin === 'https://docs.cnb.cool' && /^\/(zh|en)\/saas\/privacy\.html$/.test(pathname));
       if (!supported || url.username || url.password) return false;
       await shell.openExternal(url.href);
       return true;
@@ -754,20 +751,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     currentVersion,
   }));
 
-  ipcMain.handle('updates:check', async (
-    _event: unknown,
-    options?: { includePrerelease?: boolean }
-  ): Promise<UpdateCheckResult> => {
+  ipcMain.handle('updates:check', async (): Promise<UpdateCheckResult> => {
     if (updateAuthority !== 'github-manual') {
       return { updateAvailable: false, currentVersion, latestVersion: currentVersion,
         error: createStructuredError('UPDATE_MANAGED_EXTERNALLY', 'Updates are not managed by this application channel') };
     }
-    const includePrerelease = Boolean(options?.includePrerelease);
-
     try {
       return await updateService.checkForUpdates({
         currentVersion,
-        includePrerelease,
         timeoutMs: UPDATE_TIMEOUT_MS,
       });
     } catch (error) {
@@ -794,7 +785,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     try {
       if (download === undefined) return await updateService.openReleasePage();
       if (!isRecord(download) || (download.source !== 'github' && download.source !== 'tencent') ||
-          typeof download.tag !== 'string' || download.tag !== download.tag.trim() || !parseVersion(download.tag)) {
+          typeof download.tag !== 'string' || download.tag !== download.tag.trim() ||
+          parseVersion(download.tag)?.prerelease.length !== 0) {
         throw new Error('Invalid release download');
       }
       return await updateService.openReleasePage({ source: download.source, tag: download.tag });

@@ -28,7 +28,7 @@ async function mount(response?: unknown, mirrorResponse?: unknown, region = 'US'
     getSettings: vi.fn().mockResolvedValue(DEFAULT_SETTINGS),
     getVersionInfo: vi.fn(async () => handlers.get('updates:getVersionInfo')?.({})),
     getLegalState: async () => ({ acknowledged: true, languagePreference: 'system', systemLanguage: 'zh-Hans' }),
-    checkForUpdates: vi.fn(async options => handlers.get('updates:check')?.({}, options)),
+    checkForUpdates: vi.fn(async () => handlers.get('updates:check')?.({})),
     openReleasePage: vi.fn(async (download?: unknown) => handlers.get('updates:openReleasePage')?.({}, download)),
   };
   Object.defineProperty(window, 'electronAPI', { configurable: true, writable: true, value: api });
@@ -37,6 +37,10 @@ async function mount(response?: unknown, mirrorResponse?: unknown, region = 'US'
   return { api, fetcher, mirror, openExternal, check };
 }
 const http = (body: unknown, status = 200) => ({ ok: status === 200, status, json: async () => body });
+const githubRelease = (version: string) => ({
+  tag_name: `v${version}`, draft: false, prerelease: false,
+  assets: ['Setup.exe', 'arm64.dmg'].map(suffix => ({ name: `Redactera-${version}-${suffix}`, state: 'uploaded', size: 123 })),
+});
 const mirrorRelease = (version: string) => http({
   tag_name: `v${version}`, draft: false, prerelease: false, is_latest: true,
   assets: [`Redactera-${version}-arm64.dmg`, `Redactera-${version}-Setup.exe`,
@@ -58,13 +62,13 @@ it.each([null, {}, [null], [{}]].map(value => [value]))('rejects malformed API J
   const h = await mount(http(value)); await h.check(); assertFailure();
 });
 it('omits malformed optional fields in a GitHub release', async () => {
-  const h = await mount(http([{ tag_name: 'v2.0.1', body: { unexpected: true }, published_at: [] }]));
+  const h = await mount(http([{ ...githubRelease('2.0.1'), body: { unexpected: true }, published_at: [] }]));
   await h.check();
   expect(screen.getByText('发现新版本：v2.0.1')).toBeInTheDocument();
   expect(screen.queryByText(/发布时间/)).not.toBeInTheDocument();
 });
 it('checks the Redactera repository and opens the same Releases page', async () => {
-  const h = await mount(http([{ tag_name: 'v2.0.0', draft: false, prerelease: false }]), mirrorRelease('2.0.0'));
+  const h = await mount(http([githubRelease('2.0.0')]), mirrorRelease('2.0.0'));
   await h.check();
   expect(h.fetcher).toHaveBeenCalledWith('https://api.github.com/repos/WaterGauge/redactera/releases?per_page=100&page=1', expect.anything());
   expect(screen.getByText('已是最新版本（v2.0.0）')).toBeInTheDocument();
@@ -75,7 +79,7 @@ it('checks the Redactera repository and opens the same Releases page', async () 
   expect(h.openExternal).toHaveBeenCalledWith(releasesUrl);
 });
 it('keeps a valid available release and notes working', async () => {
-  const h = await mount(http([{ tag_name: 'v2.0.1', body: 'PUBLIC NOTES', draft: false, prerelease: false }]));
+  const h = await mount(http([{ ...githubRelease('2.0.1'), body: 'PUBLIC NOTES' }]));
   await h.check(); expect(screen.getAllByText('发现新版本：v2.0.1').length).toBeGreaterThan(0);
   expect(screen.getByText('PUBLIC NOTES')).toBeInTheDocument();
 });
@@ -118,7 +122,7 @@ it('shows a limited result when only the mirror can be checked', async () => {
 });
 
 it('opens the recommended and matching alternative release pages through Main', async () => {
-  const h = await mount(http([{ tag_name: 'v2.0.1', body: 'Official notes',
+  const h = await mount(http([{ ...githubRelease('2.0.1'), body: 'Official notes',
     html_url: 'https://example.invalid/' }]), mirrorRelease('2.0.1'), 'CN');
   await h.check();
   expect(screen.getByText(/推荐从 (腾讯源|Tencent Mirror) 下载/)).toBeInTheDocument();
@@ -129,4 +133,7 @@ it('opens the recommended and matching alternative release pages through Main', 
     ['https://cnb.cool/redactera/mirror/-/releases/tag/v2.0.1'],
     ['https://github.com/WaterGauge/redactera/releases/tag/v2.0.1'],
   ]);
+  h.openExternal.mockRejectedValueOnce(new Error('blocked'));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '前往下载' })); });
+  expect(screen.getByText('下载页面：https://cnb.cool/redactera/mirror/-/releases')).toBeInTheDocument();
 });

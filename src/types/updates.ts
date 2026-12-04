@@ -27,8 +27,6 @@ interface UpdateInfo {
   latestVersion: string;
   releaseNotes?: string;
   publishedAt?: string;
-  url?: string;
-  prerelease?: boolean;
   download?: UpdateDownload;
   alternativeDownload?: UpdateDownload;
   unavailableSources?: UpdateSource[];
