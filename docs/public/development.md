@@ -20,7 +20,7 @@ npm run make
 
 Windows 可以在安装 Node 依赖后运行 `node scripts/prepare-windows-ocr.cjs`，将输出的可执行文件路径设为 `PDF_TESSERACT_PATH`。脚本按 [Windows OCR 锁清单](../../scripts/windows-ocr-lock.json) 校验上游归档和提取文件的 SHA256。冻结时，Tesseract 及其依赖（含 OpenSSL）保存在独立的 `tesseract` 子目录，Python 使用自身原生归档中的 OpenSSL。
 
-Windows 11 x64 的 `npm run make` 使用 WiX 构建完整离线 Setup。使用 Visual Studio 2026（18.x）或 2022（17.x）的 Build Tools，选用实例需含 MSVC v143（v14.44）x86/x64 和 Windows 11 SDK 10.0.26100.0。.NET SDK 10.0.404 运行 WiX 构建，WPF 向导在目标系统使用 .NET Framework 4.8。首次构建获取 [锁定的 WiX、VC++ 输入](../../scripts/windows-installer/wix/toolchain.json)，后续复用 `.project-state/windows-installer/inputs/wix` 的校验过的文件。Setup 位于 `out/make/wix/x64`，可用 `npm run check:windows-release` 核对共同应用与 Setup 回执。
+Windows 11 x64 的 `npm run make` 使用 WiX 构建完整离线 Setup。准备含 MSVC v143（14.44）x86/x64 和 Windows SDK 10.0.26100.0 的 Visual Studio 工具链，并提供 [上游锁](../../scripts/release-upstream.json) 指定的三个原版 x64 VC++ DLL。构建从现有授权工具链的再分发目录逐件核对 SHA-256。[锁定的 WiX 包](../../scripts/windows-installer/wix/toolchain.json) 使用 `.project-state/windows-installer/inputs/wix` 缓存。.NET SDK 10.0.404 运行 WiX，目标系统的 WPF 向导使用 .NET Framework 4.8。Setup 位于 `out/make/wix/x64`，可用 `npm run check:windows-release` 复核。
 
 Windows可通过WSL调度原生node.exe和python.exe；先运行python3 scripts/windows-wsl-audit.py做只读环境核验。该脚本只确认环境，不证明Windows桌面GUI已通过。副本应放Windows文件系统的独立目录，传给exe的路径先转换并核对；Linux或WSLg应用结果不算Windows原生验证。
 
@@ -30,7 +30,7 @@ Windows可通过WSL调度原生node.exe和python.exe；先运行python3 scripts/
 
 需要准备版本时，运行 `npm run set-version -- 2.1.1-rc.1`。命令调用 npm 同步项目与锁文件，保留手工创建标签的发行流程。命令中断后，先用 `git diff -- package.json package-lock.json` 核对两份文件，再重新运行版本设置。用 `node scripts/release-version.cjs refs/tags/v2.1.1-rc.1` 核对版本一致性。正式分发按[版本与发布](../releases.md)执行。
 
-Windows 原生后端使用系统的 Microsoft Visual C++ x64 运行库。如需安装，请使用 [Microsoft 提供的 x64 发行包](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
+Windows 冻结后端使用随包的 Microsoft Visual C++ x64 运行库。直接运行开发用 Python 解释器时，按所用解释器的要求准备系统运行库。
 
 ## 图标资源
 
@@ -50,7 +50,7 @@ Node 构建脚本复用 Python 的后端源码清单。清单对 `python-backend
 
 原生 Windows x64 可先运行 `npm run package` 生成普通应用，再运行 `npm run make -- --from-package` 复用该应用目录制作 WiX 离线安装器。默认 `npm run make` 依次制备普通应用和安装器。构建在 `.project-state/application-payload/` 按 buildId 保存共同应用回执，记录目录、文件大小和 SHA-256，以及应用、后端和许可身份。正式发行同时绑定固定源码提交。生成安装器和复查时使用同一普通应用、回执及源码提交。
 
-WiX 安装器构建后会重新提取 Setup.exe 中的 MSI 和 Microsoft Visual C++ 安装包，逐一核对摘要并写入成品回执。实际安装、升级及卸载范围通过 Windows 11 x64 实机核验。
+WiX 构建后重新提取 Setup.exe，核对其中唯一的应用 MSI 并将摘要写入成品回执。冻结后端构建单独核对归档中的三个运行库 DLL。实际安装、升级及卸载范围通过 Windows 11 x64 实机核验。
 
 
 ## 发行渠道与更新基础
@@ -59,4 +59,4 @@ WiX 安装器构建后会重新提取 Setup.exe 中的 MSI 和 Microsoft Visual 
 
 桌面版继续使用原有应用身份、用户数据和系统加密凭据。当前未启用商店版：检测到 MSIX 或 MAS 包上下文时拒绝启动桌面业务，不得将其路由到旧版配置、会话清理或 GitHub 更新。未来商店版本需要先完成原生包身份与获批发行身份的匹配，核验 LocalState 实际位置、所有权及重解析点，再在 Electron ready 前配置独立数据路径。仅有包类型标志或字符串路径不能证明身份与隔离。
 
-桌面版检查 GitHub Releases，并由用户打开下载页手动安装。可信更新在后续版本接入，经签名验证的目标需匹配平台、架构和渠道，再按许可和实际成品验收。
+桌面版检查 GitHub 和腾讯源的正式发行，由用户打开下载页手动安装。可信更新在后续版本接入，经签名验证的目标需匹配平台、架构和渠道，再按许可和实际成品验收。

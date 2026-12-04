@@ -10,8 +10,8 @@ A copy of the license is in WiX-7.0.1-LICENSE.txt.
 
 Microsoft Visual C++ v14 Runtime (x64)
 Copyright (c) Microsoft Corporation.
-Standard Setup includes the original Microsoft redistributable 14.52.37029.0.
-Application-local builds include unmodified runtime DLLs in the Windows backend.
-The Python license archive records the application-local runtime files.
+The Windows backend includes three unmodified application-local runtime DLLs.
+The Python license archive records their version and file names.
 Microsoft supplies these components under its own license terms.
-https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
+https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution
+https://visualstudio.microsoft.com/license-terms/vs2026-ga-visualcpp-v14-redist-runtime/

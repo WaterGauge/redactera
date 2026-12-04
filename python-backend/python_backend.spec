@@ -57,11 +57,11 @@ a = Analysis(
 # Check the actual collected Python sources, not only the input hash.
 verify_analysis_toc(source_directory.parent, [*a.pure, *a.scripts])
 if sys.platform == "win32":
-    # Use the pinned application-local inputs when building that candidate.
+    # Use the pinned application-local inputs.
     # Analysis can otherwise pick up the build machine's system copies.
     microsoft_runtime = build_input['windowsVcRuntime']
     a.binaries = [entry for entry in a.binaries if Path(entry[0]).name.casefold() not in microsoft_runtime]
-    a.binaries.extend((name, source, 'BINARY') for name, source in microsoft_runtime.items() if source)
+    a.binaries.extend((name, source, 'BINARY') for name, source in microsoft_runtime.items())
     # The separate OCR executable has its own verified DLL closure. Add it after
     # Analysis so PyInstaller does not also copy its dependencies into the Python root.
     a.datas.extend((str(Path('tesseract') / Path(item).name), item, 'DATA') for item in resources['binaries'])

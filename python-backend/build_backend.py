@@ -119,7 +119,8 @@ def write_python_notices(run: Path, project_license: Path, openssl_license: Path
             archive.writestr("OpenSSL/LICENSE.txt", openssl_license.read_bytes())
         if windows_runtime is not None:
             archive.writestr("Microsoft-Visual-Cpp-Runtime/NOTICE.txt",
-                             "Microsoft Visual C++ runtime, copyright Microsoft Corporation.\n"
+                             f"Microsoft Visual C++ x64 runtime {windows_runtime['version']}.\n"
+                             "Copyright Microsoft Corporation. The original DLLs are shipped with the application.\n"
                              + "\n".join(windows_runtime["dlls"]) + "\n\n"
                              + windows_runtime["redistributionUrl"] + "\n" + windows_runtime["runtimeTermsUrl"] + "\n")
         for distribution in importlib.metadata.distributions():
@@ -188,13 +189,13 @@ def build(release_source_audited: bool = False) -> None:
     identity = source_contract()
     resources = ocr_resources()
     runtime_lock = upstream["windowsVcRuntime"]
-    vc_runtime = windows_vc_runtime(runtime_lock) if sys.platform == "win32" and os.environ.get("PDF_APP_LOCAL_VC") == "1" else {}
+    vc_runtime = windows_vc_runtime(runtime_lock) if sys.platform == "win32" else {}
     base = root / ".project-state/backend-builds"
     base.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="run-", dir=base))
     inputs = run / "backend-build.json"
     inputs.write_text(json.dumps({"contract": identity, "resources": resources,
-                                  "windowsVcRuntime": {name: vc_runtime.get(name) for name in runtime_lock["dlls"]}},
+                                  "windowsVcRuntime": vc_runtime},
                                  indent=2), encoding="utf-8")
     environment = dict(os.environ, PDF_BACKEND_BUILD_INPUT=str(inputs))
     if sys.platform == "win32":

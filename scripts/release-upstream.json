@@ -2,6 +2,7 @@
   "pymupdfVersion": "1.28.2",
   "mupdfVersion": "1.28.2",
   "windowsVcRuntime": {
+    "version": "14.52.37029",
     "redistDirectory": "VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC145.CRT",
     "redistributionUrl": "https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution",
     "runtimeTermsUrl": "https://visualstudio.microsoft.com/license-terms/vs2026-ga-visualcpp-v14-redist-runtime/",

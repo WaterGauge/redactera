@@ -17,7 +17,7 @@
 5. 本机与托管流程共用 `scripts/prepare-release-assets.cjs`，从当期双语更新日志生成正文。GitHub 草稿上传两端安装包、完整对应源码归档及 `SHA256SUMS.txt`，共四项。维护者核对实际内容后批准发布。
 6. 从 Release 重新下载附件，核对 SHA256、实际打开和显示版本。按此次变更范围复查处理、升级和更新检查。
 
-从 2.1 起，Windows 11 x64 提供一个完整离线 Setup。WiX Burn 随包提供应用 MSI 与微软 VC++ x64 可再发行组件，支持按用户和全机安装。构建核对共同应用包及实际嵌入的两个安装组件，按 Setup 的 SHA-256 保存回执。项目源码归档包含安装器源码和构建输入锁。 [Windows 安装器构建](../scripts/windows-installer/wix/README.md)
+Windows 11 x64 的 WiX 离线 Setup 包含应用 MSI，支持按用户和全机安装。从 2.1.2 起，锁定的微软 VC++ x64 DLL 随应用部署。构建核对实际冻结库、共同应用包以及 Setup 中的 MSI，并按 Setup 的 SHA-256 保存回执。项目源码归档包含安装器源码和构建输入锁。 [Windows 安装器构建](../scripts/windows-installer/wix/README.md)
 
 `develop` 上的版本和构建配置变更会构建两端候选并上传到该次 CI 的产物。版本标签触发双端验证。正式版本验证通过后，默认由工作流准备 GitHub Release 草稿。采用已验收的本地发行附件时，维护者在推送正式标签前设置 `REDACTERA_RELEASE_ASSET_SOURCE=local`，再用同一套已验收附件准备草稿。
 

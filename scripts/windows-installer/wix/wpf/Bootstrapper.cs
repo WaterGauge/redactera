@@ -511,7 +511,6 @@ namespace Redactera.Setup
         {
             refreshPage = ShowActions;
             bool machine = registered && InstalledScope() == BundleScope.PerMachine;
-            bool repairRuntime = (registered || command.Action == LaunchAction.Repair) && NeedsRuntime();
             switch (command.Action)
             {
                 case LaunchAction.Help:
@@ -527,14 +526,14 @@ namespace Redactera.Setup
                     AddButton(L("卸载", "Uninstall"), delegate { Begin(LaunchAction.Uninstall); }, elevate: machine);
                     break;
                 case LaunchAction.Repair:
-                    ShowPage("Options", L("修复页隐", "Repair Redactera"), repairRuntime ? RuntimeNotice() : "");
-                    AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine || repairRuntime);
+                    ShowPage("Options", L("修复页隐", "Repair Redactera"), "");
+                    AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine);
                     break;
                 default:
                     if (registered)
                     {
                         ShowPage("Options", L("维护页隐", "Maintain Redactera"), L("卸载会保留您的设置和凭据。", "Uninstalling keeps your settings and credentials."));
-                        AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine || repairRuntime);
+                        AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine);
                         AddButton(L("卸载", "Uninstall"), delegate { Begin(LaunchAction.Uninstall); }, elevate: machine);
                     }
                     else
@@ -619,25 +618,20 @@ namespace Redactera.Setup
 
         private string KeepLocationNotice() { return L("保留现有安装位置。", "Setup will keep the current install folder."); }
         private bool MayCreateDesktopShortcut() { return !registered && relatedScope == BundleScope.Default && migration == null; }
-        private bool NeedsRuntime() { return Engine.GetVariableNumeric("AppLocalVcRuntime") == 0 &&
-            !Engine.EvaluateCondition(Engine.GetVariableString("VcReadyCondition")); }
-        private string RuntimeNotice() { return L("需要安装 Microsoft Visual C++ 运行库。", "The Microsoft Visual C++ runtime needs to be installed."); }
 
         private void ShowReview()
         {
             refreshPage = ShowReview;
             bool keepLocation = relatedScope != BundleScope.Default;
             bool allUsers = (keepLocation ? relatedScope : SelectedScope()) == BundleScope.PerMachine;
-            bool needsRuntime = NeedsRuntime();
             var summary = (allUsers ? L("为所有用户安装", "Install for all users") : L("仅为我安装", "Install just for me"))
                 + Environment.NewLine + (keepLocation ? KeepLocationNotice() : locationPath.Text);
             if (MayCreateDesktopShortcut() && desktopShortcut.IsChecked == true)
                 summary += Environment.NewLine + L("创建桌面快捷方式", "Create a desktop shortcut");
-            if (needsRuntime) summary += Environment.NewLine + Environment.NewLine + RuntimeNotice();
             ShowPage("Review", L("确认安装", "Ready to install"), summary);
             AddButton(L("上一步", "Back"), ShowOptions);
             AddButton(L("取消", "Cancel"), RequestCancel);
-            AddButton(L("安装", "Install"), delegate { Begin(LaunchAction.Install); }, true, allUsers || needsRuntime);
+            AddButton(L("安装", "Install"), delegate { Begin(LaunchAction.Install); }, true, allUsers);
         }
 
         private async void Begin(LaunchAction action)
@@ -778,14 +772,11 @@ namespace Redactera.Setup
         protected override void OnExecutePackageBegin(ExecutePackageBeginEventArgs args)
         {
             if (cancelRequested) args.Cancel = true;
-            var package = args.PackageId;
             var execute = args.ShouldExecute;
             Dispatch(delegate
             {
                 if (window == null || cancelRequested) return;
-                SetStatus(!execute ? L("正在撤销更改……", "Rolling back changes…") :
-                    package == "VcRedistX64" ? L("正在安装 Microsoft Visual C++ 运行库……", "Installing the Microsoft Visual C++ runtime…")
-                        : OperationProgress());
+                SetStatus(execute ? OperationProgress() : L("正在撤销更改……", "Rolling back changes…"));
             });
         }
 

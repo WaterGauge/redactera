@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-05
+
 ### 简体中文
 
 #### 新增
@@ -10,10 +12,15 @@
 - 检查更新同时查询 GitHub 源和腾讯源。两源提供同一版本时，按系统地区推荐手动下载入口。
 - 检查更新仅显示正式稳定版。隐私说明新增腾讯源的网络访问说明，升级后需重新知悉确认。
 
+#### 变更
+
+- Windows 离线安装改为随应用部署 VC++ 运行库，省去单独安装系统运行库的步骤。
+
 #### 修复
 
 - Windows 安装向导正常显示离线使用条款和隐私说明的标题、列表和表格。
 - 检查更新后，新版本说明按 Markdown 排版，长链接和文本在设置窗口内折行。
+- 两个来源的版本不一致时，以 GitHub 成功核对的正式版本为准。GitHub 无法访问时仍可从腾讯源检查更新。
 
 ### English
 
@@ -23,10 +30,15 @@
 - Update checks use GitHub and the Tencent Mirror. When both offer the same version, your system region determines the recommended download page.
 - Update checks show stable releases only. The Privacy Notice now describes access to the Tencent Mirror and requires renewed acknowledgement after upgrading.
 
+#### Changed
+
+- Windows Setup deploys the Visual C++ runtime with the app, removing the separate system-wide runtime installation step.
+
 #### Fixed
 
 - Windows Setup formats headings, lists, and tables in the offline Terms of Use and Privacy Notice.
 - New release notes use Markdown formatting after an update check. Long links and text wrap inside Settings.
+- If the sources disagree, a successful GitHub check determines which stable update is offered. The Tencent Mirror remains available when GitHub is unreachable.
 
 ## [2.1.1] - 2026-12-03
 
