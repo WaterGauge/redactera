@@ -182,9 +182,9 @@ def build(release_source_audited: bool = False) -> None:
         # Standalone backend builds have no enclosing application source audit.
         release_commit = os.environ.get("PDF_RELEASE_SOURCE_COMMIT", "HEAD")
         names = [*backend_files(root), "scripts/release-upstream.json", "package.json"]
-        inputs = {name: sha256(root / name) for name in names}
+        source_inputs = {name: sha256(root / name) for name in names}
         subprocess.run([sys.executable, str(root / "scripts/verify-release-source.py"), str(root), release_commit],
-                       input=json.dumps(inputs), text=True, check=True, timeout=120)
+                       input=json.dumps(source_inputs), text=True, check=True, timeout=120)
     identity = source_contract()
     resources = ocr_resources()
     runtime_lock = upstream["windowsVcRuntime"]
