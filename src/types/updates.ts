@@ -30,6 +30,7 @@ interface UpdateInfo {
   download?: UpdateDownload;
   alternativeDownload?: UpdateDownload;
   unavailableSources?: UpdateSource[];
+  mirrorOutOfSync?: true;
 }
 
 interface UpdateError {

@@ -153,6 +153,29 @@ describe('GitHub and Tencent Mirror update checks', () => {
     const result = await h.check();
     expect(result).toMatchObject({ latestVersion: '2.1.2', download: { source: 'github', tag: 'v2.1.2' } });
     expect(result).not.toHaveProperty('alternativeDownload');
+    expect(result).not.toHaveProperty('mirrorOutOfSync');
+  });
+
+  it('offers the remaining official release while the mirror still lists a withdrawn version', async () => {
+    const h = harness('CN');
+    h.fetcher.mockResolvedValueOnce(json([release('v2.1.3', false, true), release('v2.1.2')]));
+    h.mirror.mockResolvedValueOnce(json(mirrorRelease('v2.1.3')));
+    const result = await h.check();
+    expect(result).toMatchObject({
+      updateAvailable: true, latestVersion: '2.1.2', releaseNotes: 'v2.1.2', mirrorOutOfSync: true,
+      download: { source: 'github', tag: 'v2.1.2' },
+    });
+    expect(result).not.toHaveProperty('alternativeDownload');
+    expect(result).not.toHaveProperty('unavailableSources');
+  });
+
+  it('reports the mirror mismatch when GitHub has withdrawn the only update', async () => {
+    const h = harness('CN');
+    h.fetcher.mockResolvedValueOnce(json([release('v2.0.0')]));
+    h.mirror.mockResolvedValueOnce(json(mirrorRelease('v2.1.3')));
+    expect(await h.check()).toEqual({
+      updateAvailable: false, currentVersion: '2.0.0', latestVersion: '2.0.0', mirrorOutOfSync: true,
+    });
   });
 
   it('can offer a Tencent download when GitHub is unreachable', async () => {
@@ -163,6 +186,7 @@ describe('GitHub and Tencent Mirror update checks', () => {
     expect(result).toMatchObject({ latestVersion: '2.1.1', unavailableSources: ['github'],
       download: { source: 'tencent', tag: 'v2.1.1' } });
     expect(result).not.toHaveProperty('alternativeDownload');
+    expect(result).not.toHaveProperty('mirrorOutOfSync');
     expect(await h.open({ source: 'tencent', tag: 'v2.1.1' })).toMatchObject({ success: true });
     expect(h.openExternal).toHaveBeenCalledWith('https://cnb.cool/redactera/mirror/-/releases/tag/v2.1.1');
     expect(await h.open({ source: 'tencent', tag: '../phishing' })).toMatchObject({ success: false });

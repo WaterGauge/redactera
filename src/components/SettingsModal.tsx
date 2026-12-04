@@ -70,7 +70,9 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     withVersionPrefix(entry.version) === withVersionPrefix(versionInfo.currentVersion));
   const changelogHistory = versionInfo?.entries.filter(entry => entry !== currentChangelog).reverse() ?? [];
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [updateFeedback, setUpdateFeedback] = useState<{ message?: string; release?: UpdateCheckResult; manualDownload?: string }>({});
+  const [updateFeedback, setUpdateFeedback] = useState<{
+    message?: string; release?: UpdateCheckResult; manualDownload?: string; mirrorOutOfSync?: true;
+  }>({});
 
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
     const sequence = ++settingsReadSequence.current;
@@ -203,8 +205,8 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
       if (result.error) {
         setUpdateFeedback({ message: result.error.code === 'UPDATE_CHECK_RATE_LIMITED'
           ? '检查更新失败：GitHub 请求已达限制，请稍后重试或打开下载页面。' : failed });
-      } else if (result.updateAvailable) {
-        setUpdateFeedback({ release: result });
+      } else if (result.updateAvailable || result.mirrorOutOfSync) {
+        setUpdateFeedback({ release: result.updateAvailable ? result : undefined, mirrorOutOfSync: result.mirrorOutOfSync });
       } else if (result.unavailableSources?.length) {
         const unavailable = result.unavailableSources.map(source => sourceNames[source]).join('、');
         setUpdateFeedback({ message: `${unavailable}暂不可用。可访问的来源暂未发现更新。` });
@@ -405,6 +407,9 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
               </button>
             </div>
             {updateFeedback.message && <p role="status" className="form-help-text">{updateFeedback.message}</p>}
+            {updateFeedback.mirrorOutOfSync && <p role="status" className="form-help-text">
+              {sourceNames.tencent}与{sourceNames.github}的版本暂不一致。{updateResult ? `已按${sourceNames.github}显示可用更新。` : `${sourceNames.github}暂未提供可用更新。`}
+            </p>}
             {updateResult && (
               <div className="update-result-card">
                 <div role="status" className="update-result-title">发现新版本：{withVersionPrefix(updateResult.latestVersion)}</div>

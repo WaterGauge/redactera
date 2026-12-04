@@ -342,18 +342,22 @@ function createDefaultUpdateService(dependencies: {
         const unavailableSources: UpdateSource[] = [];
         if (github.status === 'rejected') unavailableSources.push('github');
         if (tencent.status === 'rejected') unavailableSources.push('tencent');
-        const primary = dependencies.getRegion?.() === 'CN' ? tencent : github;
-        const backup = primary === github ? tencent : github;
-        const candidates = [primary, backup].flatMap(result =>
-          result.status === 'fulfilled' && result.value ? [result.value] : []);
-        candidates.sort((left, right) => compareVersions(right.download.tag, left.download.tag));
-        const [newest, alternative] = candidates;
-        const availability = unavailableSources.length ? { unavailableSources } : {};
+        const official = github.status === 'fulfilled' ? github.value : undefined;
+        const mirror = tencent.status === 'fulfilled' ? tencent.value : undefined;
+        const versionOrder = official && mirror ? compareVersions(mirror.download.tag, official.download.tag) : 0;
+        // A successful GitHub scan also confirms when a mirrored update is no longer on offer.
+        const mirrorOutOfSync = github.status === 'fulfilled' && mirror && (!official || versionOrder > 0);
+        const sameVersion = official && mirror && versionOrder === 0;
+        const preferMirror = sameVersion && dependencies.getRegion?.() === 'CN';
+        const newest = preferMirror ? mirror : official ?? (mirrorOutOfSync ? undefined : mirror);
+        const alternative = sameVersion ? (preferMirror ? official : mirror) : undefined;
+        const availability = {
+          ...(unavailableSources.length ? { unavailableSources } : {}),
+          ...(mirrorOutOfSync ? { mirrorOutOfSync: true as const } : {}),
+        };
         if (!newest) return { updateAvailable: false, currentVersion, latestVersion: currentVersion, ...availability };
 
-        const sameVersion = alternative && compareVersions(alternative.download.tag, newest.download.tag) === 0;
-        const githubNotes = sameVersion && github.status === 'fulfilled' ? github.value?.release : undefined;
-        const notes = githubNotes ?? newest.release;
+        const notes = official?.release ?? newest.release;
         return {
           updateAvailable: true,
           currentVersion,
@@ -361,7 +365,7 @@ function createDefaultUpdateService(dependencies: {
           releaseNotes: typeof notes.body === 'string' ? notes.body : '',
           publishedAt: typeof notes.published_at === 'string' ? notes.published_at : undefined,
           download: newest.download,
-          ...(sameVersion ? { alternativeDownload: alternative.download } : {}),
+          ...(alternative ? { alternativeDownload: alternative.download } : {}),
           ...availability,
         };
       } finally {

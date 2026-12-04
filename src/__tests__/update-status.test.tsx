@@ -121,6 +121,22 @@ it('shows a limited result when only the mirror can be checked', async () => {
   expect(screen.queryByText(/已是最新版本/)).not.toBeInTheDocument();
 });
 
+it.each(['2.0.1', '2.0.0'])('reports an ahead mirror when GitHub offers %s', async official => {
+  const h = await mount(http([githubRelease(official)]), mirrorRelease('2.0.2'), 'CN');
+  await h.check();
+  expect(screen.getByText(/版本暂不一致/)).toBeInTheDocument();
+  expect(screen.queryByText(/已是最新版本|发现新版本：v2\.0\.2/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /从 (腾讯源|Tencent Mirror) 下载/ })).not.toBeInTheDocument();
+  if (official === '2.0.0') {
+    expect(screen.getByText(/GitHub.*暂未提供可用更新/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '前往下载' })).not.toBeInTheDocument();
+  } else {
+    expect(screen.getByText('发现新版本：v2.0.1')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '前往下载' })); });
+    expect(h.openExternal).toHaveBeenCalledExactlyOnceWith('https://github.com/WaterGauge/redactera/releases/tag/v2.0.1');
+  }
+});
+
 it('opens the recommended and matching alternative release pages through Main', async () => {
   const h = await mount(http([{ ...githubRelease('2.0.1'), body: 'Official notes',
     html_url: 'https://example.invalid/' }]), mirrorRelease('2.0.1'), 'CN');
