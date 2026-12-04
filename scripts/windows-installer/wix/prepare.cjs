@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { version, packages, vcRedist } = require('./toolchain.json');
+const { version, packages } = require('./toolchain.json');
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -29,12 +29,11 @@ async function withToolchain(root, build) {
   const state = path.join(root, '.project-state', 'windows-installer');
   const cache = path.join(state, 'inputs', 'wix');
   fs.mkdirSync(cache, { recursive: true });
-  const archives = Promise.all(Object.entries(packages).map(async ([name, spec]) => {
+  const inputs = await Promise.all(Object.entries(packages).map(async ([name, spec]) => {
     const file = `${spec.id}.${version}.nupkg`;
     const url = `https://api.nuget.org/v3-flatcontainer/${spec.id}/${version}/${file}`;
     return [name, spec.directory, await cachedInput(cache, file, url, spec.sha256)];
   }));
-  const [inputs, redist] = await Promise.all([archives, cachedInput(cache, vcRedist.file, vcRedist.url, vcRedist.sha256)]);
   const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
   const tools = fs.mkdtempSync(path.join(state, 'wix-'));
   try {
@@ -50,7 +49,7 @@ async function withToolchain(root, build) {
         api = archive;
       }
     }
-    return await build(tools, redist, api);
+    return await build(tools, api);
   } finally {
     fs.rmSync(tools, { recursive: true, force: true });
   }

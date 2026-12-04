@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
@@ -36,6 +37,7 @@ namespace Redactera.Setup
         private StackPanel scopeOptions;
         private StackPanel locationOptions;
         private TextBox locationPath;
+        private CheckBox desktopShortcut;
         private Button language;
         private bool chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
         private Action refreshPage;
@@ -102,12 +104,13 @@ namespace Redactera.Setup
             scopeOptions = (StackPanel)window.FindName("ScopeOptions");
             locationOptions = (StackPanel)window.FindName("LocationOptions");
             locationPath = (TextBox)window.FindName("LocationPath");
+            desktopShortcut = (CheckBox)window.FindName("DesktopShortcut");
             language = (Button)window.FindName("Language");
             forAllUsers = (RadioButton)window.FindName("ForAllUsers");
             progress = (ProgressBar)window.FindName("Progress");
             ((Button)window.FindName("ProjectLicense")).Click += delegate { ViewNotice("GNU AGPL v3", "License"); };
-            ((Button)window.FindName("Terms")).Click += delegate { ViewNotice(L("使用条款", "Terms of Use"), L("Terms.zh-CN", "Terms.en")); };
-            ((Button)window.FindName("Privacy")).Click += delegate { ViewNotice(L("隐私说明", "Privacy Notice"), L("Privacy.zh-CN", "Privacy.en")); };
+            ((Button)window.FindName("Terms")).Click += delegate { ViewLegalDocument(L("使用条款", "Terms of Use"), L("Terms.zh-CN", "Terms.en")); };
+            ((Button)window.FindName("Privacy")).Click += delegate { ViewLegalDocument(L("隐私说明", "Privacy Notice"), L("Privacy.zh-CN", "Privacy.en")); };
             ((Button)window.FindName("ThirdParty")).Click += delegate { ViewNotice(L("第三方组件许可", "Third-party licenses"), "Notices", true); };
             ((Button)window.FindName("Browse")).Click += delegate { ChooseLocation(); };
             ((RadioButton)window.FindName("ForMe")).Checked += delegate { ResetLocation(); };
@@ -174,6 +177,7 @@ namespace Redactera.Setup
             ((TextBlock)window.FindName("LocationLabel")).Text = location;
             AutomationProperties.SetName(locationPath, location);
             ((Button)window.FindName("Browse")).Content = L("选择文件夹…", "Choose folder…");
+            desktopShortcut.Content = L("创建桌面快捷方式", "Create a desktop shortcut");
             AutomationProperties.SetName(progress, L("安装进度", "Setup progress"));
             if (stage == Stage.Detecting)
             {
@@ -212,6 +216,18 @@ namespace Redactera.Setup
             DwmSetWindowAttribute(new WindowInteropHelper((Window)sender).Handle, useImmersiveDarkMode, ref followTheme, sizeof(int));
         }
 
+        private void ViewLegalDocument(string title, string resource)
+        {
+            FlowDocument document;
+            using (var markup = Resource(resource)) document = (FlowDocument)XamlReader.Load(markup);
+            document.FontFamily = window.FontFamily;
+            document.Foreground = window.Foreground;
+            var reader = new FlowDocumentScrollViewer { Document = document, IsSelectionEnabled = true,
+                IsToolBarVisible = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            ViewDocument(title, new Border { BorderBrush = (Brush)window.FindResource("Line"),
+                BorderThickness = new Thickness(1), Child = reader }, false);
+        }
+
         private void ViewNotice(string title, string resource, bool thirdParty = false)
         {
             string text;
@@ -221,7 +237,13 @@ namespace Redactera.Setup
                     "Save the complete licenses as a ZIP file to read them before installing.\n\n") + text;
             var document = new TextBox { Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12),
-                Background = window.Background, Foreground = window.Foreground, Margin = new Thickness(0, 0, 0, 12) };
+                Background = window.Background, Foreground = window.Foreground };
+            ViewDocument(title, document, thirdParty);
+        }
+
+        private void ViewDocument(string title, FrameworkElement document, bool thirdParty)
+        {
+            document.Margin = new Thickness(0, 0, 0, 12);
             var content = new DockPanel { Margin = new Thickness(20) };
             var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
             var close = new Button { Content = L("关闭", "Close"), IsCancel = true, Style = (Style)window.FindResource(typeof(Button)) };
@@ -489,7 +511,6 @@ namespace Redactera.Setup
         {
             refreshPage = ShowActions;
             bool machine = registered && InstalledScope() == BundleScope.PerMachine;
-            bool repairRuntime = (registered || command.Action == LaunchAction.Repair) && NeedsRuntime();
             switch (command.Action)
             {
                 case LaunchAction.Help:
@@ -505,14 +526,14 @@ namespace Redactera.Setup
                     AddButton(L("卸载", "Uninstall"), delegate { Begin(LaunchAction.Uninstall); }, elevate: machine);
                     break;
                 case LaunchAction.Repair:
-                    ShowPage("Options", L("修复页隐", "Repair Redactera"), repairRuntime ? RuntimeNotice() : "");
-                    AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine || repairRuntime);
+                    ShowPage("Options", L("修复页隐", "Repair Redactera"), "");
+                    AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine);
                     break;
                 default:
                     if (registered)
                     {
                         ShowPage("Options", L("维护页隐", "Maintain Redactera"), L("卸载会保留您的设置和凭据。", "Uninstalling keeps your settings and credentials."));
-                        AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine || repairRuntime);
+                        AddButton(L("修复", "Repair"), delegate { Begin(LaunchAction.Repair); }, true, machine);
                         AddButton(L("卸载", "Uninstall"), delegate { Begin(LaunchAction.Uninstall); }, elevate: machine);
                     }
                     else
@@ -535,6 +556,7 @@ namespace Redactera.Setup
             licenseOptions.Visibility = Visibility.Collapsed;
             scopeOptions.Visibility = Visibility.Collapsed;
             locationOptions.Visibility = Visibility.Collapsed;
+            desktopShortcut.Visibility = Visibility.Collapsed;
             progress.Visibility = Visibility.Collapsed;
             actions.IsEnabled = true;
             actions.Children.Clear();
@@ -583,6 +605,7 @@ namespace Redactera.Setup
             bool keepLocation = relatedScope != BundleScope.Default;
             ShowPage("Options", L("安装选项", "Installation options"), keepLocation ? KeepLocationNotice() : "");
             if (!keepLocation) scopeOptions.Visibility = locationOptions.Visibility = Visibility.Visible;
+            if (MayCreateDesktopShortcut()) desktopShortcut.Visibility = Visibility.Visible;
             AddButton(L("上一步", "Back"), ShowLicense);
             AddButton(L("取消", "Cancel"), RequestCancel);
             AddButton(L("继续", "Continue"), delegate
@@ -594,22 +617,21 @@ namespace Redactera.Setup
         }
 
         private string KeepLocationNotice() { return L("保留现有安装位置。", "Setup will keep the current install folder."); }
-        private bool NeedsRuntime() { return !Engine.EvaluateCondition(Engine.GetVariableString("VcReadyCondition")); }
-        private string RuntimeNotice() { return L("需要安装 Microsoft Visual C++ 运行库。", "The Microsoft Visual C++ runtime needs to be installed."); }
+        private bool MayCreateDesktopShortcut() { return !registered && relatedScope == BundleScope.Default && migration == null; }
 
         private void ShowReview()
         {
             refreshPage = ShowReview;
             bool keepLocation = relatedScope != BundleScope.Default;
             bool allUsers = (keepLocation ? relatedScope : SelectedScope()) == BundleScope.PerMachine;
-            bool needsRuntime = NeedsRuntime();
             var summary = (allUsers ? L("为所有用户安装", "Install for all users") : L("仅为我安装", "Install just for me"))
                 + Environment.NewLine + (keepLocation ? KeepLocationNotice() : locationPath.Text);
-            if (needsRuntime) summary += Environment.NewLine + Environment.NewLine + RuntimeNotice();
+            if (MayCreateDesktopShortcut() && desktopShortcut.IsChecked == true)
+                summary += Environment.NewLine + L("创建桌面快捷方式", "Create a desktop shortcut");
             ShowPage("Review", L("确认安装", "Ready to install"), summary);
             AddButton(L("上一步", "Back"), ShowOptions);
             AddButton(L("取消", "Cancel"), RequestCancel);
-            AddButton(L("安装", "Install"), delegate { Begin(LaunchAction.Install); }, true, allUsers || needsRuntime);
+            AddButton(L("安装", "Install"), delegate { Begin(LaunchAction.Install); }, true, allUsers);
         }
 
         private async void Begin(LaunchAction action)
@@ -646,6 +668,22 @@ namespace Redactera.Setup
             try
             {
                 if (location != null) Engine.SetVariableString("CustomInstallFolder", location, false);
+                if (action == LaunchAction.Install && MayCreateDesktopShortcut())
+                {
+                    string requested = "0";
+                    if (command.Display == Display.Full) requested = desktopShortcut.IsChecked == true ? "1" : "0";
+                    else
+                    {
+                        foreach (var variable in command.ParseCommandLine().Variables)
+                            if (variable.Key == "DesktopShortcut") requested = variable.Value;
+                    }
+                    if (requested != "0" && requested != "1")
+                    {
+                        Finish(1639, L("DesktopShortcut 只能设为 0 或 1。", "DesktopShortcut must be 0 or 1."));
+                        return;
+                    }
+                    Engine.SetVariableNumeric("DesktopShortcut", requested == "1" ? 1 : 0);
+                }
                 if (migration != null && action == LaunchAction.Install)
                 {
                     SetStatus(L("正在准备升级……", "Preparing the upgrade…"));
@@ -734,14 +772,11 @@ namespace Redactera.Setup
         protected override void OnExecutePackageBegin(ExecutePackageBeginEventArgs args)
         {
             if (cancelRequested) args.Cancel = true;
-            var package = args.PackageId;
             var execute = args.ShouldExecute;
             Dispatch(delegate
             {
                 if (window == null || cancelRequested) return;
-                SetStatus(!execute ? L("正在撤销更改……", "Rolling back changes…") :
-                    package == "VcRedistX64" ? L("正在安装 Microsoft Visual C++ 运行库……", "Installing the Microsoft Visual C++ runtime…")
-                        : OperationProgress());
+                SetStatus(execute ? OperationProgress() : L("正在撤销更改……", "Rolling back changes…"));
             });
         }
 

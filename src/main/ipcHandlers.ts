@@ -11,7 +11,8 @@ import type { PythonProcessManager } from './pythonProcessManager';
 import { diagnosticErrorKind } from './diagnostics';
 import { createDroppedPdfImporter, PdfImportLimitError } from './fileImport';
 import { BAIDU_OCR_ORIGIN, cloudOcrRecipient } from '../types/settings';
-import { RELEASES_PAGE_URL, RELEASES_REPOSITORY, type ChangelogEntry, type UpdateCheckResult, type VersionInfo } from '../types/updates';
+import { RELEASES_PAGE_URL, RELEASES_REPOSITORY, TENCENT_LATEST_RELEASE_URL, TENCENT_RELEASES_PAGE_URL,
+  type ChangelogEntry, type UpdateCheckResult, type UpdateDownload, type UpdateSource, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 
 const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${RELEASES_REPOSITORY}/releases`;
@@ -68,20 +69,19 @@ interface ReleaseRecord {
   tag_name?: string;
   name?: string;
   body?: unknown;
-  html_url?: unknown;
   published_at?: unknown;
   prerelease?: boolean;
   draft?: boolean;
+  assets?: unknown;
 }
 
 interface UpdateService {
   getChangelog(currentVersion: string): ChangelogEntry[];
   checkForUpdates(options: {
     currentVersion: string;
-    includePrerelease: boolean;
     timeoutMs: number;
   }): Promise<UpdateCheckResult>;
-  openReleasePage(): Promise<{ success: boolean }>;
+  openReleasePage(download?: UpdateDownload): Promise<{ success: boolean }>;
 }
 
 interface CoreIpcDependencies {
@@ -107,6 +107,7 @@ interface UpdateIpcDependencies {
   app: Pick<App, 'getVersion'>;
   shell: Pick<Shell, 'openExternal'>;
   updateAuthority: UpdateAuthority;
+  getUpdateRegion?: () => string;
   updateService?: UpdateService;
 }
 
@@ -208,120 +209,176 @@ function getChangelogForVersion(currentVersion: string): ChangelogEntry[] {
     .sort((left, right) => compareVersions(left.version, right.version));
 }
 
+interface UpdateCandidate {
+  download: UpdateDownload;
+  release: ReleaseRecord;
+}
+
+function downloadPage({ source, tag }: UpdateDownload): string {
+  const releases = source === 'tencent' ? TENCENT_RELEASES_PAGE_URL : RELEASES_PAGE_URL;
+  return `${releases}/tag/${encodeURIComponent(tag)}`;
+}
+
 function createDefaultUpdateService(dependencies: {
   shell: Pick<Shell, 'openExternal'>;
   fetchImpl?: typeof fetch;
+  getRegion?: () => string;
 }): UpdateService {
   const fetchImpl = dependencies.fetchImpl ?? fetch;
   let limitedUntil = 0;
   let checking = false;
   const rateLimited = () => new UpdateQueryError('UPDATE_CHECK_RATE_LIMITED', 'GitHub Releases API rate limited');
 
-  return {
-    getChangelog(currentVersion: string): ChangelogEntry[] {
-      return getChangelogForVersion(currentVersion);
-    },
+  const checkGitHub = async (currentVersion: string, signal: AbortSignal) => {
+    if (Date.now() < limitedUntil) throw rateLimited();
+    const current = parseVersion(currentVersion);
+    let newest: UpdateCandidate | undefined;
+    for (let page = 1; page <= UPDATE_MAX_PAGES; page++) {
+      signal.throwIfAborted();
+      const response = await fetchImpl(releasePageUrl(page), {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'PDF-Desensitization',
+        },
+        signal,
+        redirect: 'error',
+      });
+      signal.throwIfAborted();
+      const exhausted = response.headers?.get('x-ratelimit-remaining') === '0';
+      if (!response.ok) {
+        let limited = response.status === 429 || (response.status === 403 &&
+          (exhausted || Boolean(response.headers?.get('retry-after'))));
+        if (response.status === 403 && !limited) {
+          try {
+            const errorData: unknown = await response.json();
+            limited = isRecord(errorData) && typeof errorData.message === 'string' && /rate limit/i.test(errorData.message);
+          } catch { /* An unreadable error body remains an HTTP failure. */ }
+          signal.throwIfAborted();
+        }
+        if (limited) {
+          limitedUntil = rateLimitUntil(response, Date.now());
+          throw rateLimited();
+        }
+        throw new Error(`GitHub Releases API returned ${response.status}`);
+      }
+      if (exhausted) limitedUntil = rateLimitUntil(response, Date.now());
+      const data: unknown = await response.json();
+      signal.throwIfAborted();
+      if (!Array.isArray(data) || data.length > UPDATE_PAGE_SIZE || data.some(release => {
+        if (!isRecord(release)) return true;
+        const version = release.tag_name ?? release.name;
+        return typeof version !== 'string' || !version.trim() ||
+          (release.draft !== undefined && typeof release.draft !== 'boolean') ||
+          (release.prerelease !== undefined && typeof release.prerelease !== 'boolean');
+      })) {
+        throw new Error('GitHub Releases API returned invalid release data');
+      }
+      for (const release of data as ReleaseRecord[]) {
+        if (release.draft || release.prerelease) continue;
+        const version = release.tag_name ?? release.name ?? '';
+        const parsed = parseVersion(version);
+        if (!parsed || parsed.prerelease.length || (current && compareVersions(version, current.raw) <= 0)) continue;
+        const installer = `Redactera-${parsed.raw}-${process.platform === 'win32' ? 'Setup.exe' : 'arm64.dmg'}`;
+        if (!Array.isArray(release.assets) || !release.assets.some(asset => isRecord(asset) &&
+          asset.name === installer && asset.state === 'uploaded' && typeof asset.size === 'number' && asset.size > 0)) continue;
+        if (!newest || compareVersions(version, newest.download.tag) > 0) {
+          newest = { download: { source: 'github', tag: version.trim() }, release };
+        }
+      }
+      if (!hasNextReleasePage(response.headers?.get('link') ?? null, page)) break;
+      if (exhausted) throw rateLimited();
+      if (page === UPDATE_MAX_PAGES) throw new Error('GitHub Releases API pagination limit reached');
+    }
+    return newest;
+  };
 
-    async checkForUpdates({
-      currentVersion,
-      includePrerelease,
-      timeoutMs,
-    }: {
-      currentVersion: string;
-      includePrerelease: boolean;
-      timeoutMs: number;
-    }): Promise<UpdateCheckResult> {
-      if (Date.now() < limitedUntil) throw rateLimited();
+  const checkTencent = async (currentVersion: string, signal: AbortSignal): Promise<UpdateCandidate | undefined> => {
+    const response = await fetchImpl(TENCENT_LATEST_RELEASE_URL, {
+      headers: { Accept: 'application/json' },
+      redirect: 'error',
+      signal,
+    });
+    signal.throwIfAborted();
+    if (response.status === 404) return undefined;
+    if (!response.ok) throw new Error(`Tencent Mirror returned ${response.status}`);
+    const data: unknown = await response.json();
+    signal.throwIfAborted();
+    if (!isRecord(data) || typeof data.tag_name !== 'string' || data.draft !== false ||
+        data.prerelease !== false || data.is_latest !== true || !Array.isArray(data.assets)) {
+      throw new Error('Tencent Mirror returned invalid release data');
+    }
+    const tag = data.tag_name;
+    const version = parseVersion(tag);
+    if (!version || tag !== `v${version.major}.${version.minor}.${version.patch}`) {
+      throw new Error('Tencent Mirror returned an invalid stable tag');
+    }
+    const fileVersion = version.raw;
+    const expected = new Set([
+      `Redactera-${fileVersion}-Setup.exe`, `Redactera-${fileVersion}-arm64.dmg`,
+      `Redactera-${fileVersion}-source.tar.gz`, 'SHA256SUMS.txt',
+    ]);
+    if (data.assets.length !== expected.size || data.assets.some(asset => !isRecord(asset) ||
+        typeof asset.name !== 'string' || typeof asset.size !== 'number' || asset.size <= 0 ||
+        !expected.delete(asset.name))) {
+      throw new Error('Tencent Mirror has incomplete release files');
+    }
+    if (compareVersions(tag, currentVersion) <= 0) return undefined;
+    return { download: { source: 'tencent', tag }, release: data };
+  };
+
+  return {
+    getChangelog: getChangelogForVersion,
+    async checkForUpdates({ currentVersion, timeoutMs }): Promise<UpdateCheckResult> {
       if (checking) throw new UpdateQueryError('UPDATE_CHECK_BUSY', 'Update check already running');
       checking = true;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
       try {
-        const current = parseVersion(currentVersion);
-        let newest: { version: string; release: ReleaseRecord; parsed: ParsedVersion } | undefined;
-        for (let page = 1; page <= UPDATE_MAX_PAGES; page++) {
-          controller.signal.throwIfAborted();
-          const response = await fetchImpl(releasePageUrl(page), {
-            headers: {
-              Accept: 'application/vnd.github+json',
-              'User-Agent': 'PDF-Desensitization',
-            },
-            signal: controller.signal,
-            redirect: 'error',
-          });
-          controller.signal.throwIfAborted();
-          const exhausted = response.headers?.get('x-ratelimit-remaining') === '0';
-          if (!response.ok) {
-            let limited = response.status === 429 || (response.status === 403 &&
-              (exhausted || Boolean(response.headers?.get('retry-after'))));
-            if (response.status === 403 && !limited) {
-              try {
-                const errorData: unknown = await response.json();
-                limited = isRecord(errorData) && typeof errorData.message === 'string' && /rate limit/i.test(errorData.message);
-              } catch { /* An unreadable error body remains an HTTP failure. */ }
-              controller.signal.throwIfAborted();
-            }
-            if (limited) {
-              limitedUntil = rateLimitUntil(response, Date.now());
-              throw rateLimited();
-            }
-            throw new Error(`GitHub Releases API returned ${response.status}`);
-          }
-          if (exhausted) limitedUntil = rateLimitUntil(response, Date.now());
-          const data: unknown = await response.json();
-          controller.signal.throwIfAborted();
-          if (!Array.isArray(data) || data.length > UPDATE_PAGE_SIZE || data.some(release => {
-            if (!isRecord(release)) return true;
-            const version = release.tag_name ?? release.name;
-            return typeof version !== 'string' || !version.trim() ||
-              (release.draft !== undefined && typeof release.draft !== 'boolean') ||
-              (release.prerelease !== undefined && typeof release.prerelease !== 'boolean');
-          })) {
-            throw new Error('GitHub Releases API returned invalid release data');
-          }
-          for (const release of data as ReleaseRecord[]) {
-            if (release.draft) continue;
-            const version = release.tag_name ?? release.name ?? '';
-            const parsed = parseVersion(version);
-            if (!parsed || (!includePrerelease && (release.prerelease || parsed.prerelease.length)) ||
-                (current && compareVersions(version, current.raw) <= 0)) continue;
-            if (!newest || compareVersions(version, newest.version) > 0) newest = { version, release, parsed };
-          }
-          if (!hasNextReleasePage(response.headers?.get('link') ?? null, page)) break;
-          if (exhausted) throw rateLimited();
-          if (page === UPDATE_MAX_PAGES) throw new Error('GitHub Releases API pagination limit reached');
-        }
-        if (!newest) {
-          return {
-            updateAvailable: false,
-            currentVersion,
-            latestVersion: currentVersion,
-          };
-        }
+        const [github, tencent] = await Promise.allSettled([
+          checkGitHub(currentVersion, controller.signal),
+          checkTencent(currentVersion, controller.signal),
+        ]);
+        if (github.status === 'rejected' && tencent.status === 'rejected') throw github.reason;
+        const unavailableSources: UpdateSource[] = [];
+        if (github.status === 'rejected') unavailableSources.push('github');
+        if (tencent.status === 'rejected') unavailableSources.push('tencent');
+        const official = github.status === 'fulfilled' ? github.value : undefined;
+        const mirror = tencent.status === 'fulfilled' ? tencent.value : undefined;
+        const versionOrder = official && mirror ? compareVersions(mirror.download.tag, official.download.tag) : 0;
+        // A successful GitHub scan also confirms when a mirrored update is no longer on offer.
+        const mirrorOutOfSync = github.status === 'fulfilled' && mirror && (!official || versionOrder > 0);
+        const sameVersion = official && mirror && versionOrder === 0;
+        const preferMirror = sameVersion && dependencies.getRegion?.() === 'CN';
+        const newest = preferMirror ? mirror : official ?? (mirrorOutOfSync ? undefined : mirror);
+        const alternative = sameVersion ? (preferMirror ? official : mirror) : undefined;
+        const availability = {
+          ...(unavailableSources.length ? { unavailableSources } : {}),
+          ...(mirrorOutOfSync ? { mirrorOutOfSync: true as const } : {}),
+        };
+        if (!newest) return { updateAvailable: false, currentVersion, latestVersion: currentVersion, ...availability };
 
+        const notes = official?.release ?? newest.release;
         return {
           updateAvailable: true,
           currentVersion,
-          latestVersion: normalizeVersion(newest.version),
-          releaseNotes: typeof newest.release.body === 'string' ? newest.release.body : '',
-          publishedAt: typeof newest.release.published_at === 'string' ? newest.release.published_at : undefined,
-          url: typeof newest.release.html_url === 'string' ? newest.release.html_url : undefined,
-          prerelease: Boolean(newest.release.prerelease || newest.parsed.prerelease.length),
+          latestVersion: normalizeVersion(newest.download.tag),
+          releaseNotes: typeof notes.body === 'string' ? notes.body : '',
+          publishedAt: typeof notes.published_at === 'string' ? notes.published_at : undefined,
+          download: newest.download,
+          ...(alternative ? { alternativeDownload: alternative.download } : {}),
+          ...availability,
         };
       } finally {
         clearTimeout(timeoutId);
         checking = false;
       }
     },
-
-    async openReleasePage(): Promise<{ success: boolean }> {
-      await dependencies.shell.openExternal(RELEASES_PAGE_URL);
+    async openReleasePage(download) {
+      await dependencies.shell.openExternal(download ? downloadPage(download) : RELEASES_PAGE_URL);
       return { success: true };
     },
   };
 }
-
 
 type PdfAction = 'upload' | 'desensitize' | 'export';
 
@@ -665,7 +722,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     app,
     shell,
     updateAuthority,
-    updateService = createDefaultUpdateService({ shell }),
+    updateService = createDefaultUpdateService({ shell, getRegion: dependencies.getUpdateRegion }),
   } = dependencies;
 
   const currentVersion = app.getVersion();
@@ -683,7 +740,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
       const pathname = url.pathname.toLowerCase();
       const supported = (url.origin === 'https://github.com' && (pathname === project || pathname.startsWith(project + '/'))) ||
         (url.origin === 'https://cloud.baidu.com' && pathname === '/doc/agreements/index.html') ||
-        (url.origin === 'https://docs.github.com' && pathname.startsWith('/site-policy/privacy-policies/'));
+        (url.origin === 'https://docs.github.com' && pathname.startsWith('/site-policy/privacy-policies/')) ||
+        (url.origin === 'https://docs.cnb.cool' && /^\/(zh|en)\/saas\/privacy\.html$/.test(pathname));
       if (!supported || url.username || url.password) return false;
       await shell.openExternal(url.href);
       return true;
@@ -697,20 +755,14 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     currentVersion,
   }));
 
-  ipcMain.handle('updates:check', async (
-    _event: unknown,
-    options?: { includePrerelease?: boolean }
-  ): Promise<UpdateCheckResult> => {
+  ipcMain.handle('updates:check', async (): Promise<UpdateCheckResult> => {
     if (updateAuthority !== 'github-manual') {
       return { updateAvailable: false, currentVersion, latestVersion: currentVersion,
         error: createStructuredError('UPDATE_MANAGED_EXTERNALLY', 'Updates are not managed by this application channel') };
     }
-    const includePrerelease = Boolean(options?.includePrerelease);
-
     try {
       return await updateService.checkForUpdates({
         currentVersion,
-        includePrerelease,
         timeoutMs: UPDATE_TIMEOUT_MS,
       });
     } catch (error) {
@@ -728,12 +780,20 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     }
   });
 
-  ipcMain.handle('updates:openReleasePage', async (): Promise<{ success: boolean; error?: UpdateCheckResult['error'] }> => {
+  ipcMain.handle('updates:openReleasePage', async (_event, download?: unknown): Promise<{
+    success: boolean; error?: UpdateCheckResult['error'];
+  }> => {
     if (updateAuthority !== 'github-manual') {
       return { success: false, error: createStructuredError('UPDATE_MANAGED_EXTERNALLY', 'Updates are not managed by this application channel') };
     }
     try {
-      return await updateService.openReleasePage();
+      if (download === undefined) return await updateService.openReleasePage();
+      if (!isRecord(download) || (download.source !== 'github' && download.source !== 'tencent') ||
+          typeof download.tag !== 'string' || download.tag !== download.tag.trim() ||
+          parseVersion(download.tag)?.prerelease.length !== 0) {
+        throw new Error('Invalid release download');
+      }
+      return await updateService.openReleasePage({ source: download.source, tag: download.tag });
     } catch {
       return {
         success: false,

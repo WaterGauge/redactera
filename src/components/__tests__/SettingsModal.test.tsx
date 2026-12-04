@@ -32,6 +32,7 @@ const mockElectronAPI = {
     latestVersion: '1.2.1-beta.3',
   }),
   openReleasePage: vi.fn().mockResolvedValue({ success: true }),
+  openDocumentLink: vi.fn().mockResolvedValue(true),
   getLegalState: vi.fn().mockResolvedValue({ acknowledged: true, languagePreference: 'system', systemLanguage: 'zh-Hans' }),
   saveLegalLanguagePreference: vi.fn().mockResolvedValue(true),
   saveSettings: vi.fn().mockResolvedValue({ success: true }),
@@ -146,12 +147,13 @@ describe('SettingsModal', () => {
     });
   });
 
-  it('应该支持检查更新并显示新版本详情', async () => {
+  it('应该支持检查更新并按 Markdown 显示新版本详情', async () => {
+    const guide = 'https://github.com/WaterGauge/redactera/blob/v2.1.1/docs/public/installation.md';
     mockElectronAPI.checkForUpdates.mockResolvedValueOnce({
       updateAvailable: true,
       currentVersion: '1.2.1-beta.3',
       latestVersion: '1.2.1',
-      releaseNotes: '稳定性与性能优化',
+      releaseNotes: `### 修复\n\n- 稳定性与性能优化\n\n核对 \`SHA256SUMS.txt\`。参阅[安装与升级指南](${guide})。`,
       publishedAt: '2026-03-31',
     });
 
@@ -164,11 +166,15 @@ describe('SettingsModal', () => {
     });
 
     await vi.waitFor(() => {
-      expect(mockElectronAPI.checkForUpdates).toHaveBeenCalledWith({ includePrerelease: false });
+      expect(mockElectronAPI.checkForUpdates).toHaveBeenCalledWith();
     });
 
     expect((await screen.findAllByText('发现新版本：v1.2.1')).length).toBeGreaterThan(0);
-    expect(screen.getByText('稳定性与性能优化')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '修复', level: 3 })).toBeInTheDocument();
+    expect(screen.getByText('稳定性与性能优化', { selector: 'li' })).toBeInTheDocument();
+    expect(screen.getByText('SHA256SUMS.txt', { selector: 'code' })).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('link', { name: '安装与升级指南' })); });
+    expect(mockElectronAPI.openDocumentLink).toHaveBeenCalledWith(guide);
   });
 
   it('在线检查失败时也应保留更新日志并可打开下载页面', async () => {

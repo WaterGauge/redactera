@@ -15,13 +15,14 @@ if (windowsInstaller && process.arch !== 'x64') throw Error('The Windows Setup r
 
 async function main() {
   const root = path.resolve(__dirname, '..');
-  if (process.env.PDF_REQUIRE_RELEASE_RUNTIME === '1') {
+  const formal = process.env.PDF_REQUIRE_RELEASE_RUNTIME === '1';
+  if (formal) {
     process.env.PDF_RELEASE_SOURCE_COMMIT = cp.execFileSync('git', ['rev-parse', '--verify',
       (process.env.PDF_RELEASE_SOURCE_COMMIT || 'HEAD') + '^{commit}'], { cwd: root, encoding: 'utf8' }).trim();
-    applicationSource(root);
+    applicationSource(root, process.env.PDF_RELEASE_SOURCE_COMMIT);
   }
   if (!fromPackage) {
-    buildBackend();
+    buildBackend(formal);
     const forgeCommand = windowsInstaller ? 'package' : command;
     const cli = path.join(root, 'node_modules/@electron-forge/cli/dist/electron-forge.js');
     const result = cp.spawnSync(process.execPath, [cli, forgeCommand], { cwd: root, stdio: 'inherit',
@@ -30,7 +31,10 @@ async function main() {
   }
   if (windowsInstaller) {
     const { buildRelease } = require('./windows-installer/wix/build.cjs');
-    console.log(await buildRelease());
+    console.log(await buildRelease(fromPackage));
+  } else if (command === 'package' && process.platform === 'win32' && process.arch === 'x64' && !inspect) {
+    const { sealWindowsPayload, windowsPayloadPath } = require('./application-payload.cjs');
+    sealWindowsPayload(root, windowsPayloadPath(root));
   }
 }
 

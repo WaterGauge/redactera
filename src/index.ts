@@ -173,6 +173,7 @@ if (shouldBootstrapApp && distribution && profile) {
       pathValidator,
       settingsManager,
       updateAuthority: distribution.updateAuthority,
+      getUpdateRegion: () => app.getLocaleCountryCode(),
       pythonProcessManager,
       logger,
     });

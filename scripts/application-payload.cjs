@@ -1,6 +1,16 @@
 // The local receipt binds the common app directory, not installer-only files.
 const cp = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
+const { branding } = require('../package.json');
+
+function windowsPayloadPath(root) {
+  return path.join(root, 'out', `${branding.name}-win32-x64`);
+}
+
+function readPackageEvidence(output) {
+  return JSON.parse(fs.readFileSync(path.join(output, 'build-evidence.json'), 'utf8'));
+}
 
 function run(mode, root, output, evidence) {
   const python = process.env.PDF_BUILD_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -15,6 +25,8 @@ function run(mode, root, output, evidence) {
 }
 
 module.exports = {
-  sealWindowsPayload: (root, output, evidence) => run('seal', root, output, evidence),
+  windowsPayloadPath,
+  readPackageEvidence,
+  sealWindowsPayload: (root, output, evidence = readPackageEvidence(output)) => run('seal', root, output, evidence),
   verifyWindowsPayload: (root, output, evidence) => run('verify', root, output, evidence),
 };

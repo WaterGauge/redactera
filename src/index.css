@@ -186,7 +186,8 @@ textarea { resize: vertical; }
 .update-result-card { display: flex; flex-direction: column; gap: var(--space-2); background: var(--accent-2); padding: var(--space-3); border-radius: var(--radius); margin-top: var(--space-3); }
 .update-result-title { font-size: 14px; font-weight: 600; }
 .update-result-meta { font-size: 12px; color: var(--text-2); }
-.update-result-notes { font-size: 12px; white-space: pre-wrap; }
+.update-result-notes { font-size: 12px; }
+.update-result-notes pre { white-space: pre-wrap; }
 .changelog-wrapper { margin-top: var(--space-3); }
 .changelog-history { margin-top: var(--space-3); }
 .changelog-history > details { margin: var(--space-2) 0 0 var(--space-3); }

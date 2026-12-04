@@ -1,5 +1,14 @@
 export const RELEASES_REPOSITORY = 'WaterGauge/redactera';
 export const RELEASES_PAGE_URL = `https://github.com/${RELEASES_REPOSITORY}/releases`;
+export const TENCENT_RELEASES_PAGE_URL = 'https://cnb.cool/redactera/mirror/-/releases';
+export const TENCENT_LATEST_RELEASE_URL = `${TENCENT_RELEASES_PAGE_URL}/latest`;
+
+export type UpdateSource = 'github' | 'tencent';
+
+export interface UpdateDownload {
+  source: UpdateSource;
+  tag: string;
+}
 
 export interface ChangelogEntry {
   version: string;
@@ -18,8 +27,10 @@ interface UpdateInfo {
   latestVersion: string;
   releaseNotes?: string;
   publishedAt?: string;
-  url?: string;
-  prerelease?: boolean;
+  download?: UpdateDownload;
+  alternativeDownload?: UpdateDownload;
+  unavailableSources?: UpdateSource[];
+  mirrorOutOfSync?: true;
 }
 
 interface UpdateError {

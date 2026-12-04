@@ -109,17 +109,21 @@ describe('shipped dependency notices', () => {
 });
 
 describe('shipped backend resource boundary', () => {
-  it('ships the verified executable without private build paths or extra metadata', () => {
+  it.each([false, true])('ships the verified executable and selected runtime mode (local VC++: %s)', localRuntime => {
     const f = fixture();
+    const input = localRuntime ? JSON.stringify({ ...f.manifest, appLocalVcRuntime: true }) : f.raw;
+    const manifestFile = path.join(f.dist, 'backend-manifest.json');
+    fs.writeFileSync(manifestFile, input);
     build.preparePackageBackend(f.root, 'win32', 'x64');
     const staged = path.join(f.root, '.project-state', 'app-build-input', 'dist');
     const raw = fs.readFileSync(path.join(staged, 'backend-manifest.json'), 'utf8');
     expect(raw).not.toContain(f.root);
     expect(raw).not.toContain('SYNTHETIC_PRIVATE_BUILD_NOTE');
     expect(raw).not.toContain('ocrSha256');
+    expect(JSON.parse(raw).appLocalVcRuntime).toBe(localRuntime ? true : undefined);
     expect(fs.readFileSync(path.join(staged, 'python_backend.exe'))).toEqual(f.binary);
     expect(fs.readFileSync(path.join(staged, 'python-licenses.zip'))).toEqual(f.pythonLicenses);
-    expect(fs.readFileSync(path.join(f.dist, 'backend-manifest.json'), 'utf8')).toBe(f.raw);
+    expect(fs.readFileSync(manifestFile, 'utf8')).toBe(input);
   });
 
   it('refuses a changed executable before publishing resources', () => {

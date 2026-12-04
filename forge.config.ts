@@ -24,11 +24,6 @@ const { applicationSource, preparePackageBackend, verifyPackage, packagedAppName
   verifyPackage(root: string, output: string, platform: string, arch: string, flavor: string, currentDist?: boolean): Promise<Record<string, unknown>>;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { sealWindowsPayload } = require('./scripts/application-payload.cjs') as {
-  sealWindowsPayload(root: string, output: string, evidence: Record<string, unknown>): { payloadSha256: string };
-};
-
 const enableNodeCliInspectArguments =
   process.env.ELECTRON_ENABLE_NODE_CLI_INSPECT_ARGUMENTS === 'true';
 const testBuild = process.env.PDF_E2E_BUILD === 'true';
@@ -120,9 +115,6 @@ const config: ForgeConfig = {
           delete storedEvidence.resources;
         }
         fs.writeFileSync(path.join(output, 'build-evidence.json'), JSON.stringify(storedEvidence, null, 2));
-        if (!testBuild && result.platform === 'win32' && result.arch === 'x64') {
-          sealWindowsPayload(__dirname, output, storedEvidence);
-        }
       }
     },
   },

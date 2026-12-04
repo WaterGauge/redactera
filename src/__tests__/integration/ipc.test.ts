@@ -30,11 +30,10 @@ describe('IPC Integration', () => {
         checkForUpdates: vi.fn().mockResolvedValue({
           updateAvailable: true,
           currentVersion: '2.0.0',
-          latestVersion: '2.0.1-beta.1',
-          releaseNotes: 'Beta fixes',
+          latestVersion: '2.0.1',
+          releaseNotes: 'Release fixes',
           publishedAt: '2026-03-31T00:00:00Z',
-          url: 'https://github.com/WaterGauge/redactera/releases/tag/v2.0.1-beta.1',
-          prerelease: true,
+          download: { source: 'github', tag: 'v2.0.1' },
         }),
         openReleasePage: vi.fn().mockResolvedValue({ success: true }),
       },
@@ -69,24 +68,22 @@ describe('IPC Integration', () => {
     });
   });
 
-  it('passes the includePrerelease option through to the update service', async () => {
+  it('checks for updates for the installed version', async () => {
     registerIpcHandlers({
       updateAuthority: 'github-manual',
       ipcMain: mockIpcMain as any,
       ...mockDependencies,
     });
 
-    const result = await mockHandlers.get('updates:check')?.({}, { includePrerelease: true });
+    const result = await mockHandlers.get('updates:check')?.({});
 
     expect(mockDependencies.updateService.checkForUpdates).toHaveBeenCalledWith({
       currentVersion: '2.0.0',
-      includePrerelease: true,
       timeoutMs: 10000,
     });
     expect(result).toMatchObject({
       updateAvailable: true,
-      latestVersion: '2.0.1-beta.1',
-      prerelease: true,
+      latestVersion: '2.0.1',
     });
   });
 
@@ -112,7 +109,7 @@ describe('IPC Integration', () => {
       ...mockDependencies,
     });
 
-    const result = await mockHandlers.get('updates:check')?.({}, { includePrerelease: false });
+    const result = await mockHandlers.get('updates:check')?.({});
 
     expect(result).toEqual({
       updateAvailable: false,

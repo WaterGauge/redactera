@@ -80,7 +80,7 @@ describe('distribution boundaries', () => {
     registerIpcHandlers({ ipcMain: { handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler) },
       app: { getVersion: () => '2.0.0' }, shell: { openExternal }, updateAuthority: authority, updateService,
     } as unknown as Parameters<typeof registerIpcHandlers>[0]);
-    expect(await handlers.get('updates:check')?.({}, { includePrerelease: true, updateAuthority: 'github-manual' })).toMatchObject({
+    expect(await handlers.get('updates:check')?.({})).toMatchObject({
       updateAvailable: false, error: { code: 'UPDATE_MANAGED_EXTERNALLY' },
     });
     expect(await handlers.get('updates:openReleasePage')?.({})).toMatchObject({ success: false, error: { code: 'UPDATE_MANAGED_EXTERNALLY' } });

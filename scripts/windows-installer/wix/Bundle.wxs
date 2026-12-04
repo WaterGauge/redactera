@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <?define VcReady = "VcInstalled = 1 AND VcVersion >= v14.44.35208.0" ?>
   <Bundle Name="Redactera" Manufacturer="Redactera" Version="$(AppVersion)"
           UpgradeCode="{B2F65C53-2005-4C94-A577-2D061342327C}" Compressed="yes"
           IconSourceFile="!(bindpath.App)\resources\icon.ico"
@@ -18,30 +17,14 @@
     <Variable Name="AppExeSha256" Type="string" Value="$(AppExeSha256)" />
     <Variable Name="AppProductCode" Type="string" Value="$(MsiProductCode)" />
     <Variable Name="CustomInstallFolder" Type="string" Value="" />
-    <Variable Name="VcReadyCondition" Type="string" Value="$(VcReady)" />
+    <Variable Name="DesktopShortcut" Type="numeric" Value="0" />
     <util:RegistrySearch Id="FindLegacySquirrelRegistration" Root="HKCU" Bitness="always64"
         Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$(SquirrelName)"
         Value="DisplayVersion" Result="exists" Variable="LegacySquirrelRegistered" />
-    <Variable Name="VcInstalled" Type="numeric" Value="0" />
-    <Variable Name="VcVersion" Type="version" Value="0.0.0.0" />
-    <util:RegistrySearch Id="FindVcInstalled" Root="HKLM" Bitness="always64"
-        Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
-        Value="Installed" Result="value" Variable="VcInstalled" />
-    <util:RegistrySearch Id="FindVcVersion" Root="HKLM" Bitness="always64"
-        Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
-        Value="Version" Result="value" Variable="VcVersion" />
     <Chain>
-      <ExePackage Id="VcRedistX64" SourceFile="$(VcRedist)" Name="vc_redist.x64.exe"
-          PerMachine="yes" Permanent="yes" Vital="yes" Compressed="yes"
-          DetectCondition="$(VcReady)" InstallCondition="NOT ($(VcReady))"
-          InstallArguments="/install /quiet /norestart">
-        <ExitCode Value="0" Behavior="success" />
-        <ExitCode Value="3010" Behavior="scheduleReboot" />
-        <ExitCode Value="1641" Behavior="forceReboot" />
-        <ExitCode Behavior="error" />
-      </ExePackage>
       <MsiPackage Id="RedacteraMsi" SourceFile="Redactera.msi" Visible="no" Vital="yes" Compressed="yes">
         <MsiProperty Name="INSTALLFOLDER" Value="[CustomInstallFolder]" Condition="CustomInstallFolder" />
+        <MsiProperty Name="DESKTOPSHORTCUT" Value="[DesktopShortcut]" />
       </MsiPackage>
     </Chain>
   </Bundle>

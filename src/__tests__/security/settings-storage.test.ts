@@ -71,7 +71,8 @@ function harness(initial?: unknown, available = true, platform = 'darwin') {
 
 describe('real settings manager credential boundary', () => {
   it('records only the current legal revisions without changing credentials or granting cloud access', () => {
-    const initial = { ...encrypted(), ocr_mode: 'paddle', paddle_api_url: 'https://ocr.example.com' };
+    const initial = { ...encrypted(), ocr_mode: 'paddle', paddle_api_url: 'https://ocr.example.com',
+      _legal_notice: { terms: 1, privacy: 1 } };
     const h = harness(initial, false);
     const preferences = h.manager.readPreferences();
     expect(h.manager.readLegalStatus().acknowledged).toBe(false);

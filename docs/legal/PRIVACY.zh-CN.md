@@ -1,6 +1,6 @@
 # 页隐（Redactera）隐私说明
 
-**适用版本：** 2.1.0  
+**适用版本：** 2.1.2  
 **维护者：** Jonann  
 **联系邮箱：** jonannlei731@gmail.com
 
@@ -70,17 +70,22 @@ https://cloud.baidu.com/doc/Agreements/index.html
 
 已经传输至第三方服务的数据，按照相应服务提供者的规则进行管理。有关该等数据的查阅、更正、删除及其他请求，可以向实际服务提供者提出。
 
-## 第四条 版本检查与外部链接
+## 第四条 版本检查、软件更新与外部链接
 
-本软件通过 GitHub 提供版本检查及发行信息查询功能。
+本软件通过 GitHub 及腾讯源提供版本检查、发行信息查询和软件更新文件获取功能。腾讯源是由本软件维护者建立、使用腾讯云原生构建（CNB）服务的软件发行镜像。
 
-版本检查可能向 GitHub 发送必要的网络请求。GitHub 可能据此获取用户的 IP 地址、访问时间及相关网络请求信息。版本检查不会传输用户正在处理的文档或脱敏关键词。
+为提高版本检查及软件更新的可用性，本软件可以根据操作系统的地区设置、版本信息及网络连接情况选择或切换上述来源。
 
-用户访问官方发行页面、问题反馈页面或其他外部网站时，相关数据处理适用相应网站的隐私政策。
+版本检查及更新文件获取涉及必要的网络请求。相关服务提供者可能据此获取用户的 IP 地址、访问时间及相关网络请求信息。上述操作不会传输用户的文档内容、脱敏关键词、识别结果、导出文件或云端文字识别服务的访问凭据。
 
-GitHub 隐私声明：
+本软件的本地文档处理功能不依赖上述服务的网络可用性。
 
-https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
+用户访问官方发行页面、问题反馈页面或其他外部网站时，相关数据处理适用相应服务提供者的隐私政策。
+
+相关服务提供者的隐私政策可通过以下地址查阅：
+
+- GitHub 隐私声明：https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
+- 腾讯云原生构建隐私保护声明：https://docs.cnb.cool/zh/saas/privacy.html
 
 ## 第五条 问题反馈与联系
 
@@ -112,4 +117,4 @@ https://docs.github.com/site-policy/privacy-policies/github-general-privacy-stat
 
 ---
 
-本隐私说明自页隐 2.1.0 正式发行之日起生效。
+本隐私说明自页隐 2.1.2 正式发行之日起生效。

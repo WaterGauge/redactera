@@ -2,16 +2,21 @@ import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
 import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
-import { RELEASES_PAGE_URL, type UpdateCheckResult, type VersionInfo } from '../types/updates';
+import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
 import { ModalDialog } from './ModalDialog';
 import { MarkdownContent } from './MarkdownContent';
 import { LegalDocumentDialog, LegalLanguagePreferenceSelect, type LegalDocument } from './LegalDocuments';
-import type { LegalLanguagePreference, LegalStartupState } from '../types/legal';
+import { systemLegalLanguage, type LegalLanguagePreference, type LegalStartupState } from '../types/legal';
 import type { MotionPreference } from '../utils/uiPreferences';
 
 interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; }
+
+const UPDATE_SOURCE_NAMES = {
+  'zh-Hans': { github: 'GitHub 源', tencent: '腾讯源' },
+  en: { github: 'GitHub', tencent: 'Tencent Mirror' },
+} as const;
 
 const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
   { value: 'local', label: '本地识别', desc: '在本机识别，不上传文档' },
@@ -64,9 +69,10 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const currentChangelog = versionInfo?.entries.find(entry =>
     withVersionPrefix(entry.version) === withVersionPrefix(versionInfo.currentVersion));
   const changelogHistory = versionInfo?.entries.filter(entry => entry !== currentChangelog).reverse() ?? [];
-  const [includePrerelease, setIncludePrerelease] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [updateFeedback, setUpdateFeedback] = useState<{ message?: string; release?: UpdateCheckResult }>({});
+  const [updateFeedback, setUpdateFeedback] = useState<{
+    message?: string; release?: UpdateCheckResult; manualDownload?: string; mirrorOutOfSync?: true;
+  }>({});
 
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
     const sequence = ++settingsReadSequence.current;
@@ -174,15 +180,20 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     ? `${pkg.branding.nameZh} ${withVersionPrefix(versionInfo.currentVersion).slice(1)}`
     : versionInfo === null ? '未知' : '加载中...';
   const updateResult = updateFeedback.release;
+  const sourceNames = UPDATE_SOURCE_NAMES[systemLegalLanguage(navigator.languages)];
 
-  const handleOpenReleases = async () => {
+  const handleOpenReleases = async (download?: UpdateDownload) => {
     try {
-      const result = await window.electronAPI.openReleasePage();
-      if (result.success) return;
+      const result = await (download ? window.electronAPI.openReleasePage(download) : window.electronAPI.openReleasePage());
+      if (result.success) {
+        setUpdateFeedback(feedback => feedback.manualDownload ? { ...feedback, message: undefined, manualDownload: undefined } : feedback);
+        return;
+      }
     } catch {
       // Opening the browser can fail at the IPC boundary as well as in Main.
     }
-    setUpdateFeedback(feedback => ({ ...feedback, message: '无法打开下载页面，请手动访问下方链接' }));
+    setUpdateFeedback(feedback => ({ ...feedback, message: '无法打开下载页面，请手动访问下方链接',
+      manualDownload: download?.source === 'tencent' ? TENCENT_RELEASES_PAGE_URL : RELEASES_PAGE_URL }));
   };
 
   const handleCheckUpdates = async () => {
@@ -190,12 +201,15 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     setUpdateFeedback({});
     const failed = '检查更新失败，请检查网络后重试';
     try {
-      const result = await window.electronAPI.checkForUpdates({ includePrerelease });
+      const result = await window.electronAPI.checkForUpdates();
       if (result.error) {
         setUpdateFeedback({ message: result.error.code === 'UPDATE_CHECK_RATE_LIMITED'
           ? '检查更新失败：GitHub 请求已达限制，请稍后重试或打开下载页面。' : failed });
-      } else if (result.updateAvailable) {
-        setUpdateFeedback({ release: result });
+      } else if (result.updateAvailable || result.mirrorOutOfSync) {
+        setUpdateFeedback({ release: result.updateAvailable ? result : undefined, mirrorOutOfSync: result.mirrorOutOfSync });
+      } else if (result.unavailableSources?.length) {
+        const unavailable = result.unavailableSources.map(source => sourceNames[source]).join('、');
+        setUpdateFeedback({ message: `${unavailable}暂不可用。可访问的来源暂未发现更新。` });
       } else {
         setUpdateFeedback({ message: `已是最新版本（${withVersionPrefix(result.currentVersion)}）` });
       }
@@ -384,26 +398,18 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
               <span className="form-label">当前版本</span>
               <div className="version-chip">{displayCurrentVersion}</div>
             </div>
-            <div className="form-field">
-              <label className="form-label">
-                <input
-                  type="checkbox"
-                  checked={includePrerelease}
-                  onChange={(e) => setIncludePrerelease(e.target.checked)}
-                  style={{ marginRight: '8px' }}
-                />
-                包含测试版
-              </label>
-            </div>
             <div className="validate-row">
               <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates}>
                 {checkingUpdates ? '检查中...' : '检查更新'}
               </button>
-              <button type="button" className="btn-link-inline" onClick={handleOpenReleases}>
+              <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases()}>
                 打开下载页面
               </button>
             </div>
             {updateFeedback.message && <p role="status" className="form-help-text">{updateFeedback.message}</p>}
+            {updateFeedback.mirrorOutOfSync && <p role="status" className="form-help-text">
+              {sourceNames.tencent}与{sourceNames.github}的版本暂不一致。{updateResult ? `已按${sourceNames.github}显示可用更新。` : `${sourceNames.github}暂未提供可用更新。`}
+            </p>}
             {updateResult && (
               <div className="update-result-card">
                 <div role="status" className="update-result-title">发现新版本：{withVersionPrefix(updateResult.latestVersion)}</div>
@@ -411,11 +417,25 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                 {updateResult.publishedAt && (
                   <div className="update-result-meta">发布时间：{updateResult.publishedAt}</div>
                 )}
-                {updateResult.releaseNotes && <p className="update-result-notes">{updateResult.releaseNotes}</p>}
-                <button className="btn-validate" onClick={handleOpenReleases}>打开下载页面</button>
+                {updateResult.download && (
+                  <div className="update-result-meta">推荐从 {sourceNames[updateResult.download.source]} 下载</div>
+                )}
+                {updateResult.releaseNotes && <div className="update-result-notes">
+                  <MarkdownContent markdown={updateResult.releaseNotes} />
+                </div>}
+                <div className="validate-row">
+                  <button type="button" className="btn-validate" onClick={() => void handleOpenReleases(updateResult.download)}>
+                    前往下载
+                  </button>
+                  {updateResult.alternativeDownload && (
+                    <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(updateResult.alternativeDownload)}>
+                      从 {sourceNames[updateResult.alternativeDownload.source]} 下载
+                    </button>
+                  )}
+                </div>
               </div>
             )}
-            <p className="form-help-text">下载页面：{RELEASES_PAGE_URL}</p>
+            <p className="form-help-text">下载页面：{updateFeedback.manualDownload ?? RELEASES_PAGE_URL}</p>
             <div className="changelog-wrapper">
               <h3 className="form-label">更新日志</h3>
               {currentChangelog ? <MarkdownContent markdown={currentChangelog.markdown} /> :

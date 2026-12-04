@@ -277,10 +277,13 @@ describe('registerIpcHandlers default update service', () => {
     const open = handlers.get('documents:openLink');
     const owner = { sender, senderFrame: sender.mainFrame };
     const link = 'https://github.com/WaterGauge/redactera/security';
+    const privacyLinks = ['https://docs.cnb.cool/zh/saas/privacy.html', 'https://docs.cnb.cool/en/saas/privacy.html'];
     expect(await open?.(owner, link)).toBe(true);
+    for (const privacyLink of privacyLinks) expect(await open?.(owner, privacyLink)).toBe(true);
+    expect(await open?.(owner, 'https://docs.cnb.cool/en/saas/terms.html')).toBe(false);
     expect(await open?.(owner, 'file:///private/fixture')).toBe(false);
     expect(await open?.({ ...owner, senderFrame: { url: pageUrl } }, link)).toBe(false);
-    expect(openExternal).toHaveBeenCalledExactlyOnceWith(link);
+    expect(openExternal.mock.calls).toEqual([link, ...privacyLinks].map(href => [href]));
   });
 
   it('uses fetch-based release lookup, filters changelog, and chooses the newest semver match', async () => {
@@ -295,7 +298,8 @@ describe('registerIpcHandlers default update service', () => {
       json: vi.fn().mockResolvedValue([
         { tag_name: 'v1.2.1-beta.1', prerelease: true, draft: false, body: 'beta 1', html_url: 'https://example.com/b1' },
         { tag_name: 'v1.2.1-beta.2', prerelease: true, draft: false, body: 'beta 2', html_url: 'https://example.com/b2' },
-        { tag_name: 'v1.2.1', prerelease: false, draft: false, body: 'stable', html_url: 'https://example.com/stable' },
+        { tag_name: 'v1.2.1', prerelease: false, draft: false, body: 'stable', html_url: 'https://example.com/stable',
+          assets: ['Setup.exe', 'arm64.dmg'].map(suffix => ({ name: `Redactera-1.2.1-${suffix}`, state: 'uploaded', size: 1 })) },
         { tag_name: 'v1.3.0', prerelease: false, draft: true, body: 'draft', html_url: 'https://example.com/draft' },
       ]),
     });
@@ -312,18 +316,13 @@ describe('registerIpcHandlers default update service', () => {
     expect(changelog.currentVersion).toBe('1.2.0');
     expect(changelog.entries.at(-1)?.version).toBe('v1.2.0');
 
-    const stableResult = await handlers.get('updates:check')?.({}, { includePrerelease: false });
+    const stableResult = await handlers.get('updates:check')?.({});
     expect(stableResult).toMatchObject({
       updateAvailable: true,
       latestVersion: '1.2.1',
       releaseNotes: 'stable',
     });
 
-    const prereleaseResult = await handlers.get('updates:check')?.({}, { includePrerelease: true });
-    expect(prereleaseResult).toMatchObject({
-      updateAvailable: true,
-      latestVersion: '1.2.1',
-    });
     expect(fetchMock).toHaveBeenCalledWith(
       `${updateConstants.GITHUB_RELEASES_API_URL}?per_page=100&page=1`,
       expect.objectContaining({
@@ -338,45 +337,25 @@ describe('registerIpcHandlers default update service', () => {
       name: 'stable-only ignores invalid and mislabeled prerelease tags',
       installed: '2.0.0+local',
       tags: ['v2.0.0+other', 'v2.1.0-rc.1', 'v2.1.0-rc.01', 'v02.1.0', 'v2.1.0-beta..1', 'v2.0.1'],
-      includePrerelease: false,
       latest: '2.0.1',
-      prerelease: false,
-    },
-    {
-      name: 'beta identifiers compare numerically',
-      installed: '2.0.0-alpha.9',
-      tags: ['v2.0.0-beta.2', 'v2.0.0-beta.10', 'v2.0.0-alpha.11'],
-      includePrerelease: true,
-      latest: '2.0.0-beta.10',
-      prerelease: true,
-    },
-    {
-      name: 'RC sorts above beta and alpha',
-      installed: '2.0.0-beta.9',
-      tags: ['v2.0.0-beta.10', 'v2.0.0-rc.1', 'v2.0.0-alpha.20'],
-      includePrerelease: true,
-      latest: '2.0.0-rc.1',
-      prerelease: true,
     },
     {
       name: 'the stable release sorts above its candidates',
       installed: '2.0.0-rc.1',
       tags: ['v2.0.0-rc.2', 'v2.0.0'],
-      includePrerelease: true,
       latest: '2.0.0',
-      prerelease: false,
     },
     {
       name: 'build metadata does not create an update',
       installed: '2.0.0+local',
       tags: ['v2.0.0+remote'],
-      includePrerelease: true,
       latest: '2.0.0+local',
     },
-  ])('$name', async ({ installed, tags, includePrerelease, latest, prerelease }) => {
+  ])('$name', async ({ installed, tags, latest }) => {
     const handlers = new Map<string, IpcHandler>();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true, json: async () => tags.map(tag_name => ({ tag_name, draft: false, prerelease: false })),
+      ok: true, json: async () => tags.map(tag_name => ({ tag_name, draft: false, prerelease: false,
+        assets: ['Setup.exe', 'arm64.dmg'].map(suffix => ({ name: `Redactera-${tag_name.slice(1)}-${suffix}`, state: 'uploaded', size: 1 })) })),
     }));
     registerIpcHandlers({
       updateAuthority: 'github-manual',
@@ -384,10 +363,9 @@ describe('registerIpcHandlers default update service', () => {
       app: { getVersion: () => installed } as any,
       shell: { openExternal: vi.fn() } as any,
     } as any);
-    const result = await handlers.get('updates:check')?.({}, { includePrerelease });
+    const result = await handlers.get('updates:check')?.({});
     expect(result).toMatchObject({
       currentVersion: installed, latestVersion: latest, updateAvailable: latest !== installed,
-      ...(prerelease === undefined ? {} : { prerelease }),
     });
   });
 
@@ -407,7 +385,7 @@ describe('registerIpcHandlers default update service', () => {
       shell: { openExternal: vi.fn().mockRejectedValue(new Error('browser blocked https://synthetic:PRIVATE@proxy.invalid')) } as any,
     } as any);
 
-    const updateResult = await handlers.get('updates:check')?.({}, { includePrerelease: false });
+    const updateResult = await handlers.get('updates:check')?.({});
     expect(updateResult).toEqual({
       updateAvailable: false,
       currentVersion: '1.2.0',

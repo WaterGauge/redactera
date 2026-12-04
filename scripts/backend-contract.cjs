@@ -12,8 +12,7 @@ function backendFiles(root) {
     '--inventory', path.resolve(root)], { encoding: 'utf8', timeout: 30000 }));
 }
 
-function applicationSource(root, releaseCommit = process.env.PDF_REQUIRE_RELEASE_RUNTIME === '1'
-  ? process.env.PDF_RELEASE_SOURCE_COMMIT || 'HEAD' : undefined) {
+function applicationSource(root, releaseCommit) {
   const files = [];
   const collect = (directory, extensions) => {
     if (!fs.existsSync(directory)) return;
@@ -86,7 +85,8 @@ function verify(root, platform = process.platform, arch = process.arch) {
 // Build inputs can contain machine paths; shipped resources use this fixed schema.
 function runtimeManifest(manifest) {
   return { contract: manifest.contract, platform: manifest.platform, arch: manifest.arch,
-    executable: manifest.executable, executableSha256: manifest.executableSha256, pythonLicensesSha256: manifest.pythonLicensesSha256 };
+    executable: manifest.executable, executableSha256: manifest.executableSha256, pythonLicensesSha256: manifest.pythonLicensesSha256,
+    ...(manifest.appLocalVcRuntime === true ? { appLocalVcRuntime: true } : {}) };
 }
 function preparePackageBackend(root, platform = process.platform, arch = process.arch) {
   const manifest = verify(root, platform, arch);
@@ -217,8 +217,7 @@ async function verifyPackage(root, output, platform, arch, flavor, currentDist =
     verifySignature(path.join(resources, 'dist', manifest.executable), false, 'backend');
     const details = cp.spawnSync('/usr/bin/codesign', ['--display', '--verbose=4', base], { encoding: 'utf8', timeout: 10000 });
     if (details.error || details.status !== 0) throw Error('Cannot inspect the verified Mac signature.');
-    macSigning = { appVerified: true, backendVerified: true, adHoc: /^Signature=adhoc$/m.test(details.stderr),
-      developerId: /^Authority=Developer ID Application:/m.test(details.stderr) };
+    macSigning = { appVerified: true, backendVerified: true, adHoc: /^Signature=adhoc$/m.test(details.stderr) };
   }
   const { getCurrentFuseWire, FuseV1Options, FuseState } = await import('@electron/fuses');
   const binary = platform === 'darwin' ? path.join(base, 'Contents', 'MacOS', appName)
