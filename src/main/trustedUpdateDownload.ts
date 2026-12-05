@@ -1,13 +1,30 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createWriteStream, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream } from 'node:stream/web';
+import { promisify } from 'node:util';
 import type { UpdateDownloadProgress } from '../types/updates';
 import type { TrustedInstaller } from './trustedUpdateQuery';
 
 const STALL_TIMEOUT_MS = 12_000;
+const runFile = promisify(execFile);
+const macQuarantine = `
+ObjC.import('Foundation');
+ObjC.import('CoreServices');
+function run(argv) {
+  const file = $.NSURL.fileURLWithPath(argv[0]);
+  const fields = $.NSMutableDictionary.alloc.init;
+  fields.setObjectForKey($.kLSQuarantineTypeOtherDownload, $.kLSQuarantineTypeKey);
+  fields.setObjectForKey('Redactera', $.kLSQuarantineAgentNameKey);
+  fields.setObjectForKey($.NSURL.URLWithString(argv[1]), $.kLSQuarantineDataURLKey);
+  const error = Ref();
+  if (!file.setResourceValueForKeyError(fields, $.NSURLQuarantinePropertiesKey, error)) {
+    throw Error(ObjC.unwrap(error[0].localizedDescription));
+  }
+}`;
 
 export async function downloadTrustedInstaller(installer: TrustedInstaller, stateDirectory: string, signal: AbortSignal,
   progress: (value: UpdateDownloadProgress) => void): Promise<string> {
@@ -23,6 +40,7 @@ export async function downloadTrustedInstaller(installer: TrustedInstaller, stat
     const timer = setTimeout(() => idle.abort(), STALL_TIMEOUT_MS);
     const transfer = AbortSignal.any([signal, idle.signal]);
     const emit = (percent: number) => progress({ source: source.id, percent });
+    let verified = false;
     try {
       emit(0);
       const url = new URL(installer.path, source.assetsBaseUrl);
@@ -56,11 +74,17 @@ export async function downloadTrustedInstaller(installer: TrustedInstaller, stat
       if (received !== installer.length || hash.digest('hex') !== installer.sha256) {
         throw new Error('Update package does not match its signed length and hash');
       }
+      verified = true;
+      signal.throwIfAborted();
+      if (process.platform === 'darwin') {
+        await runFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macQuarantine, temporary, url.origin + url.pathname], { signal });
+      }
       signal.throwIfAborted();
       await fs.rename(temporary, ready);
       emit(100);
       return ready;
     } catch (error) {
+      if (verified) throw error;
       failure = error;
     } finally {
       clearTimeout(timer);
