@@ -1,11 +1,18 @@
 import type { UpdateCheckResult, UpdateSource } from '../types/updates';
-import { refreshTrustedMetadata, type TrustedMetadataConfig } from './trustedUpdateMetadata';
+import { refreshTrustedMetadata, type TrustedMetadataConfig, type TrustedMetadataSource } from './trustedUpdateMetadata';
 import { compareVersions, parseVersion } from './updateVersion';
 
 export interface TrustedUpdateConfig extends TrustedMetadataConfig {
   platform: NodeJS.Platform;
   arch: string;
   systemVersion: string;
+}
+
+export interface TrustedInstaller {
+  path: string;
+  length: number;
+  sha256: string;
+  sources: readonly TrustedMetadataSource[];
 }
 
 interface SignedTarget {
@@ -39,7 +46,8 @@ function systemVersionParts(value: unknown): readonly [number, number, number] {
 }
 
 function readRelease(path: string, { length, hashes, custom }: SignedTarget) {
-  if (custom?.channel !== 'stable' || !/^[a-f0-9]{64}$/i.test(hashes.sha256 ?? '') || !Number.isSafeInteger(length) || length <= 0) {
+  const sha256 = hashes.sha256?.toLowerCase();
+  if (custom?.channel !== 'stable' || !sha256 || !/^[a-f0-9]{64}$/.test(sha256) || !Number.isSafeInteger(length) || length <= 0) {
     throw new Error('Invalid signed installer descriptor');
   }
   const version = stableVersion(custom.version);
@@ -50,7 +58,7 @@ function readRelease(path: string, { length, hashes, custom }: SignedTarget) {
   else throw new Error('Unsupported signed installer platform');
   if (path !== `v${version}/${asset}`) throw new Error('Signed installer filename does not match its release');
   return {
-    version, platform, arch,
+    version, platform, arch, path, length, sha256,
     minimum: systemVersionParts(custom.minimumSystemVersion),
     releaseNotes: typeof custom.releaseNotes === 'string' ? custom.releaseNotes : undefined,
     publishedAt: typeof custom.publishedAt === 'string' ? custom.publishedAt : undefined,
@@ -61,9 +69,12 @@ export async function checkTrustedUpdates(config: TrustedUpdateConfig, options: 
   currentVersion: string;
   timeoutMs: number;
   region?: string;
-}): Promise<UpdateCheckResult> {
+  signal?: AbortSignal;
+}): Promise<{ result: UpdateCheckResult; installer?: TrustedInstaller }> {
   const { currentVersion, region } = options;
-  const { targets, metadataSources } = await refreshTrustedMetadata(config, options.timeoutMs);
+  const timeout = AbortSignal.timeout(options.timeoutMs);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
+  const { targets, metadataSources } = await refreshTrustedMetadata(config, signal);
   const { signed } = JSON.parse(targets) as {
     signed: { targets: Record<string, SignedTarget>; redactera?: { latestVersion?: unknown } };
   };
@@ -89,11 +100,16 @@ export async function checkTrustedUpdates(config: TrustedUpdateConfig, options: 
     const source = metadataSources.find(id => id === preferred) ?? metadataSources[0];
     const alternative = metadataSources.find(id => id !== source);
     const tag = `v${target.version}`;
+    const orderedSources = config.sources.filter(item => metadataSources.includes(item.id))
+      .sort((left, right) => Number(right.id === source) - Number(left.id === source));
     return {
-      ...common, updateAvailable: true, latestVersion: target.version,
-      releaseNotes: target.releaseNotes, publishedAt: target.publishedAt,
-      download: { source, tag },
-      ...(alternative ? { alternativeDownload: { source: alternative, tag } } : {}),
+      installer: { path: target.path, length: target.length, sha256: target.sha256, sources: orderedSources },
+      result: {
+        ...common, updateAvailable: true, latestVersion: target.version, verifiedDownload: true,
+        releaseNotes: target.releaseNotes, publishedAt: target.publishedAt,
+        download: { source, tag },
+        ...(alternative ? { alternativeDownload: { source: alternative, tag } } : {}),
+      },
     };
   }
 
@@ -101,5 +117,5 @@ export async function checkTrustedUpdates(config: TrustedUpdateConfig, options: 
     compareVersions(release.version, currentVersion) > 0 && !supportsSystem(release));
   const targetStatus = newerIncompatible ? 'incompatible' : target?.version === currentVersion
     ? 'up-to-date' : 'no-safe-target';
-  return { ...common, updateAvailable: false, latestVersion: currentVersion, targetStatus };
+  return { result: { ...common, updateAvailable: false, latestVersion: currentVersion, targetStatus } };
 }

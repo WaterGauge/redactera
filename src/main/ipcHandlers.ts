@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import type { App, BrowserWindow, Dialog, IpcMain, Shell, WebContents } from 'electron';
+import type { App, BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent, Shell, WebContents } from 'electron';
 import { changelogEntries } from '../data/changelog';
 import type { PathValidator, WriteTarget } from './pathValidator';
 import { type FileExportResult, captureWriteTarget, writeExportFile } from './fileExport';
@@ -12,10 +12,11 @@ import { diagnosticErrorKind } from './diagnostics';
 import { createDroppedPdfImporter, PdfImportLimitError } from './fileImport';
 import { BAIDU_OCR_ORIGIN, cloudOcrRecipient } from '../types/settings';
 import { RELEASES_PAGE_URL, RELEASES_REPOSITORY, TENCENT_LATEST_RELEASE_URL, TENCENT_RELEASES_PAGE_URL,
-  type ChangelogEntry, type UpdateCheckResult, type UpdateDownload, type UpdateSource, type VersionInfo } from '../types/updates';
+  type ChangelogEntry, type UpdateCheckResult, type UpdateDownload, type UpdateDownloadResult, type UpdateSource, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 import { compareVersions, normalizeVersion, parseVersion } from './updateVersion';
-import { checkTrustedUpdates, type TrustedUpdateConfig } from './trustedUpdateQuery';
+import { checkTrustedUpdates, type TrustedInstaller, type TrustedUpdateConfig } from './trustedUpdateQuery';
+import { downloadTrustedInstaller } from './trustedUpdateDownload';
 
 const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${RELEASES_REPOSITORY}/releases`;
 const UPDATE_TIMEOUT_MS = 10000;
@@ -632,7 +633,7 @@ export function registerCoreHandlers({
   });
 }
 
-export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencies): void {
+export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencies): () => void {
   const {
     ipcMain,
     app,
@@ -642,14 +643,23 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
   } = dependencies;
 
   const currentVersion = app.getVersion();
+  const trustedUpdates = updateAuthority === 'github-manual' ? dependencies.trustedUpdates : undefined;
+  let checkedInstaller: TrustedInstaller | undefined;
+  let updateDownload: AbortController | undefined;
+  let downloadedInstaller: string | undefined;
+  const cancelUpdateDownload = () => updateDownload?.abort();
 
   registerCoreHandlers(dependencies);
 
-  ipcMain.handle('documents:openLink', async (event, href: unknown): Promise<boolean> => {
+  function owningPage(event: IpcMainInvokeEvent): WebContents | undefined {
     const owner = dependencies.mainWindowProvider()?.webContents;
     const frame = event.senderFrame;
-    if (!owner || event.sender !== owner || !frame || frame !== owner.mainFrame ||
-        frame.url !== dependencies.pageUrl || typeof href !== 'string') return false;
+    return owner && event.sender === owner && frame && frame === owner.mainFrame && frame.url === dependencies.pageUrl
+      ? owner : undefined;
+  }
+
+  ipcMain.handle('documents:openLink', async (event, href: unknown): Promise<boolean> => {
+    if (!owningPage(event) || typeof href !== 'string') return false;
     try {
       const url = new URL(href);
       const project = `/${RELEASES_REPOSITORY.toLowerCase()}`;
@@ -678,9 +688,11 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     }
     try {
       const options = { currentVersion, timeoutMs: UPDATE_TIMEOUT_MS };
-      return dependencies.trustedUpdates
-        ? await checkTrustedUpdates(dependencies.trustedUpdates, { ...options, region: dependencies.getUpdateRegion?.() })
-        : await updateService.checkForUpdates(options);
+      if (!trustedUpdates) return await updateService.checkForUpdates(options);
+      checkedInstaller = undefined;
+      const checked = await checkTrustedUpdates(trustedUpdates, { ...options, region: dependencies.getUpdateRegion?.() });
+      checkedInstaller = checked.installer;
+      return checked.result;
     } catch (error) {
       return {
         updateAvailable: false,
@@ -694,6 +706,41 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         ),
       };
     }
+  });
+
+  ipcMain.handle('updates:download', async (event): Promise<UpdateDownloadResult> => {
+    const owner = owningPage(event);
+    const offered = checkedInstaller;
+    if (!owner || !trustedUpdates || !offered) return 'check-again';
+    if (updateDownload) return 'busy';
+    const controller = new AbortController();
+    updateDownload = controller;
+    downloadedInstaller = undefined;
+    try {
+      const { installer } = await checkTrustedUpdates(trustedUpdates, {
+        currentVersion, timeoutMs: UPDATE_TIMEOUT_MS, region: dependencies.getUpdateRegion?.(), signal: controller.signal,
+      });
+      controller.signal.throwIfAborted();
+      if (!installer || offered.path !== installer.path || offered.length !== installer.length || offered.sha256 !== installer.sha256) {
+        return 'check-again';
+      }
+      downloadedInstaller = await downloadTrustedInstaller(installer, trustedUpdates.stateDirectory, controller.signal, progress => {
+        if (!owner.isDestroyed()) owner.send('updates:downloadProgress', progress);
+      });
+      return 'downloaded';
+    } catch {
+      return controller.signal.aborted ? 'cancelled' : 'failed';
+    } finally {
+      updateDownload = undefined;
+    }
+  });
+
+  ipcMain.handle('updates:cancelDownload', (event): void => {
+    if (owningPage(event)) cancelUpdateDownload();
+  });
+
+  ipcMain.handle('updates:revealDownload', (event): void => {
+    if (owningPage(event) && downloadedInstaller) dependencies.revealFile?.(downloadedInstaller);
   });
 
   ipcMain.handle('updates:openReleasePage', async (_event, download?: unknown): Promise<{
@@ -720,6 +767,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
       };
     }
   });
+  return cancelUpdateDownload;
 }
 
 export const updateConstants = {

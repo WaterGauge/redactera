@@ -8,6 +8,7 @@ import type { UpdateSource } from '../types/updates';
 export interface TrustedMetadataSource {
   id: UpdateSource;
   metadataBaseUrl: string;
+  assetsBaseUrl: string;
 }
 
 export interface TrustedMetadataConfig {
@@ -56,9 +57,10 @@ function readStagedMetadata(dir: string): Metadata {
   return metadata;
 }
 
-export async function refreshTrustedMetadata({ stateDirectory, bootstrapRoot, sources }: TrustedMetadataConfig, timeoutMs: number):
+export async function refreshTrustedMetadata({ stateDirectory, bootstrapRoot, sources }: TrustedMetadataConfig,
+  requestSignal: AbortSignal):
 Promise<{ targets: string; metadataSources: readonly UpdateSource[] }> {
-  const deadline = AbortSignal.timeout(timeoutMs);
+  requestSignal.throwIfAborted();
   fs.mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
   const database = new DatabaseSync(path.join(stateDirectory, 'metadata.sqlite'), { timeout: 0 });
   let stage: string | undefined;
@@ -76,11 +78,11 @@ Promise<{ targets: string; metadataSources: readonly UpdateSource[] }> {
     let verified: { metadata: Metadata; sources: UpdateSource[] } | undefined;
     let refreshFailure: unknown;
     for (const source of sources) {
-      if (deadline.aborted) break;
+      if (requestSignal.aborted) break;
       const updater = new Updater({
         metadataDir: stage,
         metadataBaseUrl: source.metadataBaseUrl,
-        fetcher: new MetadataFetcher(deadline),
+        fetcher: new MetadataFetcher(requestSignal),
       });
       let complete = true;
       try {
@@ -105,7 +107,7 @@ Promise<{ targets: string; metadataSources: readonly UpdateSource[] }> {
       ON CONFLICT (singleton) DO UPDATE SET state = excluded.state`).run(JSON.stringify(metadata));
     database.exec('COMMIT');
     if (!verified?.metadata.targets) {
-      deadline.throwIfAborted();
+      requestSignal.throwIfAborted();
       throw refreshFailure ?? new Error('No complete trusted update metadata');
     }
     return { targets: verified.metadata.targets, metadataSources: verified.sources };

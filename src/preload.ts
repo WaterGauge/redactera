@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AppSettings } from './types/settings';
 import type { OperationProgress } from './types/processing';
-import type { UpdateCheckResult, UpdateDownload, VersionInfo } from './types/updates';
+import type { UpdateCheckResult, UpdateDownload, UpdateDownloadProgress, UpdateDownloadResult, VersionInfo } from './types/updates';
 import type { LegalLanguagePreference, LegalStartupState } from './types/legal';
 import { PDF_IMPORT_ERRORS, PDF_IMPORT_LIMITS } from './types/fileImport';
 
@@ -24,6 +24,10 @@ declare global {
       saveSettings(settings: AppSettings, includeCredentials?: boolean, requestCloudConsent?: boolean): Promise<{ success: boolean; cancelled?: boolean }>;
       getVersionInfo(): Promise<VersionInfo>;
       checkForUpdates(): Promise<UpdateCheckResult>;
+      downloadUpdate(): Promise<UpdateDownloadResult>;
+      cancelUpdateDownload(): Promise<void>;
+      revealUpdateDownload(): Promise<void>;
+      onUpdateDownloadProgress(callback: (data: UpdateDownloadProgress) => void): () => void;
       openReleasePage(download?: UpdateDownload): Promise<{ success: boolean }>;
       validateBaidu(keys: { apiKey: string; secretKey: string }): Promise<{ valid: boolean }>;
       onPythonCrashed(callback: (data: { code: number | null }) => void): () => void;
@@ -124,6 +128,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   checkForUpdates(): Promise<UpdateCheckResult> {
     return ipcRenderer.invoke('updates:check');
+  },
+
+  downloadUpdate(): Promise<UpdateDownloadResult> {
+    return ipcRenderer.invoke('updates:download');
+  },
+
+  cancelUpdateDownload(): Promise<void> {
+    return ipcRenderer.invoke('updates:cancelDownload');
+  },
+
+  revealUpdateDownload(): Promise<void> {
+    return ipcRenderer.invoke('updates:revealDownload');
+  },
+
+  onUpdateDownloadProgress(callback: (data: UpdateDownloadProgress) => void): () => void {
+    const listener = (_event: Electron.IpcRendererEvent, data: UpdateDownloadProgress) => callback(data);
+    ipcRenderer.on('updates:downloadProgress', listener);
+    return () => { ipcRenderer.removeListener('updates:downloadProgress', listener); };
   },
 
   openReleasePage(download?: UpdateDownload): Promise<{ success: boolean }> {

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
 import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
-import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload, type VersionInfo } from '../types/updates';
+import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload, type UpdateDownloadResult, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
 import { ModalDialog } from './ModalDialog';
@@ -17,6 +17,14 @@ const UPDATE_SOURCE_NAMES = {
   'zh-Hans': { github: 'GitHub 源', tencent: '腾讯源' },
   en: { github: 'GitHub', tencent: 'Tencent Mirror' },
 } as const;
+
+const UPDATE_DOWNLOAD_MESSAGES: Record<UpdateDownloadResult, string> = {
+  downloaded: '更新已下载并通过校验。',
+  cancelled: '已取消下载。',
+  busy: '已有更新正在下载。',
+  'check-again': '可用更新已变化，请重新检查后再下载。',
+  failed: '下载或校验失败，请重试或打开官方下载页面。',
+};
 
 const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
   { value: 'local', label: '本地识别', desc: '在本机识别，不上传文档' },
@@ -70,8 +78,9 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     withVersionPrefix(entry.version) === withVersionPrefix(versionInfo.currentVersion));
   const changelogHistory = versionInfo?.entries.filter(entry => entry !== currentChangelog).reverse() ?? [];
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<{
-    message?: string; release?: UpdateCheckResult; manualDownload?: string; mirrorOutOfSync?: true;
+    message?: string; release?: UpdateCheckResult; manualDownload?: string; mirrorOutOfSync?: true; downloaded?: boolean;
   }>({});
 
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
@@ -222,6 +231,23 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
       setUpdateFeedback({ message: failed });
     } finally {
       setCheckingUpdates(false);
+    }
+  };
+
+  const handleDownloadUpdate = async () => {
+    setDownloadingUpdate(true);
+    setUpdateFeedback(feedback => ({ ...feedback, downloaded: false, message: '正在准备下载更新。' }));
+    const stop = window.electronAPI.onUpdateDownloadProgress(({ source, percent }) => {
+      setUpdateFeedback(feedback => ({ ...feedback, message: `正在通过${sourceNames[source]}下载 ${percent}%` }));
+    });
+    try {
+      const status = await window.electronAPI.downloadUpdate();
+      setUpdateFeedback(feedback => ({ ...feedback, message: UPDATE_DOWNLOAD_MESSAGES[status], downloaded: status === 'downloaded' }));
+    } catch {
+      setUpdateFeedback(feedback => ({ ...feedback, message: UPDATE_DOWNLOAD_MESSAGES.failed }));
+    } finally {
+      stop();
+      setDownloadingUpdate(false);
     }
   };
 
@@ -404,7 +430,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
               <div className="version-chip">{displayCurrentVersion}</div>
             </div>
             <div className="validate-row">
-              <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates}>
+              <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates || downloadingUpdate}>
                 {checkingUpdates ? '检查中...' : '检查更新'}
               </button>
               <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases()}>
@@ -429,8 +455,18 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                   <MarkdownContent markdown={updateResult.releaseNotes} />
                 </div>}
                 <div className="validate-row">
+                  {updateResult.verifiedDownload && (downloadingUpdate ?
+                    <button type="button" className="btn-validate" onClick={() => void window.electronAPI.cancelUpdateDownload()}>
+                      取消下载
+                    </button> : updateFeedback.downloaded ?
+                      <button type="button" className="btn-validate" onClick={() => void window.electronAPI.revealUpdateDownload()}>
+                        显示安装文件
+                      </button> :
+                      <button type="button" className="btn-validate" onClick={() => void handleDownloadUpdate()}>
+                        下载更新
+                      </button>)}
                   <button type="button" className="btn-validate" onClick={() => void handleOpenReleases(updateResult.download)}>
-                    前往下载
+                    {updateResult.verifiedDownload ? '打开下载页面' : '前往下载'}
                   </button>
                   {updateResult.alternativeDownload && (
                     <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(updateResult.alternativeDownload)}>

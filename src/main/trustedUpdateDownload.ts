@@ -1,0 +1,72 @@
+import { createHash } from 'node:crypto';
+import { createWriteStream, promises as fs } from 'node:fs';
+import path from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream } from 'node:stream/web';
+import type { UpdateDownloadProgress } from '../types/updates';
+import type { TrustedInstaller } from './trustedUpdateQuery';
+
+const STALL_TIMEOUT_MS = 12_000;
+
+export async function downloadTrustedInstaller(installer: TrustedInstaller, stateDirectory: string, signal: AbortSignal,
+  progress: (value: UpdateDownloadProgress) => void): Promise<string> {
+  const directory = path.join(stateDirectory, 'downloads');
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  const ready = path.join(directory, path.posix.basename(installer.path));
+  let failure: unknown;
+  for (const source of installer.sources) {
+    signal.throwIfAborted();
+    const stage = await fs.mkdtemp(path.join(directory, '.download-'));
+    const temporary = path.join(stage, 'installer.part');
+    const idle = new AbortController();
+    const timer = setTimeout(() => idle.abort(), STALL_TIMEOUT_MS);
+    const transfer = AbortSignal.any([signal, idle.signal]);
+    const emit = (percent: number) => progress({ source: source.id, percent });
+    try {
+      emit(0);
+      const url = new URL(installer.path, source.assetsBaseUrl);
+      const response = await fetch(url, { signal: transfer });
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        throw new Error(`Update package HTTP ${response.status}`);
+      }
+      const hash = createHash('sha256');
+      let received = 0;
+      let reported = 0;
+      const measure = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          timer.refresh();
+          received += chunk.length;
+          if (received > installer.length) {
+            callback(new Error('Update package exceeds its signed length'));
+            return;
+          }
+          hash.update(chunk);
+          const percent = Math.floor(received / installer.length * 100);
+          if (percent > reported && percent < 100) {
+            reported = percent;
+            emit(percent);
+          }
+          callback(null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(response.body as ReadableStream), measure, createWriteStream(temporary, { flags: 'wx', mode: 0o600 }),
+        { signal: transfer });
+      if (received !== installer.length || hash.digest('hex') !== installer.sha256) {
+        throw new Error('Update package does not match its signed length and hash');
+      }
+      signal.throwIfAborted();
+      await fs.rename(temporary, ready);
+      emit(100);
+      return ready;
+    } catch (error) {
+      failure = error;
+    } finally {
+      clearTimeout(timer);
+      await fs.rm(stage, { recursive: true });
+    }
+  }
+  signal.throwIfAborted();
+  throw failure ?? new Error('No verified update package source is available');
+}

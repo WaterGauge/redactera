@@ -10,6 +10,13 @@ export interface UpdateDownload {
   tag: string;
 }
 
+export interface UpdateDownloadProgress {
+  source: UpdateSource;
+  percent: number;
+}
+
+export type UpdateDownloadResult = 'downloaded' | 'cancelled' | 'busy' | 'check-again' | 'failed';
+
 export interface ChangelogEntry {
   version: string;
   publishedAt: string;
@@ -27,6 +34,7 @@ interface UpdateInfo {
   latestVersion: string;
   globalLatestVersion?: string;
   targetStatus?: 'up-to-date' | 'incompatible' | 'no-safe-target';
+  verifiedDownload?: true;
   releaseNotes?: string;
   publishedAt?: string;
   download?: UpdateDownload;

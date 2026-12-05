@@ -123,9 +123,11 @@ if (shouldBootstrapApp && distribution && profile) {
       fileSession.isManagedPath(path.join(settings.log_folder_path, 'application-log.txt'));
     logger.initialize(settings.log_folder_path, settings.developer_mode && !temporaryLogFolder);
     logger.log('Electron app ready');
+    let cancelUpdateDownload: (() => void) | undefined;
     installFileShutdown({
       app, lifecycle: fileLifecycle,
       closeWindows: () => {
+        cancelUpdateDownload?.();
         pathValidator.clearWriteTarget();
         BrowserWindow.getAllWindows().forEach(window => { if (!window.isDestroyed()) window.destroy(); });
       },
@@ -160,7 +162,7 @@ if (shouldBootstrapApp && distribution && profile) {
     });
     applicationIpc.handle('legal:exit', () => app.quit());
 
-    registerIpcHandlers({
+    cancelUpdateDownload = registerIpcHandlers({
       pageUrl: MAIN_WINDOW_WEBPACK_ENTRY,
       ipcMain: applicationIpc,
       session: fileSession,
