@@ -644,6 +644,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
 
   const currentVersion = app.getVersion();
   const trustedUpdates = updateAuthority === 'github-manual' ? dependencies.trustedUpdates : undefined;
+  let checkedOnStartup = false;
+  let trustedCheck: Promise<UpdateCheckResult> | undefined;
   let checkedInstaller: TrustedInstaller | undefined;
   let updateDownload: AbortController | undefined;
   let downloadedInstaller: string | undefined;
@@ -681,18 +683,42 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     currentVersion,
   }));
 
+  function checkTrusted(config: TrustedUpdateConfig): Promise<UpdateCheckResult> {
+    if (!trustedCheck) {
+      checkedInstaller = undefined;
+      trustedCheck = checkTrustedUpdates(config, {
+        currentVersion, timeoutMs: UPDATE_TIMEOUT_MS, region: dependencies.getUpdateRegion?.(),
+      }).then(checked => {
+        checkedInstaller = checked.installer;
+        return checked.result;
+      }).finally(() => { trustedCheck = undefined; });
+    }
+    return trustedCheck;
+  }
+
+  ipcMain.handle('updates:checkOnStartup', async (event): Promise<UpdateCheckResult | undefined> => {
+    if (!trustedUpdates || checkedOnStartup || !owningPage(event) || !dependencies.settingsManager.readLegalStatus().acknowledged) {
+      return;
+    }
+    const preferences = dependencies.settingsManager.readPreferences();
+    if (!preferences.automatic_update_checks || preferences.credential_storage_status === 'read-error') return;
+    checkedOnStartup = true;
+    try {
+      const result = await checkTrusted(trustedUpdates);
+      if (result.updateAvailable) return result;
+    } catch {
+      // Manual checks can show failures. Startup stays usable offline.
+    }
+  });
+
   ipcMain.handle('updates:check', async (): Promise<UpdateCheckResult> => {
     if (updateAuthority !== 'github-manual') {
       return { updateAvailable: false, currentVersion, latestVersion: currentVersion,
         error: createStructuredError('UPDATE_MANAGED_EXTERNALLY', 'Updates are not managed by this application channel') };
     }
     try {
-      const options = { currentVersion, timeoutMs: UPDATE_TIMEOUT_MS };
-      if (!trustedUpdates) return await updateService.checkForUpdates(options);
-      checkedInstaller = undefined;
-      const checked = await checkTrustedUpdates(trustedUpdates, { ...options, region: dependencies.getUpdateRegion?.() });
-      checkedInstaller = checked.installer;
-      return checked.result;
+      if (trustedUpdates) return await checkTrusted(trustedUpdates);
+      return await updateService.checkForUpdates({ currentVersion, timeoutMs: UPDATE_TIMEOUT_MS });
     } catch (error) {
       return {
         updateAvailable: false,

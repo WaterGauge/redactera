@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { LegalStartup } from './components/LegalStartup';
 import pkg from '../package.json';
 import { SettingsModal } from './components/SettingsModal';
+import type { UpdateCheckResult } from './types/updates';
 import { ProcessingWarnings } from './components/ProcessingWarnings';
 import { ReviewRegions } from './components/ReviewRegions';
 import { parseReviewReport, type ReviewReport, type ProcessingProgress } from './types/processing';
@@ -91,6 +92,10 @@ function resultReady(current: Session): boolean {
 }
 
 function App({ initialStatus = '' }: { initialStatus?: string }) {
+  const [startupUpdate, setStartupUpdate] = useState<UpdateCheckResult>();
+  useEffect(() => {
+    void window.electronAPI.checkForUpdatesOnStartup().then(setStartupUpdate, () => undefined);
+  }, []);
   const [session, setSession] = useState<Session>(() => ({
     input: { version: 0, filePath: null, fileName: null, keywords: [], settings: { ...DEFAULT_SETTINGS } },
     result: null, operation: null, status: initialStatus, fileLoading: false, settingsReady: false, settingsOpen: false,
@@ -491,6 +496,12 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
           <span className="ocr-badge">{OCR_MODE_LABELS[ocrMode]}</span>
         </div>
         <div className="topbar-actions">
+          {startupUpdate && <div className="validate-row" role="status">
+            <button type="button" className="btn-link-inline" onClick={openSettings} disabled={inputsLocked}>
+              查看更新 {startupUpdate.latestVersion}
+            </button>
+            <button type="button" className="btn-link-inline" onClick={() => setStartupUpdate(undefined)}>稍后</button>
+          </div>}
           <button className="settings-btn" onClick={openSettings} disabled={inputsLocked}><SettingsIcon />设置</button>
           <div className="export-actions">
             <button ref={exportButtonRef} data-testid="open-export-button" className="btn-primary" disabled={!canRun}
@@ -589,7 +600,8 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
             : <div className="preview-empty"><FileIcon /><h2>选择要打码的 PDF</h2></div>}
         </main>
       </div>
-      {showSettings && <SettingsModal motionPreference={motion} onMotionPreferenceChange={setMotionPreference} onClose={credentialsEdited => { void refreshSettings(credentialsEdited); }} />}
+      {showSettings && <SettingsModal initialUpdate={startupUpdate} motionPreference={motion} onMotionPreferenceChange={setMotionPreference}
+        onClose={credentialsEdited => { void refreshSettings(credentialsEdited); }} />}
       {exportTarget && exportTarget.input === session.input && exportTarget.result === session.result &&
         <ExportDialog fileName={exportTarget.input.fileName ?? '文档.pdf'} defaultDpi={exportTarget.input.settings.export_dpi}
           onClose={() => closeExportDialog(exportTarget)} onConfirm={options => confirmExport(exportTarget, options)} />}

@@ -36,6 +36,7 @@ export function validateSettings(settings: unknown): settings is AppSettings {
   }
 
   if (typeof s.fuzzy_match_enabled !== 'boolean' ||
+      typeof s.automatic_update_checks !== 'boolean' ||
       typeof s.developer_mode !== 'boolean') {
     return false;
   }

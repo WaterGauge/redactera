@@ -11,7 +11,7 @@ import { LegalDocumentDialog, LegalLanguagePreferenceSelect, type LegalDocument 
 import { systemLegalLanguage, type LegalLanguagePreference, type LegalStartupState } from '../types/legal';
 import type { MotionPreference } from '../utils/uiPreferences';
 
-interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; }
+interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; initialUpdate?: UpdateCheckResult; }
 
 const UPDATE_SOURCE_NAMES = {
   'zh-Hans': { github: 'GitHub 源', tencent: '腾讯源' },
@@ -48,7 +48,7 @@ function findScopeIndex(scope: RedactionScope): number {
   return idx === -1 ? 1 : idx;
 }
 
-export function SettingsModal({ onClose, motionPreference = 'system', onMotionPreferenceChange }: Props) {
+export function SettingsModal({ onClose, motionPreference = 'system', onMotionPreferenceChange, initialUpdate }: Props) {
   const [draftMotion, setDraftMotion] = useState(motionPreference);
   const mountedRef = useRef(false);
   const settingsReadSequence = useRef(0);
@@ -81,7 +81,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<{
     message?: string; release?: UpdateCheckResult; manualDownload?: string; mirrorOutOfSync?: true; downloaded?: boolean;
-  }>({});
+  }>({ release: initialUpdate });
 
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
     const sequence = ++settingsReadSequence.current;
@@ -423,8 +423,12 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
             </div>
           </div>
 
-          <details className="form-section optional-settings">
+          <details className="form-section optional-settings" open={initialUpdate ? true : undefined}>
             <summary>更新与版本</summary>
+            <label className="form-label">
+              <input type="checkbox" checked={settings.automatic_update_checks}
+                onChange={event => set('automatic_update_checks', event.target.checked)} /> 自动检查更新
+            </label>
             <div className="form-field">
               <span className="form-label">当前版本</span>
               <div className="version-chip">{displayCurrentVersion}</div>

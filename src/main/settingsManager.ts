@@ -67,6 +67,7 @@ function persistentSettings(settings: AppSettings): StoredSettings {
     baidu_secret_key: settings.baidu_secret_key, ocr_language: settings.ocr_language,
     export_dpi: settings.export_dpi, fuzzy_match_enabled: settings.fuzzy_match_enabled,
     fuzzy_match_threshold: settings.fuzzy_match_threshold, redaction_scope: settings.redaction_scope,
+    automatic_update_checks: settings.automatic_update_checks,
     developer_mode: settings.developer_mode, log_folder_path: settings.log_folder_path };
 }
 

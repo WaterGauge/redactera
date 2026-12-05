@@ -24,6 +24,7 @@ declare global {
       saveSettings(settings: AppSettings, includeCredentials?: boolean, requestCloudConsent?: boolean): Promise<{ success: boolean; cancelled?: boolean }>;
       getVersionInfo(): Promise<VersionInfo>;
       checkForUpdates(): Promise<UpdateCheckResult>;
+      checkForUpdatesOnStartup(): Promise<UpdateCheckResult | undefined>;
       downloadUpdate(): Promise<UpdateDownloadResult>;
       cancelUpdateDownload(): Promise<void>;
       revealUpdateDownload(): Promise<void>;
@@ -128,6 +129,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   checkForUpdates(): Promise<UpdateCheckResult> {
     return ipcRenderer.invoke('updates:check');
+  },
+
+  checkForUpdatesOnStartup(): Promise<UpdateCheckResult | undefined> {
+    return ipcRenderer.invoke('updates:checkOnStartup');
   },
 
   downloadUpdate(): Promise<UpdateDownloadResult> {

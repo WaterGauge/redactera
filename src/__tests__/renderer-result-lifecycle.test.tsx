@@ -145,6 +145,7 @@ function makeAPI() {
     selectLogFolder: vi.fn().mockResolvedValue({ success: false }),
     validateBaidu: vi.fn().mockResolvedValue({ valid: true }),
     checkForUpdates: vi.fn().mockResolvedValue({ updateAvailable: false }),
+    checkForUpdatesOnStartup: vi.fn().mockResolvedValue(undefined),
     openReleasePage: vi.fn().mockResolvedValue({ success: true }),
     readPdfPreview: vi.fn(),
   };
