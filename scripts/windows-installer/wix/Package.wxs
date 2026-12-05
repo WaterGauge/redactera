@@ -55,7 +55,6 @@
       <ComponentRef Id="ApplicationEntryPoint" />
       <Files Directory="INSTALLFOLDER" Include="!(bindpath.App)\**">
         <Exclude Files="!(bindpath.App)\Redactera.exe" />
-        <Exclude Files="!(bindpath.App)\build-evidence.json" />
       </Files>
     </Feature>
   </Package>

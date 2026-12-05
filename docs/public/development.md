@@ -20,7 +20,7 @@ npm run make
 
 Windows 可以在安装 Node 依赖后运行 `node scripts/prepare-windows-ocr.cjs`，将输出的可执行文件路径设为 `PDF_TESSERACT_PATH`。脚本按 [Windows OCR 锁清单](../../scripts/windows-ocr-lock.json) 校验上游归档和提取文件的 SHA256。冻结时，Tesseract 及其依赖（含 OpenSSL）保存在独立的 `tesseract` 子目录，Python 使用自身原生归档中的 OpenSSL。
 
-Windows 11 x64 的 `npm run make` 使用 WiX 构建完整离线 Setup。准备含 MSVC v143（14.44）x86/x64 和 Windows SDK 10.0.26100.0 的 Visual Studio 工具链，并提供 [上游锁](../../scripts/release-upstream.json) 指定的三个原版 x64 VC++ DLL。构建从现有授权工具链的再分发目录逐件核对 SHA-256。[锁定的 WiX 包](../../scripts/windows-installer/wix/toolchain.json) 使用 `.project-state/windows-installer/inputs/wix` 缓存。.NET SDK 10.0.404 运行 WiX，目标系统的 WPF 向导使用 .NET Framework 4.8。Setup 位于 `out/make/wix/x64`，可用 `npm run check:windows-release` 复核。
+Windows 11 x64 的 `npm run make` 使用 WiX 构建完整离线 Setup。准备含 MSVC v143（14.44）x86/x64 和 Windows SDK 10.0.26100.0 的 Visual Studio 工具链，并提供 [上游锁](../../scripts/release-upstream.json) 指定的三个原版 x64 VC++ DLL。构建从现有授权工具链的再分发目录逐件核对 SHA-256。[锁定的 WiX 包](../../scripts/windows-installer/wix/toolchain.json) 使用 `.project-state/windows-installer/inputs/wix` 缓存。.NET SDK 10.0.404 运行 WiX，目标系统的 WPF 向导使用 .NET Framework 4.8。构建回提核对 Setup 中唯一的应用 MSI。成品位于 `out/make/wix/x64`。
 
 Windows可通过WSL调度原生node.exe和python.exe；先运行python3 scripts/windows-wsl-audit.py做只读环境核验。该脚本只确认环境，不证明Windows桌面GUI已通过。副本应放Windows文件系统的独立目录，传给exe的路径先转换并核对；Linux或WSLg应用结果不算Windows原生验证。
 
@@ -38,19 +38,17 @@ Windows 冻结后端使用随包的 Microsoft Visual C++ x64 运行库。直接�
 
 ## 后端源码身份与子包
 
-Node 构建脚本复用 Python 的后端源码清单。清单对 `python-backend/` 中未排除的普通文件按仓库相对路径（`/` 分隔，ASCII 字典序）计算原始字节 SHA256。后端身份继续绑定发行上游锁和应用版本；应用源码身份使用同一后端文件集合，但仍单独覆盖应用、构建配置及其他既有输入。新增、修改、删除或改名的生产子模块、配置及资源都需要重建，不得复用旧冻结后端。协议版本不变。
+Node 构建脚本复用 Python 的后端源码清单。清单对 `python-backend/` 中未排除的普通文件按仓库相对路径（`/` 分隔，ASCII 字典序）计算原始字节 SHA256。后端身份绑定发行上游锁和应用版本。正式候选以 Git 提交、源码树和对应的 GitHub Actions 运行标识来源。新增、修改、删除或改名的生产子模块、配置及资源都需要重建，不得复用旧冻结后端。协议版本不变。
 
 后端源文件及目录名使用 ASCII 字母、数字、下划线、点和连字符，首字符为字母、数字或下划线，不使用末尾点、Windows 设备保留名或大小写冲突名。生产输入禁止符号链接、目录联接及特殊文件。所有层级排除隐藏项、`__pycache__`、`.pyc`、`.pyo`；仅后端根层保留 `tests`、`build`、`dist`、`coverage`、`htmlcov`、`venv`、`env`、`node_modules`、`tmp`、`temp`、`logs`、`coverage.xml` 作为非生产用途（不区分大小写）。不得从排除项导入生产模块或加载生产资源；本地私有资料与生成产物应放在项目专用状态目录或其他隔离位置，不放进生产树。此命名规则不限制用户打开或导出的文件名。
 
-从后端目录运行 `python source_inventory.py --check-types`，对同一输入集合中的所有 Python 模块执行 mypy。冻结构建对 PyInstaller Analysis 实际收集的 Python 源文件逐项检查，当前仅原生构建入口 `build_backend.py` 是明确的构建专用模块例外。Analysis 同时拒绝未列入清单的项目模块及未声明的外部来源；只允许实际解释器标准库与其选定库目录内由已安装发行包记录的源文件，不将整个虚拟环境视为可信来源。Python 生成清单时会检查 Windows 文件属性。新增动态导入、模型、词表、原生库等资源仍需显式核对冻结配置、实际产物、许可与来源；源码摘要不能替代资源打包与成品验证。
+从后端目录运行 `python source_inventory.py --check-types`，对同一输入集合中的所有 Python 模块执行 mypy。冻结构建对 PyInstaller Analysis 实际收集的 Python 源文件逐项检查，当前仅原生构建入口 `build_backend.py` 是明确的构建专用模块例外。Analysis 同时拒绝未列入清单的项目模块及未声明的外部来源；解释器标准库和所选安装环境的库目录由锁定的 Python 及安装工具提供。Python 生成清单时会检查 Windows 文件属性。新增动态导入、模型、词表、原生库等资源仍需显式核对冻结配置、实际产物、许可与来源；源码摘要不能替代资源打包与成品验证。
 
-正式构建设置 `PDF_REQUIRE_RELEASE_RUNTIME=1`，以 `PDF_RELEASE_SOURCE_COMMIT`（未指定时为起始 HEAD）固定源码提交；参与身份的文件必须属于该提交，实际工作树及 Git 对应源码归档的全部跟踪字节必须一致。正式构建前后与发布归档准备时检查，未跟踪或被忽略的生产输入、Git 导出转换或字节不一致即失败。普通开发及无 Git 的公开源码归档构建不启用正式发行门禁，仍保留原有身份及资源检查。
+正式构建在固定 Git checkout 中执行，以 `PDF_REQUIRE_RELEASE_RUNTIME=1` 要求锁定的 Python 和 OpenSSL。发行准备使用验收候选绑定的源码提交和 Git 归档。正常开发与公开源码归档构建仍检查实际后端、运行时和成品资源。
 
-## Windows 共同应用构建与安装器分离
+## Windows 安装器
 
-原生 Windows x64 可先运行 `npm run package` 生成普通应用，再运行 `npm run make -- --from-package` 复用该应用目录制作 WiX 离线安装器。默认 `npm run make` 依次制备普通应用和安装器。构建在 `.project-state/application-payload/` 按 buildId 保存共同应用回执，记录目录、文件大小和 SHA-256，以及应用、后端和许可身份。正式发行同时绑定固定源码提交。生成安装器和复查时使用同一普通应用、回执及源码提交。
-
-WiX 构建后重新提取 Setup.exe，核对其中唯一的应用 MSI 并将摘要写入成品回执。冻结后端构建单独核对归档中的三个运行库 DLL。实际安装、升级及卸载范围通过 Windows 11 x64 实机核验。
+原生 Windows x64 的 `npm run make` 在同一次构建中依次制备普通应用和 WiX 离线安装器。Forge 校验应用身份、实际资源及冻结后端，WiX 回提检查 Setup 中唯一的应用 MSI。冻结构建核对归档中的三个锁定运行库 DLL，原生安装、升级及卸载按受影响范围验证。
 
 
 ## 发行渠道与更新基础

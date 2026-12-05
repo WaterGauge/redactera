@@ -17,6 +17,9 @@ function fixture() {
   const scriptDir = path.join(root, 'scripts');
   fs.mkdirSync(scriptDir);
   for (const name of scripts) fs.copyFileSync(path.join(process.cwd(), 'scripts', name), path.join(scriptDir, name));
+  fs.mkdirSync(path.join(root, 'src/data'), { recursive: true });
+  fs.copyFileSync('src/data/changelog-format.cjs', path.join(root, 'src/data/changelog-format.cjs'));
+  fs.writeFileSync(path.join(root, 'CHANGELOG.md'), '# Changelog\n\n## [2.0.0] - 2026-01-02\n\nInitial version.\n\n## [1.2.0] - 2026-01-01\n\nPrevious version.\n');
   const name = 'redactera-fixture';
   const version = '1.2.0';
   const pkg = { name, version, dependencies: { 'fixture-dep': '3.0.0' } };
@@ -28,8 +31,8 @@ function fixture() {
   const lockFile = path.join(root, 'package-lock.json');
   fs.writeFileSync(packageFile, JSON.stringify(pkg, null, 2) + '\n');
   fs.writeFileSync(lockFile, JSON.stringify(lock, null, 2) + '\n');
-  const invoke = (script: string, value: string) =>
-    spawnSync(process.execPath, [path.join(scriptDir, script), value], { cwd: root, encoding: 'utf8' });
+  const invoke = (script: string, ...values: string[]) =>
+    spawnSync(process.execPath, [path.join(scriptDir, script), ...values], { cwd: root, encoding: 'utf8' });
   const read = () => [fs.readFileSync(packageFile, 'utf8'), fs.readFileSync(lockFile, 'utf8')];
   return { root, invoke, read };
 }
@@ -48,6 +51,7 @@ describe('release version tools', () => {
       const verified = f.invoke('release-version.cjs', 'refs/tags/v' + version);
       expect(verified.status).toBe(0);
       expect(JSON.parse(verified.stdout)).toEqual({ version, prerelease: version.includes('-') });
+      expect(f.invoke('release-version.cjs').stdout).toBe(verified.stdout);
       const updated = f.read();
       expect(f.invoke('set-version.js', version).status).toBe(0);
       expect(f.read()).toEqual(updated);

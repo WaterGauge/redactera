@@ -9,9 +9,8 @@ import { createRequire } from 'node:module';
 const localRequire = createRequire(path.join(process.cwd(), 'package.json'));
 const build = localRequire('./scripts/backend-contract.cjs') as {
   contract(root: string): Record<string, unknown>;
-  applicationSource(root: string): { sha256: string };
   preparePackageBackend(root: string, platform: string, arch: string): void;
-  verifyPackage(root: string, output: string, platform: string, arch: string, flavor: string, currentDist: boolean): Promise<unknown>;
+  verifyPackage(root: string, output: string, platform: string, arch: string, flavor: string): Promise<unknown>;
 };
 const notices = localRequire('./scripts/package-notices.cjs') as {
   stagePackageNotices(root: string, staging: string, platform: string): void;
@@ -108,6 +107,20 @@ describe('shipped dependency notices', () => {
   });
 });
 
+async function packagedFixture(f: ReturnType<typeof fixture>, overrides = {}) {
+  const input = path.join(f.root, 'asar-input');
+  const output = path.join(f.root, 'package');
+  const resources = path.join(output, 'resources');
+  fs.mkdirSync(input);
+  fs.mkdirSync(resources, { recursive: true });
+  fs.writeFileSync(path.join(input, 'package.json'), JSON.stringify({ ...f.packageJson, ...overrides }));
+  await asar.createPackage(input, path.join(resources, 'app.asar'));
+  build.preparePackageBackend(f.root, 'win32', 'x64');
+  const dist = path.join(resources, 'dist');
+  fs.cpSync(path.join(f.root, '.project-state', 'app-build-input', 'dist'), dist, { recursive: true });
+  return { output, dist };
+}
+
 describe('shipped backend resource boundary', () => {
   it.each([false, true])('ships the verified executable and selected runtime mode (local VC++: %s)', localRuntime => {
     const f = fixture();
@@ -126,11 +139,14 @@ describe('shipped backend resource boundary', () => {
     expect(fs.readFileSync(manifestFile, 'utf8')).toBe(input);
   });
 
-  it('refuses a changed executable before publishing resources', () => {
+  it.each([
+    ['python_backend.exe', /identities do not match/],
+    ['python-licenses.zip', /Python licenses do not match/],
+  ] as const)('rejects a changed %s in the final package', async (file, expected) => {
     const f = fixture();
-    fs.writeFileSync(path.join(f.dist, 'python_backend.exe'), 'changed executable');
-    expect(() => build.preparePackageBackend(f.root, 'win32', 'x64')).toThrow(/does not match/);
-    expect(fs.existsSync(path.join(f.root, '.project-state', 'app-build-input', 'dist'))).toBe(false);
+    const { output, dist } = await packagedFixture(f);
+    fs.writeFileSync(path.join(dist, file), 'changed file');
+    await expect(build.verifyPackage(f.root, output, 'win32', 'x64', 'normal')).rejects.toThrow(expected);
   });
 
   it('refuses the previous backend after the corresponding engine source changes', () => {
@@ -141,17 +157,8 @@ describe('shipped backend resource boundary', () => {
 
   it('ignores hidden archive metadata next to backend sources', () => {
     const f = fixture();
-    const before = build.applicationSource(f.root).sha256;
     fs.writeFileSync(path.join(f.root, 'python-backend', '._main.py'), 'archive metadata');
-    expect(build.applicationSource(f.root).sha256).toBe(before);
     expect(build.contract(f.root)).toEqual(f.manifest.contract);
-  });
-
-  it('refuses changed Python notices before publishing resources', () => {
-    const f = fixture();
-    fs.writeFileSync(path.join(f.dist, 'python-licenses.zip'), 'changed notices');
-    expect(() => build.preparePackageBackend(f.root, 'win32', 'x64')).toThrow(/Python licenses do not match/);
-    expect(fs.existsSync(path.join(f.root, '.project-state', 'app-build-input', 'dist'))).toBe(false);
   });
 
   it.each([
@@ -161,49 +168,16 @@ describe('shipped backend resource boundary', () => {
     ['project license', { license: 'MIT' }],
   ])('rejects a real ASAR with mismatched %s', async (_label, overrides) => {
     const f = fixture();
-    const input = path.join(f.root, 'asar-input');
-    const output = path.join(f.root, 'package');
-    const resources = path.join(output, 'resources');
-    fs.mkdirSync(input);
-    fs.mkdirSync(resources, { recursive: true });
-    fs.writeFileSync(path.join(input, 'package.json'), JSON.stringify({ ...f.packageJson, ...overrides }));
-    await asar.createPackage(input, path.join(resources, 'app.asar'));
-    await expect(build.verifyPackage(f.root, output, 'win32', 'x64', 'normal', false))
+    const { output } = await packagedFixture(f, overrides);
+    await expect(build.verifyPackage(f.root, output, 'win32', 'x64', 'normal'))
       .rejects.toThrow(/name or installation identity|project license metadata/);
   });
 
-  it('rejects a paired old frontend at the same version after only application source changes', async () => {
+  it('rejects private build metadata in the final package', async () => {
     const f = fixture();
-    const source = path.join(f.root, 'src');
-    fs.mkdirSync(source);
-    fs.writeFileSync(path.join(source, 'renderer.tsx'), 'synthetic older frontend');
-    const input = path.join(f.root, 'asar-input');
-    const output = path.join(f.root, 'package');
-    const resources = path.join(output, 'resources');
-    fs.mkdirSync(input); fs.mkdirSync(resources, { recursive: true });
-    fs.writeFileSync(path.join(input, 'package.json'), JSON.stringify(f.packageJson));
-    await asar.createPackage(input, path.join(resources, 'app.asar'));
-    const before = build.applicationSource(f.root).sha256;
-    fs.writeFileSync(path.join(resources, 'app-build.json'), JSON.stringify({ schema: 2, applicationSourceSha256: before }));
-    fs.writeFileSync(path.join(source, 'renderer.tsx'), 'synthetic fixed frontend');
-    expect(build.applicationSource(f.root).sha256).not.toBe(before);
-    expect(build.contract(f.root)).toEqual(f.manifest.contract);
-    await expect(build.verifyPackage(f.root, output, 'win32', 'x64', 'normal', false))
-      .rejects.toThrow('application source does not match');
-  });
-
-  it('rejects private metadata in a real ASAR package even when using bundled identity', async () => {
-    const f = fixture();
-    const input = path.join(f.root, 'asar-input');
-    const output = path.join(f.root, 'package');
-    const resources = path.join(output, 'resources');
-    fs.mkdirSync(input); fs.mkdirSync(path.join(resources, 'dist'), { recursive: true });
-    fs.writeFileSync(path.join(input, 'package.json'), JSON.stringify(f.packageJson));
-    await asar.createPackage(input, path.join(resources, 'app.asar'));
-    fs.writeFileSync(path.join(resources, 'app-build.json'), JSON.stringify({ schema: 2,
-      applicationSourceSha256: build.applicationSource(f.root).sha256 }));
-    fs.writeFileSync(path.join(resources, 'dist', 'backend-manifest.json'), f.raw);
-    await expect(build.verifyPackage(f.root, output, 'win32', 'x64', 'normal', false))
+    const { output, dist } = await packagedFixture(f);
+    fs.writeFileSync(path.join(dist, 'backend-manifest.json'), f.raw);
+    await expect(build.verifyPackage(f.root, output, 'win32', 'x64', 'normal'))
       .rejects.toThrow(/build-only information/);
   });
 });

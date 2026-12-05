@@ -32,7 +32,6 @@
     "test:e2e:readiness": "node scripts/run-e2e.cjs --suite readiness",
     "typecheck": "tsc --noEmit && tsc --project tsconfig.e2e.json --noEmit && tsc --project tsconfig.build.json --noEmit",
     "test:e2e:native-dialogs": "node scripts/run-packaged-e2e.cjs --suite native-dialogs",
-    "check:windows-release": "node scripts/windows-installer/wix/build.cjs",
     "icons:generate": "node scripts/generate-icons.cjs",
     "icons:verify": "node scripts/generate-icons.cjs --check"
   },

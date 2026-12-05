@@ -4,8 +4,10 @@ import { DefinePlugin } from 'webpack';
 import { rules } from './webpack.rules';
 import { plugins } from './webpack.plugins';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { contract } = require('./scripts/backend-contract.cjs') as { contract(root: string): { sourceSha256: string } };
-export const backendSourceSha256 = contract(__dirname).sourceSha256;
+const { contract } = require('./scripts/backend-contract.cjs') as {
+  contract(root: string): { protocol: number; appVersion: string; sourceSha256: string };
+};
+export const backendContract = contract(__dirname);
 
 export const mainConfig: Configuration = {
   /**
@@ -17,7 +19,7 @@ export const mainConfig: Configuration = {
   module: {
     rules,
   },
-  plugins: [...plugins, new DefinePlugin({ __BACKEND_SOURCE_SHA256__: JSON.stringify(backendSourceSha256) })],
+  plugins: [...plugins, new DefinePlugin({ __BACKEND_SOURCE_SHA256__: JSON.stringify(backendContract.sourceSha256) })],
   resolve: {
     extensions: ['.js', '.ts', '.jsx', '.tsx', '.css', '.json'],
   },

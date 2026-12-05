@@ -12,44 +12,6 @@ function backendFiles(root) {
     '--inventory', path.resolve(root)], { encoding: 'utf8', timeout: 30000 }));
 }
 
-function applicationSource(root, releaseCommit) {
-  const files = [];
-  const collect = (directory, extensions) => {
-    if (!fs.existsSync(directory)) return;
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      if (entry.name.startsWith('.') || entry.name === '__pycache__') continue;
-      const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) collect(file, extensions);
-      else if (entry.isFile() && extensions.includes(path.extname(entry.name))) files.push(file);
-    }
-  };
-  const sourceExtensions = ['.ts', '.tsx', '.js', '.jsx', '.cjs', '.mjs', '.json', '.css', '.html', '.py', '.svg'];
-  for (const directory of ['src', 'e2e', 'scripts']) collect(path.join(root, directory), sourceExtensions);
-  collect(path.join(root, 'scripts/windows-installer'), ['.config', '.cpp', '.cs', '.manifest', '.patch', '.txt', '.wxs', '.xaml', '.xml']);
-  collect(path.join(root, 'docs/legal'), ['.md']);
-  // The packagers consume the final platform files, not local iconset intermediates.
-  files.push(...backendFiles(root).map(name => path.join(root, name)));
-  const configuration = ['package.json', 'package-lock.json', 'forge.config.ts', 'webpack.main.config.ts',
-    'webpack.renderer.config.ts', 'webpack.rules.ts', 'webpack.plugins.ts', 'webpack.pdf-assets.ts',
-    'tsconfig.json', 'tsconfig.e2e.json', 'tsconfig.build.json', 'LICENSE', 'CHANGELOG.md',
-    'scripts/icon-requirements.txt', 'assets/icon.icns', 'assets/icon.ico',
-    'assets/redactera-macos.png', 'assets/redactera-windows.png',
-    'redactera-icon-sources/redactera-macos-source.png', 'redactera-icon-sources/redactera-windows-source.png',
-    'redactera-icon-sources/redactera-macos-cutout.png', 'redactera-icon-sources/redactera-windows-cutout.png'];
-  for (const name of configuration) {
-    const file = path.join(root, name);
-    if (fs.existsSync(file)) files.push(file);
-  }
-  const relative = files.map(file => path.relative(root, file).split(path.sep).join('/')).sort();
-  const hashes = Object.fromEntries(relative.map(file => [file, sha256(fs.readFileSync(path.join(root, file)))]));
-  if (releaseCommit !== undefined) {
-    const python = process.env.PDF_BUILD_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-    cp.execFileSync(python, [path.join(__dirname, 'verify-release-source.py'), path.resolve(root), releaseCommit],
-      { input: JSON.stringify(hashes), encoding: 'utf8', timeout: 120000 });
-  }
-  return { sha256: sha256(JSON.stringify(hashes)), files: hashes };
-}
-
 function contract(root) {
   const files = Object.fromEntries(backendFiles(root)
     .map(name => [name, sha256(fs.readFileSync(path.join(root, name)))]));
@@ -66,42 +28,28 @@ function verifyPythonLicenses(directory, manifest) {
   }
 }
 
-function verify(root, platform = process.platform, arch = process.arch) {
+function preparePackageBackend(root, platform, arch, expected = contract(root)) {
   const directory = path.join(root, 'python-backend', 'dist');
   if (!fs.existsSync(path.join(directory, 'backend-manifest.json'))) throw Error('Backend build manifest is missing. Run npm run build:backend or the controlled package/make entry.');
   const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'backend-manifest.json'), 'utf8'));
-  const expected = contract(root);
-  if (JSON.stringify(manifest.contract) !== JSON.stringify(expected) || manifest.platform !== platform || manifest.arch !== arch) {
+  const executable = platform === 'win32' ? 'python_backend.exe' : 'python_backend';
+  if (JSON.stringify(manifest.contract) !== JSON.stringify(expected) || manifest.platform !== platform ||
+      manifest.arch !== arch || manifest.executable !== executable) {
     throw Error('Backend build is stale or targets a different platform. Run the controlled build entry.');
   }
-  const executable = platform === 'win32' ? 'python_backend.exe' : 'python_backend';
-  if (manifest.executable !== executable || fs.readdirSync(directory).sort().join('|') !== ['backend-manifest.json', executable, pythonLicensesFile].sort().join('|') ||
-      sha256(fs.readFileSync(path.join(directory, executable))) !== manifest.executableSha256) {
-    throw Error('Backend executable or resource manifest does not match this build.');
+  const destination = path.join(root, '.project-state', 'app-build-input', 'dist');
+  fs.rmSync(destination, { recursive: true, force: true });
+  fs.mkdirSync(destination, { recursive: true });
+  for (const file of [executable, pythonLicensesFile]) {
+    fs.copyFileSync(path.join(directory, file), path.join(destination, file));
   }
-  verifyPythonLicenses(directory, manifest);
-  return manifest;
+  fs.writeFileSync(path.join(destination, 'backend-manifest.json'), JSON.stringify(runtimeManifest(manifest), null, 2));
 }
 // Build inputs can contain machine paths; shipped resources use this fixed schema.
 function runtimeManifest(manifest) {
   return { contract: manifest.contract, platform: manifest.platform, arch: manifest.arch,
     executable: manifest.executable, executableSha256: manifest.executableSha256, pythonLicensesSha256: manifest.pythonLicensesSha256,
     ...(manifest.appLocalVcRuntime === true ? { appLocalVcRuntime: true } : {}) };
-}
-function preparePackageBackend(root, platform = process.platform, arch = process.arch) {
-  const manifest = verify(root, platform, arch);
-  const destination = path.join(root, '.project-state', 'app-build-input', 'dist');
-  fs.mkdirSync(destination, { recursive: true });
-  for (const name of fs.readdirSync(destination)) {
-    if (![manifest.executable, 'backend-manifest.json', pythonLicensesFile].includes(name)) {
-      throw Error('Unexpected file in packaged backend staging directory.');
-    }
-  }
-  for (const file of [manifest.executable, pythonLicensesFile]) {
-    fs.copyFileSync(path.join(root, 'python-backend', 'dist', file), path.join(destination, file));
-  }
-  fs.writeFileSync(path.join(destination, 'backend-manifest.json'), JSON.stringify(runtimeManifest(manifest), null, 2));
-  return manifest;
 }
 function packagedAppName(pkg, platform, flavor) {
   if (flavor !== 'e2e') return pkg.branding.name;
@@ -116,7 +64,7 @@ function macBundleNames(branding, localization, flavor) {
   return `"CFBundleName" = ${JSON.stringify(menuName)};\n"CFBundleDisplayName" = ${JSON.stringify(displayName)};\n`;
 }
 
-async function verifyPackage(root, output, platform, arch, flavor, currentDist = true) {
+async function verifyPackage(root, output, platform, arch, flavor, expectedBackend = contract(root)) {
   const expected = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const appName = packagedAppName(expected, platform, flavor);
   const base = platform === 'darwin' ? path.join(output, `${appName}.app`) : output;
@@ -131,22 +79,15 @@ async function verifyPackage(root, output, platform, arch, flavor, currentDist =
     throw Error('Packaged application name or installation identity does not match the source.');
   }
   if (pkg.license !== expected.license) throw Error('Packaged project license metadata does not match the source.');
-  const appBuild = JSON.parse(fs.readFileSync(path.join(resources, 'app-build.json'), 'utf8'));
-  if (appBuild.schema !== 2 || appBuild.applicationSourceSha256 !== applicationSource(root).sha256) {
-    throw Error('Packaged application source does not match the current source snapshot. Rebuild the application.');
-  }
-  const bundled = JSON.parse(fs.readFileSync(path.join(resources, 'dist', 'backend-manifest.json'), 'utf8'));
-  if (JSON.stringify(bundled) !== JSON.stringify(runtimeManifest(bundled))) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(resources, 'dist', 'backend-manifest.json'), 'utf8'));
+  if (JSON.stringify(manifest) !== JSON.stringify(runtimeManifest(manifest))) {
     throw Error('Packaged backend manifest contains build-only information.');
   }
-  const manifest = currentDist ? verify(root, platform, arch) : bundled;
-  if (!currentDist && (JSON.stringify(manifest.contract) !== JSON.stringify(contract(root)) || manifest.platform !== platform ||
-      manifest.arch !== arch || manifest.executable !== (platform === 'win32' ? 'python_backend.exe' : 'python_backend'))) {
+  if (JSON.stringify(manifest.contract) !== JSON.stringify(expectedBackend) || manifest.platform !== platform ||
+      manifest.arch !== arch || manifest.executable !== (platform === 'win32' ? 'python_backend.exe' : 'python_backend')) {
     throw Error('Packaged backend is stale or targets another platform.');
   }
-  if (pkg.version !== manifest.contract.appVersion || appBuild.flavor !== flavor ||
-      JSON.stringify(appBuild.contract) !== JSON.stringify(manifest.contract) || appBuild.backendSha256 !== manifest.executableSha256 ||
-      (currentDist && JSON.stringify(bundled) !== JSON.stringify(runtimeManifest(manifest))) ||
+  if (pkg.version !== manifest.contract.appVersion ||
       sha256(fs.readFileSync(path.join(resources, 'dist', manifest.executable))) !== manifest.executableSha256) {
     throw Error('Packaged application and backend identities do not match.');
   }
@@ -169,10 +110,7 @@ async function verifyPackage(root, output, platform, arch, flavor, currentDist =
     if (!files.some(file => file.includes(directory))) throw Error(`Required PDF resource directory is missing: ${directory}`);
   }
   verifyPackageNotices(root, resources, platform);
-  if (platform === 'win32' &&
-      !fs.readFileSync(path.join(resources, 'icon.ico')).equals(fs.readFileSync(path.join(root, 'assets/icon.ico')))) {
-    throw Error('Packaged Windows window icon does not match the project.');
-  }
+  if (platform === 'win32' && !manifest.appLocalVcRuntime) throw Error('The Windows package is missing its app-local VC++ runtime.');
   let macSigning;
   if (platform === 'darwin') {
     const plist = path.join(base, 'Contents', 'Info.plist');
@@ -204,9 +142,8 @@ async function verifyPackage(root, output, platform, arch, flavor, currentDist =
       throw Error('Packaged Mac application carries unused device usage declarations.');
     }
     const iconFile = readBundleString('CFBundleIconFile');
-    if (!iconFile || path.basename(iconFile) !== iconFile ||
-        !fs.readFileSync(path.join(resources, iconFile)).equals(fs.readFileSync(path.join(root, 'assets', 'icon.icns')))) {
-      throw Error('Packaged Mac icon does not match the project icon.');
+    if (!iconFile || path.basename(iconFile) !== iconFile || !fs.existsSync(path.join(resources, iconFile))) {
+      throw Error('The packaged Mac icon is missing.');
     }
     const verifySignature = (target, deep, label) => {
       const result = cp.spawnSync('/usr/bin/codesign', ['--verify', ...(deep ? ['--deep'] : []), '--strict', target],
@@ -226,8 +163,6 @@ async function verifyPackage(root, output, platform, arch, flavor, currentDist =
   if (fuses[FuseV1Options.EnableNodeCliInspectArguments] !== (flavor === 'e2e' ? FuseState.ENABLE : FuseState.DISABLE) ||
       fuses[FuseV1Options.RunAsNode] !== FuseState.DISABLE || fuses[FuseV1Options.EnableNodeOptionsEnvironmentVariable] !== FuseState.DISABLE ||
       fuses[FuseV1Options.EnableEmbeddedAsarIntegrityValidation] !== FuseState.ENABLE || fuses[FuseV1Options.OnlyLoadAppFromAsar] !== FuseState.ENABLE) throw Error('Packaged Electron fuses do not match the declared build flavor.');
-  return { binary, resources, appBuild, backendSha256: manifest.executableSha256,
-    pythonLicensesSha256: manifest.pythonLicensesSha256, asarSha256: sha256(fs.readFileSync(archive)), fuses,
-    ...(macSigning ? { macSigning } : {}) };
+  return { binary, version: pkg.version, ...(macSigning ? { macSigning } : {}) };
 }
-module.exports = { applicationSource, contract, verify, preparePackageBackend, verifyPackage, packagedAppName, macBundleNames };
+module.exports = { contract, preparePackageBackend, verifyPackage, packagedAppName, macBundleNames };

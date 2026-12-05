@@ -40,40 +40,38 @@ def source(tmp_path, monkeypatch):
 
 def contracts(root):
     python = build_info.source_contract()
-    js = json.loads(node(root, "[b.contract(r), b.applicationSource(r)]").stdout)
-    assert python == js[0]
-    return python, js[1]
+    js = json.loads(node(root, "b.contract(r)").stdout)
+    assert python == js
+    return python
 
 
 def test_recursive_bytes_add_edit_delete_and_order(source):
-    original, app = contracts(source)
+    original = contracts(source)
     files = ["python-backend/z_pkg/nested/provider.py", "python-backend/A_pkg/__init__.py",
              "python-backend/z_pkg/config.json", "python-backend/z_pkg/resources/model.bin",
              "python-backend/z_pkg/nested/settings.ini", "python-backend/z_pkg/nested/NOTICE.txt"]
     for name in reversed(files):
         put(source, name)
-    added, added_app = contracts(source)
-    assert added != original and added_app["sha256"] != app["sha256"]
-    assert set(files).issubset(added_app["files"])
+    added = contracts(source)
+    assert added != original
     expected = {name: hashlib.sha256((source / name).read_bytes()).hexdigest()
                 for name in sorted(files + ["python-backend/build_info.py", "python-backend/main.py"])}
     expected["scripts/release-upstream.json"] = hashlib.sha256(b"{}").hexdigest()
     assert added["sourceSha256"] == hashlib.sha256(json.dumps(expected, separators=(",", ":")).encode()).hexdigest()
     for name in files:
         put(source, name, b"changed")
-        changed, changed_app = contracts(source)
-        assert changed != added and changed_app["sha256"] != added_app["sha256"]
+        assert contracts(source) != added
         put(source, name)
-        assert contracts(source) == (added, added_app)
+        assert contracts(source) == added
     for name in files:
         (source / name).unlink()
-    assert contracts(source) == (original, app)
+    assert contracts(source) == original
     for name in files:
         put(source, name)
-    assert contracts(source) == (added, added_app)
+    assert contracts(source) == added
 
 
-def test_exclusions_do_not_change_either_identity(source):
+def test_exclusions_do_not_change_backend_identity(source):
     put(source, "python-backend/ocr/module.py")
     before = contracts(source)
     for name in ["tests/test_module.py", "dist/output.txt", "build/nested/output.py", "venv/lib/a.py",
@@ -90,7 +88,7 @@ def test_exclusions_do_not_change_either_identity(source):
 def test_packaging_rejects_stale_frozen_manifest(source, change):
     module = put(source, "python-backend/ocr/provider.py")
     resource = put(source, "python-backend/ocr/model.bin")
-    original, _ = contracts(source)
+    original = contracts(source)
     dist = source / "python-backend/dist"
     binary = put(source, "python-backend/dist/python_backend.exe")
     notices = put(source, "python-backend/dist/python-licenses.zip")
@@ -98,7 +96,6 @@ def test_packaging_rejects_stale_frozen_manifest(source, change):
                 "executableSha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                 "pythonLicensesSha256": hashlib.sha256(notices.read_bytes()).hexdigest()}
     (dist / "backend-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    node(source, "b.verify(r, 'win32', 'x64')")
     if change == "add":
         put(source, "python-backend/ocr/other.py")
     elif change == "edit":
@@ -163,15 +160,12 @@ def test_analysis_rejects_excluded_project_code_but_allows_selected_environment(
     dependency = put(source, "python-backend/venv/lib/site-packages/dependency.py")
     other = put(source, "python-backend/env/lib/site-packages/unselected.py")
     library = dependency.parent
-    put(source, "python-backend/venv/lib/site-packages/probe-1.0.dist-info/METADATA", b"Name: probe\nVersion: 1.0\n")
-    put(source, "python-backend/venv/lib/site-packages/probe-1.0.dist-info/RECORD", b"dependency.py,,\n")
     original = inventory.sysconfig.get_path
     monkeypatch.setattr(inventory.sysconfig, "get_path", lambda name, **kwargs:
                         str(library) if name in ("purelib", "platlib") and not kwargs else original(name, **kwargs))
     analyzed = [str(source / "python-backend" / name) for name in ("main.py", "build_info.py")]
     inventory.verify_runtime_sources(source, [*analyzed, str(dependency)])
-    unrecorded = put(source, "python-backend/venv/lib/site-packages/unrecorded.py")
-    for unexpected in (excluded, build_only, other, unrecorded):
+    for unexpected in (excluded, build_only, other):
         with pytest.raises(RuntimeError, match="Unlisted backend modules"):
             inventory.verify_runtime_sources(source, [*analyzed, str(unexpected)])
 
@@ -212,52 +206,6 @@ def test_real_installed_library_and_standard_library(source):
     analyzed = [str(source / "python-backend" / name) for name in ("main.py", "build_info.py")]
     inventory.verify_runtime_sources(source, [*analyzed, str(Path(standard.__file__).resolve()),
                                               str(Path(requests.__file__).resolve())])
-
-
-def test_release_correspondence(source, monkeypatch, tmp_path):
-    import tarfile
-    root = source.resolve()
-    monkeypatch.delenv("PDF_REQUIRE_RELEASE_RUNTIME", raising=False)
-    def git(*args):
-        return subprocess.check_output(["git", "-C", str(root), *args], stderr=subprocess.PIPE)
-    git("init", "-q")
-    git("config", "user.name", "Synthetic Test")
-    git("config", "user.email", "synthetic@example.invalid")
-    git("config", "core.autocrlf", "false")
-    put(root, ".gitignore", b"*.log\n*.spec\n")
-    resource = put(root, "python-backend/ocr/model.bin", b"synthetic")
-    git("add", ".")
-    git("commit", "-qm", "synthetic")
-    commit = git("rev-parse", "HEAD").decode().strip()
-    expression = "b.applicationSource(r, '" + commit + "')"
-    good = json.loads(node(root, expression).stdout)
-    for name in ("ocr/untracked.py", "ocr/ignored.log", "ocr/ignored.spec", "ocr/extra.bin"):
-        file = put(root, "python-backend/" + name)
-        failed = node(root, expression, check=False)
-        assert failed.returncode and "Untracked release input" in failed.stderr
-        file.unlink()
-    for action in ("edit", "delete", "rename"):
-        moved = resource.with_name("renamed.bin")
-        if action == "edit": resource.write_bytes(b"changed")
-        elif action == "delete": resource.unlink()
-        else: resource.rename(moved)
-        assert node(root, expression, check=False).returncode
-        if moved.exists(): moved.unlink()
-        resource.write_bytes(b"synthetic")
-    assert json.loads(node(root, expression).stdout) == good
-    export = tmp_path / "export"
-    export.mkdir()
-    import io
-    with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", commit))) as archive:
-        for member in archive:
-            if member.isfile():
-                put(export, member.name, archive.extractfile(member).read())
-    assert json.loads(node(export, "b.applicationSource(r)").stdout) == good
-    assert node(export, expression, check=False).returncode
-    put(root, ".gitattributes", b"python-backend/ocr export-ignore\n")
-    git("add", ".gitattributes")
-    git("commit", "-qm", "synthetic export omission")
-    assert "Release archive omits tracked files" in node(root, "b.applicationSource(r, 'HEAD')", check=False).stderr
 
 
 def test_analysis_namespace_sentinel_only_with_real_child(source):

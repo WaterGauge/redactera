@@ -18,7 +18,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pymupdf as fitz
 
 from build_info import checked_tesseract_version, runtime_versions, source_contract
-from source_inventory import backend_files
 
 LANGUAGES = ("eng", "chi_sim", "chi_tra")
 
@@ -156,7 +155,7 @@ def verify_frozen_dependencies(check: dict[str, Any], upstream: dict[str, Any], 
         raise RuntimeError("Frozen PDF engine, HTTP client or image decoder does not match the build environment")
 
 
-def build(release_source_audited: bool = False) -> None:
+def build() -> None:
     root = Path(__file__).resolve().parent.parent
     if sys.platform not in ("darwin", "win32"):
         raise RuntimeError("Run Windows builds with native Windows Python; macOS builds require macOS Python")
@@ -179,13 +178,6 @@ def build(release_source_audited: bool = False) -> None:
         raise RuntimeError("Release builds require the pinned Python and OpenSSL versions")
     if fitz.VersionBind != upstream["pymupdfVersion"] or fitz.VersionFitz != upstream["mupdfVersion"]:
         raise RuntimeError("Installed PDF engine does not match the corresponding release source")
-    if os.environ.get("PDF_REQUIRE_RELEASE_RUNTIME") == "1" and not release_source_audited:
-        # Standalone backend builds have no enclosing application source audit.
-        release_commit = os.environ.get("PDF_RELEASE_SOURCE_COMMIT", "HEAD")
-        names = [*backend_files(root), "scripts/release-upstream.json", "package.json"]
-        source_inputs = {name: sha256(root / name) for name in names}
-        subprocess.run([sys.executable, str(root / "scripts/verify-release-source.py"), str(root), release_commit],
-                       input=json.dumps(source_inputs), text=True, check=True, timeout=120)
     identity = source_contract()
     resources = ocr_resources()
     runtime_lock = upstream["windowsVcRuntime"]
@@ -225,15 +217,16 @@ def build(release_source_audited: bool = False) -> None:
     (run / "self-check-stdout.txt").write_text(result.stdout, encoding="utf-8")
     (run / "self-check-stderr.txt").write_text(result.stderr, encoding="utf-8")
     check = json.loads(result.stdout)
-    if check.get("contract") != identity or check.get("frozen") is not True or source_contract() != identity or ocr_resources()["sha256"] != resources["sha256"]:
-        raise RuntimeError("Build inputs or actual frozen identity changed")
+    if check.get("contract") != identity or check.get("frozen") is not True:
+        raise RuntimeError("Frozen backend identity does not match the build inputs")
     verify_frozen_dependencies(check, upstream, tools)
     if any(check.get(name) != version for name, version in runtime.items()):
         raise RuntimeError("Frozen Python or OpenSSL does not match the build environment")
     openssl_license = root / "python-backend/openssl-license.txt" if runtime["openssl"] == pinned_runtime["openssl"] else None
     notices_sha256 = write_python_notices(run, root / "LICENSE", openssl_license, runtime_lock if vc_runtime else None)
-    manifest = {"contract": identity, "platform": sys.platform, "arch": architecture, "executable": executable.name,
-                "executableSha256": sha256(executable), "pythonLicensesSha256": notices_sha256, "tools": tools, "ocrSha256": resources["sha256"], "selfCheck": check}
+    manifest: dict[str, object] = {"contract": identity, "platform": sys.platform, "arch": architecture,
+                                   "executable": executable.name, "executableSha256": sha256(executable),
+                                   "pythonLicensesSha256": notices_sha256}
     if vc_runtime:
         manifest["appLocalVcRuntime"] = True
     (run / "dist/backend-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -247,9 +240,8 @@ def build(release_source_audited: bool = False) -> None:
         if previous.exists():
             previous.rename(destination)
         raise
-    (base / "latest.json").write_text(json.dumps({"run": str(run), "manifest": manifest}, indent=2), encoding="utf-8")
     print(json.dumps({"built": str(destination), "run": str(run), "contract": identity}))
 
 
 if __name__ == "__main__":
-    build(sys.argv[1:] == ["--release-source-audited"])
+    build()

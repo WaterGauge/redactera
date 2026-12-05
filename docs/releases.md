@@ -6,20 +6,15 @@
 
 `alpha.N` 用于早期验证，`beta.N` 用于功能基本完成后的测试，`rc.N` 用于发布候选。这三个阶段用于内部构建和验证，序号分别从 1 开始。正式版使用三段版本号，例如 `2.1.2`，正式 Git 标签加小写 `v`，例如 `v2.1.2`。历史 debug 构建保留在[变更日志](../CHANGELOG.md)中。
 
-`develop` 是集成分支。稳定版来自 `main` 已验收的提交。稳定版热修复以受影响的稳定源码为基线，发布修订版后再同步到 `develop`。
+`main` 是长期分支。开发按工作包使用临时分支，通过 PR 合入。稳定版由正式标签和 Release 标识。需要热修时，可从受影响的正式标签分支，并将修复同步回 `main`。
 
-## 发布检查
+## 正式发行
 
-1. 定义发布范围，把已验证的用户可见变化归档到[变更日志](../CHANGELOG.md)，补充适用平台和升级步骤。
-2. 在源码中设置版本，使 `package.json`、锁文件、应用和后端使用同一版本。发布流程检查标签与源码是否一致，版本不一致时终止。
-3. 完成[回归测试](public/testing.md)，用当前源码在 macOS 和 Windows 分别构建原生包。涉及安装或数据迁移时，分别验证旧版升级、凭据读取和卸载。
-4. 核对 AGPLv3、实际组件许可和适用对应源码。将校验过的 PyMuPDF、MuPDF、CPython 和 OpenSSL 源码原件与项目源码收入同一个归档。正式安装包使用普通构建。
-5. 本机与托管流程共用 `scripts/prepare-release-assets.cjs`，从当期双语更新日志生成正文。GitHub 草稿上传两端安装包、完整对应源码归档及 `SHA256SUMS.txt`，共四项。维护者核对实际内容后批准发布。
-6. 从 Release 重新下载附件，核对 SHA256、实际打开和显示版本。按此次变更范围复查处理、升级和更新检查。
+1. **产品验收。** 在 PR 通过适用检查，固定 `package.json`、锁文件和双语更新日志。合入后按需从 `main` 运行 `Release Candidates`，取得对应运行的 Windows Setup 和 macOS DMG。验收按实际改动范围进行。已验收候选的源码树、正式版本和普通打包形态一致时，可直接采用。
+2. **发行准备与授权。** 在候选对应的干净提交中准备四件附件。运行 `node scripts/prepare-release-assets.cjs <输入目录> <新输出目录> <成品源码提交>`。输入目录的 `macOS/` 和 `Windows/` 分别放 `Redactera-<version>-arm64.dmg` 和 `Redactera-<version> Setup.exe`，`upstream/` 放发行锁指定的四份原始源码。脚本生成完整对应源码、双语说明和 `SHA256SUMS.txt`，安装包沿用验收字节。正式附注标签指向所选的 `main` 提交。上传唯一 GitHub 草稿，核对已上传附件的服务端摘要和批准内容后公开。
+3. **上线与镜像。** 用 GitHub 公共发行状态、服务端摘要及轻量匿名请求确认下载入口和查新路径。腾讯源同步指定的最新稳定版并核对自己的公开入口。出现实际可取得性或摘要异常时，对受影响附件补做检查。
 
-Windows 11 x64 的 WiX 离线 Setup 包含应用 MSI，支持按用户和全机安装。从 2.1.2 起，锁定的微软 VC++ x64 DLL 随应用部署。构建核对实际冻结库、共同应用包以及 Setup 中的 MSI，并按 Setup 的 SHA-256 保存回执。项目源码归档包含安装器源码和构建输入锁。 [Windows 安装器构建](../scripts/windows-installer/wix/README.md)
-
-`develop` 上的版本和构建配置变更会构建两端候选并上传到该次 CI 的产物。版本标签触发双端验证。正式版本验证通过后，默认由工作流准备 GitHub Release 草稿。采用已验收的本地发行附件时，维护者在推送正式标签前设置 `REDACTERA_RELEASE_ASSET_SOURCE=local`，再用同一套已验收附件准备草稿。
+Windows 11 x64 的 WiX 离线 Setup 附带应用 MSI，支持按用户和全机安装。从 2.1.2 起，锁定的微软 VC++ x64 DLL 随应用部署。正式对应源码归档包含安装器源码、相关许可及构建输入锁。 [Windows 安装器构建](../scripts/windows-installer/wix/README.md)
 
 公开发行从 Redactera 2.0.0 开始。从 2.1.2 起，应用通过 GitHub 源和腾讯源检查正式稳定版，用户在对应的发行页面手动下载。 [安装与升级指南](public/installation.md)
 

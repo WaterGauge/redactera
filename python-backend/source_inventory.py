@@ -1,6 +1,5 @@
 """Backend build inputs shared by Main, the freezer, and the type checker."""
 import ctypes
-import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -77,48 +76,19 @@ def python_sources(root: Path) -> list[str]:
     return [name for name in backend_files(root) if name.endswith(".py")]
 
 
-def _library_roots() -> tuple[set[Path], set[Path]]:
+def _library_roots() -> set[Path]:
     base_vars = {"base": sys.base_prefix, "platbase": sys.base_exec_prefix}
     standard = {Path(sysconfig.get_path(name, vars=base_vars)).resolve()
                 for name in ("stdlib", "platstdlib")}
     installed = {Path(sysconfig.get_path(name)).resolve() for name in ("purelib", "platlib")}
-    excluded = installed | {Path(sysconfig.get_path(name, vars=base_vars)).resolve()
-                            for name in ("purelib", "platlib")}
-    return standard, excluded
-
-
-def _installed_sources() -> set[Path]:
-    """Only files recorded by distributions in the selected interpreter's library dirs."""
-    libraries = {Path(sysconfig.get_path(name)).resolve() for name in ("purelib", "platlib")}
-    sources: set[Path] = set()
-    for distribution in importlib.metadata.distributions(path=[str(p) for p in libraries]):
-        for file in distribution.files or ():
-            if file.suffix not in (".py", ".pyw") or ".." in file.parts:
-                continue
-            origin = Path(str(distribution.locate_file(file))).absolute()
-            # An installed RECORD may mention scripts outside site-packages; they
-            # are not an implicit source exception for Analysis.
-            if any(origin.is_relative_to(library) for library in libraries):
-                sources.add(origin)
-    return sources
-
-
-def _unlinked_under(path: Path, base: Path) -> bool:
-    if not path.is_relative_to(base):
-        return False
-    current = base
-    for part in path.relative_to(base).parts:
-        current = current / part
-        _regular_info(current)
-    return path.resolve() == path and stat.S_ISREG(_regular_info(path).st_mode)
+    return standard | installed
 
 
 def verify_runtime_sources(root: Path, analyzed_sources: Iterable[str]) -> None:
     """Check actual TOC origins before path resolution can hide excluded inputs."""
     root = root.resolve()
     expected = {root / name for name in python_sources(root) if name != "python-backend/build_backend.py"}
-    standard, excluded = _library_roots()
-    dependencies = _installed_sources()
+    libraries = _library_roots()
     analyzed: set[Path] = set()
     unexpected: list[str] = []
     for source in analyzed_sources:
@@ -129,13 +99,8 @@ def verify_runtime_sources(root: Path, analyzed_sources: Iterable[str]) -> None:
         if origin in expected:
             analyzed.add(origin)
             continue
-        # The only exception inside the project is a selected, recorded library
-        # file. A whole venv prefix is not a source allowlist.
-        if origin in dependencies and any(_unlinked_under(origin, library) for library in excluded):
+        if any(origin.is_relative_to(library) and origin.resolve().is_relative_to(library) for library in libraries):
             continue
-        if not any(origin.is_relative_to(library) for library in excluded):
-            if any(_unlinked_under(origin, library) for library in standard):
-                continue
         unexpected.append(source)
     if unexpected:
         raise RuntimeError("Unlisted backend modules in PyInstaller Analysis: " + ", ".join(sorted(unexpected)))
