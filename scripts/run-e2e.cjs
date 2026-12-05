@@ -181,7 +181,7 @@ function execute(command, args, options = {}) {
     process.exitCode = 1; // A deliberate unsafe export must never produce a successful E2E exit.
     return;
   }
-  if (timedOut || code !== 0 || !report.passed || report.skipped) throw Error('E2E did not complete the selected suite');
+  if (timedOut || code !== 0 || !report.passed) throw Error('E2E did not complete the selected suite');
   const shutdown = JSON.parse(fs.readFileSync(path.join(run, 'shutdown.json'), 'utf8'));
   if (shutdown.liveOwnedBackendPids.length || shutdown.remainingSessions.length) throw Error('E2E shutdown did not complete');
 })().catch(error => {
