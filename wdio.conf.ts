@@ -51,6 +51,8 @@ export const config: WebdriverIO.Config = {
     ui: 'bdd',
     timeout: process.env.PDF_E2E_SUITE === 'native-dialogs' ? 300000 : 90000,
     bail: true,
+    forbidPending: true,
+    forbidOnly: true,
   },
   before: async () => {
     const acknowledgement = await browser.$('[data-testid="legal-acknowledgement"]');
@@ -121,7 +123,7 @@ export const config: WebdriverIO.Config = {
   after: () => {
     fs.writeFileSync(path.join(run, 'test-results.json'), JSON.stringify({ runId: process.env.PDF_E2E_RUN_ID,
       passed: results.filter(result => result.passed).length, failed: results.filter(result => !result.passed).length,
-      skipped: 0, tests: results }, null, 2));
+      tests: results }, null, 2));
     // Let WebDriver close its own window/session. The test host quits on the
     // actual window-all-closed event; the runner independently verifies shutdown.
   },
