@@ -493,7 +493,11 @@ namespace Redactera.Setup
                     }
                 }
                 stage = Stage.Ready;
-                if (command.Display == Display.Full) ShowActions();
+                if (command.Display == Display.Full)
+                {
+                    desktopShortcut.IsChecked = relatedScope == BundleScope.Default;
+                    ShowActions();
+                }
                 else if (registered && command.Action == LaunchAction.Install) Finish(0, L("页隐已经安装。", "Redactera is already installed."));
                 else Begin(command.Action);
             });
@@ -617,7 +621,10 @@ namespace Redactera.Setup
         }
 
         private string KeepLocationNotice() { return L("保留现有安装位置。", "Setup will keep the current install folder."); }
-        private bool MayCreateDesktopShortcut() { return !registered && relatedScope == BundleScope.Default && migration == null; }
+        private bool MayCreateDesktopShortcut()
+        {
+            return !registered && migration == null && (command.Display == Display.Full || relatedScope == BundleScope.Default);
+        }
 
         private void ShowReview()
         {
