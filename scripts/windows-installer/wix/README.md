@@ -1,6 +1,6 @@
 # Windows 11 x64 WiX 安装器
 
-常规构建使用 `npm run make`。已有本次正常应用包时使用 `npm run make -- --from-package`。两条入口生成同一格式的离线 Setup，使用项目锁定的 WiX 与 VC++ 输入。缓存位于 `.project-state/windows-installer/inputs/wix`。可使用 `npm run check:windows-release` 复核共同应用及 Setup 回执。
+常规构建使用 `npm run make`，在同一次构建中依次生成普通应用和离线 Setup。WiX 缓存位于 `.project-state/windows-installer/inputs/wix`。
 
 ## 维护
 
@@ -20,11 +20,11 @@
 
 ## 构建与诊断
 
-成品位于 `out/make/wix/x64`，公开版本来自普通应用包中的 `app-build.json`。内部 MSI 版本按 `alpha`、`beta`、`rc`、正式版依次排序。2.1.0 对应 MSI 版本 2.1.255。默认按当前用户安装，Windows Installer 按所选范围设置安装目录和开始菜单入口。
+成品位于 `out/make/wix/x64`，公开版本与本次普通应用包使用的 `package.json` 一致。内部 MSI 版本按 `alpha`、`beta`、`rc`、正式版依次排序。2.1.0 对应 MSI 版本 2.1.255。默认按当前用户安装，Windows Installer 按所选范围设置安装目录和开始菜单入口。
 
 Windows 冻结后端从已获授权的 Visual Studio 工具链获取 [上游锁](../../release-upstream.json) 指定的三个原版 x64 VC++ DLL。构建核对归档实际 DLL 的摘要和随附声明。Setup 从含此运行库的普通应用包生成，只附带应用 MSI。
 
-构建使用 .NET Framework 4.8。`WIX_DOTNET` 可指定原生 `dotnet.exe`，默认从 `PATH` 读取。构建核对 Forge 生成的应用回执，生成 `Redactera-<version> Setup.exe`。WiX 回提并核对其中的 MSI 后，按 Setup 的 SHA-256 将构建回执写入 `.project-state/windows-installer/evidence`。
+构建使用 .NET Framework 4.8。`WIX_DOTNET` 可指定原生 `dotnet.exe`，默认从 `PATH` 读取。Forge 验证实际应用包，WiX 生成并回提核对 `Redactera-<version> Setup.exe` 中唯一的应用 MSI。对应源码归集时计算最终 Setup 的 SHA-256。
 
 WPF 自选位置使用本机现有 MSVC v143 14.44 和 Windows SDK 10.0.26100.0 构建的同一检查模块。向导选择本地固定磁盘的父文件夹，预览专用 `Redactera` 子目录。MSI 在写入文件前按实际安装范围复核目录，主要升级读取现有 MSI 登记的位置。
 

@@ -19,12 +19,11 @@ function readVersionFiles(root) {
 }
 
 function verifyReleaseVersion(root, ref) {
-  const prefix = 'refs/tags/v';
-  if (typeof ref !== 'string' || !ref.startsWith(prefix)) throw Error('A release tag ref is required.');
-  const version = assertReleaseVersion(ref.slice(prefix.length));
   const { pkg, lock } = readVersionFiles(root);
-  if (pkg.version !== version || lock.version !== version || lock.packages[''].version !== version) {
-    throw Error('The release tag, package.json and package-lock.json must have the same version.');
+  const version = assertReleaseVersion(pkg.version);
+  if (lock.version !== version || lock.packages[''].version !== version ||
+      (ref !== undefined && ref !== `refs/tags/v${version}`)) {
+    throw Error('package.json, package-lock.json and any release tag must have the same version.');
   }
   return { version, prerelease: version.includes('-') };
 }
@@ -34,7 +33,14 @@ module.exports = { assertReleaseVersion, readVersionFiles, verifyReleaseVersion 
 if (require.main === module) {
   try {
     const root = path.resolve(__dirname, '..');
-    console.log(JSON.stringify(verifyReleaseVersion(root, process.argv[2] ?? process.env.GITHUB_REF)));
+    const candidate = verifyReleaseVersion(root, process.argv[2]);
+    if (!candidate.prerelease) {
+      const { parseChangelog } = require('../src/data/changelog-format.cjs');
+      const release = parseChangelog(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'))
+        .find(entry => entry.version.replace(/^v/i, '') === candidate.version);
+      if (!release?.publishedAt || !release.markdown) throw Error('A dated entry for the candidate is required in CHANGELOG.md.');
+    }
+    console.log(JSON.stringify(candidate));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

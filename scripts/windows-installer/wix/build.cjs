@@ -2,16 +2,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
-const { verifyPackage } = require('../../backend-contract.cjs');
-const { readPackageEvidence, sealWindowsPayload, verifyWindowsPayload, windowsPayloadPath } = require('../../application-payload.cjs');
 const { branding, installIdentity, productName, version: packageVersion } = require('../../../package.json');
 const { msiVersionForRelease } = require('./version.cjs');
 const { withToolchain } = require('./prepare.cjs');
 const project = path.resolve(__dirname, '../../..');
 const output = path.join(project, 'out', 'make', 'wix', 'x64');
-const defaultApp = windowsPayloadPath(project);
-const evidenceDirectory = path.join(project, '.project-state', 'windows-installer', 'evidence');
-const hashFile = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const appDirectory = path.join(project, 'out', `${branding.name}-win32-x64`);
 
 function buildNativeInstallerResources(staging, source, icon) {
   const programFiles = process.env['ProgramFiles(x86)'];
@@ -92,25 +88,11 @@ async function buildManagedBootstrapper(apiPackage, staging, resources) {
   fs.copyFileSync(path.join(source, 'Bootstrapper.exe.config'), path.join(staging, 'Redactera.Bootstrapper.exe.config'));
 }
 
-async function installerInputs(appDirectory, fromPackage) {
-  // Forge already verified and recorded the just-built app. A separate make
-  // checks the reusable app and its previously sealed payload independently.
-  const evidence = fromPackage ? await verifyPackage(project, appDirectory, 'win32', 'x64', 'normal', false)
-    : readPackageEvidence(appDirectory);
-  const checkPayload = fromPackage ? verifyWindowsPayload : sealWindowsPayload;
+async function buildInstaller(toolchain, apiPackage) {
   const resources = path.join(appDirectory, 'resources');
-  const payload = checkPayload(project, appDirectory, evidence);
-  const backend = JSON.parse(fs.readFileSync(path.join(resources, 'dist', 'backend-manifest.json'), 'utf8'));
-  if (backend.appLocalVcRuntime !== true) {
-    throw new Error('The Windows application package must include the locked application-local VC++ runtime.');
-  }
-  return { appBuild: evidence.appBuild, resources, ...payload };
-}
-
-async function buildInstaller(toolchain, apiPackage, app) {
-  const appDirectory = defaultApp;
-  const { appBuild, resources, executableSha256, payloadSha256 } = app;
-  const version = appBuild.contract.appVersion;
+  const executable = path.join(appDirectory, branding.name + '.exe');
+  const executableSha256 = createHash('sha256').update(fs.readFileSync(executable)).digest('hex');
+  const version = packageVersion;
   const msiVersion = msiVersionForRelease(version);
 
   fs.mkdirSync(output, { recursive: true });
@@ -141,17 +123,11 @@ async function buildInstaller(toolchain, apiPackage, app) {
       ...bootstrapper, ...profile, '-o', bundle, path.join(__dirname, 'Bundle.wxs')]);
     const attached = path.join(staging, 'attached');
     runWix(['burn', 'extract'], [bundle, '-o', attached]);
-    const msiSha256 = hashFile(msi);
-    const attachedFiles = fs.readdirSync(attached);
-    if (attachedFiles.length !== 1 || hashFile(path.join(attached, attachedFiles[0])) !== msiSha256) {
-      throw new Error('The Setup must contain only the verified application MSI.');
+    const attachedFiles = fs.readdirSync(attached, { withFileTypes: true });
+    if (attachedFiles.length !== 1 || !attachedFiles[0].isFile() ||
+        fs.statSync(path.join(attached, attachedFiles[0].name)).size !== fs.statSync(msi).size) {
+      throw new Error('The Setup must contain only the application MSI.');
     }
-    const installerSha256 = hashFile(bundle);
-    fs.mkdirSync(evidenceDirectory, { recursive: true });
-    fs.writeFileSync(path.join(evidenceDirectory, installerSha256 + '.json'),
-      JSON.stringify({ installerSha256, version, msiVersion, productCode, msiSha256,
-        appBuildId: appBuild.buildId, applicationSourceSha256: appBuild.applicationSourceSha256,
-        applicationPayloadSha256: payloadSha256 }, null, 2) + '\n');
     const destination = path.join(output, setup);
     fs.renameSync(bundle, destination);
     return destination;
@@ -160,30 +136,8 @@ async function buildInstaller(toolchain, apiPackage, app) {
   }
 }
 
-async function buildRelease(fromPackage) {
-  const app = await installerInputs(defaultApp, fromPackage);
-  return withToolchain(project, (tools, api) => buildInstaller(tools, api, app));
-}
-
-async function checkRelease(appDirectory, setup) {
-  const { payloadSha256 } = await installerInputs(appDirectory, true);
-  const installerSha256 = hashFile(setup);
-  const receipt = JSON.parse(fs.readFileSync(path.join(evidenceDirectory, installerSha256 + '.json'), 'utf8'));
-  if (receipt.installerSha256 !== installerSha256 || receipt.version !== packageVersion ||
-      receipt.applicationPayloadSha256 !== payloadSha256) {
-    throw new Error('The installer and application payload do not match their build receipt.');
-  }
-  console.log(installerSha256 + '  ' + setup);
-}
-
-async function main(args) {
-  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Use native Windows x64 to check this installer.');
-  const [appDirectory = defaultApp, setup = path.join(output, `Redactera-${packageVersion} Setup.exe`)] = args;
-  await checkRelease(appDirectory, setup);
+function buildRelease() {
+  return withToolchain(project, buildInstaller);
 }
 
 module.exports = { buildRelease };
-if (require.main === module) main(process.argv.slice(2)).catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});

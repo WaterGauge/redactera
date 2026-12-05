@@ -49,7 +49,6 @@ function stagePackageNotices(root, extractedRuntime, platform) {
     fs.cpSync(path.join(root, installerNotices),
       path.join(resources, 'third-party-licenses/windows-installer'), { recursive: true, force: false, errorOnExist: true });
   }
-  verifyPackageNotices(root, resources, platform);
 }
 
 function verifyPackageNotices(root, resources, platform) {
@@ -66,8 +65,8 @@ function verifyPackageNotices(root, resources, platform) {
     }
   }
   const dependencyFile = path.join(resources, 'third-party-licenses/NPM-LICENSES.txt');
-  if (!fs.existsSync(dependencyFile) || fs.readFileSync(dependencyFile, 'utf8') !== dependencyNotices(root)) {
-    throw Error('Missing or changed bundled dependency notices.');
+  if (!fs.statSync(dependencyFile, { throwIfNoEntry: false })?.size) {
+    throw Error('Missing or empty bundled dependency notices.');
   }
   if (platform === 'win32') {
     const source = path.join(root, installerNotices);

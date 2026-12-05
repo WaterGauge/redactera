@@ -4,29 +4,24 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { verifyReleaseVersion } = require('./release-version.cjs');
-const { applicationSource } = require('./backend-contract.cjs');
 const { parseChangelog } = require('../src/data/changelog-format.cjs');
 
-function installerFiles(directory) {
-  return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-    const file = path.join(directory, entry.name);
-    if (entry.isSymbolicLink()) throw Error('Installer artifacts must not contain symbolic links');
-    if (entry.isDirectory()) return installerFiles(file);
-    if (!entry.isFile()) throw Error('Installer artifacts must be regular files');
-    return [file];
-  });
+async function hashFile(file) {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
 }
 
-function prepare(input, output, root, ref) {
+async function prepare(input, output, root, reference = 'HEAD') {
   input = path.resolve(input); output = path.resolve(output);
   const git = args => execFileSync('git', ['--no-optional-locks', ...args], { cwd: root, encoding: 'utf8' }).trim();
+  const ref = reference.startsWith('refs/tags/') ? reference : undefined;
   const { version } = verifyReleaseVersion(root, ref);
   const prefix = 'Redactera-' + version;
-  const commit = git(['rev-parse', '--verify', ref + '^{commit}']);
+  const commit = git(['rev-parse', '--verify', '--end-of-options', reference + '^{commit}']);
   if (git(['rev-parse', 'HEAD']) !== commit || git(['status', '--porcelain', '--untracked-files=no'])) {
-    throw Error('Release assets require a clean tracked checkout of the tagged commit');
+    throw Error('Release assets require a clean tracked checkout of the selected commit');
   }
-  applicationSource(root, commit);
   git(['cat-file', '-e', commit + ':LICENSE']);
   const release = parseChangelog(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'))
     .find(entry => entry.version.replace(/^v/i, '') === version);
@@ -38,15 +33,9 @@ function prepare(input, output, root, ref) {
     { platform: 'Windows', name: `${prefix}-Setup.exe`, buildName: `${prefix} Setup.exe` },
   ];
   const files = installers.map(({ platform, name, buildName = name }) => {
-    const directory = path.join(input, platform);
-    if (!fs.lstatSync(directory).isDirectory() || fs.lstatSync(directory).isSymbolicLink()) throw Error('A real artifact directory is required for each platform');
-    const found = installerFiles(directory);
-    const [source] = found;
-    if (found.length !== 1 || !fs.statSync(source).size) {
-      throw Error('Exactly one nonempty installer is required for ' + platform);
-    }
-    const inputName = path.basename(source);
-    if (inputName !== buildName && inputName !== name) throw Error(`Expected installer ${buildName} for ${platform}`);
+    const source = path.join(input, platform, buildName);
+    const info = fs.lstatSync(source);
+    if (!info.isFile() || !info.size) throw Error(`Expected a nonempty ${platform} installer at ${source}`);
     return { source, name };
   });
   const upstream = JSON.parse(fs.readFileSync(path.join(root, 'scripts', 'release-upstream.json'), 'utf8'));
@@ -64,18 +53,18 @@ function prepare(input, output, root, ref) {
     return { source, name, sha256 };
   });
   for (const file of sourceFiles) {
-    if (crypto.createHash('sha256').update(fs.readFileSync(file.source)).digest('hex') !== file.sha256) {
+    if (await hashFile(file.source) !== file.sha256) {
       throw Error('Upstream source checksum mismatch: ' + file.name);
     }
   }
   fs.mkdirSync(output);
   try {
-    const lines = files.map(file => {
+    const lines = [];
+    for (const file of files) {
       const destination = path.join(output, file.name);
       fs.copyFileSync(file.source, destination, fs.constants.COPYFILE_EXCL);
-      const digest = crypto.createHash('sha256').update(fs.readFileSync(destination)).digest('hex');
-      return `${digest}  ${file.name}\n`;
-    });
+      lines.push(`${await hashFile(destination)}  ${file.name}\n`);
+    }
     const sourceArchive = path.join(output, prefix + '-source.tar.gz');
     const upstreamDir = prefix + '/upstream/';
     const sourceReadme = [
@@ -89,7 +78,7 @@ function prepare(input, output, root, ref) {
       ...sourceFiles.map(file => '--add-file=' + file.source),
       '--add-virtual-file=' + upstreamDir + 'README.md:' + sourceReadme,
       '--prefix=' + prefix + '/', '--output=' + sourceArchive, commit]);
-    const sourceDigest = crypto.createHash('sha256').update(fs.readFileSync(sourceArchive)).digest('hex');
+    const sourceDigest = await hashFile(sourceArchive);
     lines.push(`${sourceDigest}  ${path.basename(sourceArchive)}\n`);
     fs.writeFileSync(path.join(output, 'SHA256SUMS.txt'), lines.join(''), { flag: 'wx' });
     fs.writeFileSync(path.join(output, 'RELEASE_NOTES.md'),
@@ -104,6 +93,12 @@ function prepare(input, output, root, ref) {
 
 module.exports = { prepare };
 if (require.main === module) {
-  if (process.argv.length !== 4) throw Error('Use prepare-release-assets.cjs INPUT_DIRECTORY NEW_OUTPUT_DIRECTORY');
-  console.log(JSON.stringify({ prepared: prepare(process.argv[2], process.argv[3], path.resolve(__dirname, '..'), process.env.GITHUB_REF) }));
+  const [, , input, output, commit] = process.argv;
+  if (!input || !output || process.argv.length > 5) throw Error('Use prepare-release-assets.cjs INPUT_DIRECTORY NEW_OUTPUT_DIRECTORY [COMMIT]');
+  prepare(input, output, path.resolve(__dirname, '..'), commit).then(prepared => {
+    console.log(JSON.stringify({ prepared }));
+  }).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }

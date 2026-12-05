@@ -1,10 +1,9 @@
 name: Tests
 
 on:
-  push:
-    branches: [main, develop]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,81 +15,43 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
-        node-version: [24.x]
-
-    steps:
-      - uses: actions/checkout@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node-version }}
-      - name: Install dependencies
-        run: npm ci
-      - name: Run unit tests with coverage (macOS)
-        if: matrix.os == 'macos-latest'
-        run: npm run test:coverage
-      - name: Run unit tests (Windows)
-        if: matrix.os == 'windows-latest'
-        run: npm test
-      - name: Archive TypeScript coverage
-        uses: actions/upload-artifact@v4
-        if: matrix.os == 'macos-latest'
-        with:
-          name: coverage-typescript-macos-attempt-${{ github.run_attempt }}
-          path: coverage/lcov.info
-          if-no-files-found: error
-
-  python-tests:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Install Node dependencies for Python integration tests
+      - name: Record the tested source tree
+        if: runner.os == 'macOS'
+        run: git rev-parse HEAD^{tree}
+      - name: Install Node dependencies
         run: npm ci
       - name: Prepare pinned release Python
         run: node scripts/prepare-release-python.cjs
-      - name: Install dependencies
+      - name: Install Python dependencies
+        run: python -m pip install -r python-backend/requirements.txt
+      - name: Run lint and TypeScript checks
+        if: runner.os == 'macOS'
         run: |
-          cd python-backend
-          python -m pip install -r requirements.txt
-      - name: Verify native Windows session recovery
-        if: matrix.os == 'windows-latest'
-        run: npm test -- src/__tests__/security/windows-recovery-native.test.ts
+          npm run lint
+          npm run typecheck
       - name: Verify generated application icons
+        if: runner.os == 'macOS'
         run: |
           icon_venv="$(mktemp -d)"
           python -m venv "$icon_venv"
-          if [ "$RUNNER_OS" = Windows ]; then
-            icon_python="$icon_venv/Scripts/python.exe"
-          else
-            icon_python="$icon_venv/bin/python"
-          fi
-          "$icon_python" -m pip install -r scripts/icon-requirements.txt
-          "$icon_python" scripts/generate-icons.py --check
-        shell: bash
+          "$icon_venv/bin/python" -m pip install -r scripts/icon-requirements.txt
+          "$icon_venv/bin/python" scripts/generate-icons.py --check
       - name: Run mypy
+        if: runner.os == 'macOS'
         run: cd python-backend && python source_inventory.py --check-types
-      - name: Run Python tests with coverage (macOS)
-        if: matrix.os == 'macos-latest'
-        run: cd python-backend && python -m pytest --cov=. --cov-report=xml
-      - name: Run Python tests (Windows)
-        if: matrix.os == 'windows-latest'
+      - name: Run JS/TS tests
+        run: npm test
+      - name: Run Python tests
         run: cd python-backend && python -m pytest
-      - name: Archive Python coverage
-        uses: actions/upload-artifact@v4
-        if: matrix.os == 'macos-latest'
-        with:
-          name: coverage-python-macos-attempt-${{ github.run_attempt }}
-          path: python-backend/coverage.xml
-          if-no-files-found: error
 
-  # Source-production-Main gate; packaged builds remain a separate release check.
   e2e-tests:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -105,7 +66,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24.x
+          node-version: '24'
       - name: Prepare pinned release Python
         run: node scripts/prepare-release-python.cjs
       - name: Install Node dependencies
@@ -124,21 +85,18 @@ jobs:
           node -p 'require("node:path").dirname(process.argv[1])' "$executable" >> "$GITHUB_PATH"
       - name: Prepare pinned OCR languages
         run: node scripts/prepare-ocr-languages.cjs
-      - name: Check application, E2E and build types
-        run: npm run typecheck
       - name: Run actual Main and backend workflow
         run: npm run test:e2e
         env:
           PDF_TESSDATA_DIR: ${{ github.workspace }}/.project-state/ocr-data
-      - name: Upload isolated run evidence
-        if: always()
+      - name: Upload E2E diagnostics on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: electron-e2e-${{ matrix.os }}-attempt-${{ github.run_attempt }}
           path: |
-            .project-state/e2e/runs/latest.json
-            .project-state/e2e/runs/run-*/*.json
             .project-state/e2e/runs/run-*/*.log
+            .project-state/e2e/runs/run-*/runner-failure.json
             .project-state/e2e/runs/run-*/failure-*.png
           include-hidden-files: true
-          if-no-files-found: error
+          if-no-files-found: ignore

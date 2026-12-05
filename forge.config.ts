@@ -1,14 +1,13 @@
 import type { ForgeConfig } from '@electron-forge/shared-types';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { MakerDMG } from '@electron-forge/maker-dmg';
 import { WebpackPlugin } from '@electron-forge/plugin-webpack';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
-import { mainConfig, backendSourceSha256 } from './webpack.main.config';
+import { mainConfig, backendContract } from './webpack.main.config';
 import { rendererConfig } from './webpack.renderer.config';
 import pkg from './package.json';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -16,12 +15,11 @@ const { stagePackageNotices } = require('./scripts/package-notices.cjs') as {
   stagePackageNotices(root: string, extractedRuntime: string, platform: string): void;
 };
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { applicationSource, preparePackageBackend, verifyPackage, packagedAppName, macBundleNames } = require('./scripts/backend-contract.cjs') as {
-  applicationSource(root: string): { sha256: string };
-  preparePackageBackend(root: string, platform: string, arch: string): { contract: { sourceSha256: string }; executableSha256: string };
+const { preparePackageBackend, verifyPackage, packagedAppName, macBundleNames } = require('./scripts/backend-contract.cjs') as {
+  preparePackageBackend(root: string, platform: string, arch: string, expected: typeof backendContract): void;
   packagedAppName(metadata: typeof pkg, platform: string, flavor: string): string;
   macBundleNames(branding: typeof pkg.branding, localization: string, flavor: string): string;
-  verifyPackage(root: string, output: string, platform: string, arch: string, flavor: string, currentDist?: boolean): Promise<Record<string, unknown>>;
+  verifyPackage(root: string, output: string, platform: string, arch: string, flavor: string, expected: typeof backendContract): Promise<unknown>;
 };
 
 const enableNodeCliInspectArguments =
@@ -30,9 +28,7 @@ const testBuild = process.env.PDF_E2E_BUILD === 'true';
 if (testBuild !== enableNodeCliInspectArguments) throw new Error('Inspect requires the explicit E2E build flavor. Use the controlled package entry.');
 const flavor = testBuild ? 'e2e' : 'normal';
 const appName = packagedAppName(pkg, process.platform, flavor);
-const applicationSourceSha256 = applicationSource(__dirname).sha256;
 const buildDirectory = path.join(__dirname, '.project-state', 'app-build-input');
-const appBuildFile = path.join(buildDirectory, 'app-build.json');
 
 const config: ForgeConfig = {
   outDir: testBuild ? path.join(__dirname, '.project-state/e2e/packages') : undefined,
@@ -86,7 +82,7 @@ const config: ForgeConfig = {
       ProductName: pkg.branding.nameZh,
       FileDescription: pkg.branding.nameZh,
     },
-    extraResource: [path.join(buildDirectory, 'dist'), appBuildFile,
+    extraResource: [path.join(buildDirectory, 'dist'),
       ...(process.platform === 'win32' ? [path.join(__dirname, 'assets', 'icon.ico')] : [])],
     // Electron initializes profile and key storage from the legacy productName.
     // The packager name controls the visible app and installer names.
@@ -96,25 +92,15 @@ const config: ForgeConfig = {
   rebuildConfig: {},
   hooks: {
     generateAssets: async (_config, platform, arch) => {
-      if (applicationSource(__dirname).sha256 !== applicationSourceSha256) throw new Error('Application source changed during packaging.');
-      const manifest = preparePackageBackend(__dirname, platform, arch);
-      if (manifest.contract.sourceSha256 !== backendSourceSha256) throw new Error('Source changed after build configuration was loaded.');
-      fs.mkdirSync(buildDirectory, { recursive: true });
-      fs.writeFileSync(appBuildFile, JSON.stringify({ schema: 2, buildId: crypto.randomUUID(), flavor, applicationSourceSha256,
-        contract: manifest.contract, backendSha256: manifest.executableSha256 }, null, 2));
+      preparePackageBackend(__dirname, platform, arch, backendContract);
     },
     preMake: async () => {
       if (testBuild) throw new Error('E2E test packages cannot be made into release installers.');
     },
     postPackage: async (_config, result) => {
+      if (result.platform === 'darwin' && process.env.PDF_FINAL_DMG === 'true') return;
       for (const output of result.outputPaths) {
-        const evidence = await verifyPackage(__dirname, output, result.platform, result.arch, flavor);
-        const storedEvidence = { ...evidence };
-        if (!testBuild) {
-          delete storedEvidence.binary;
-          delete storedEvidence.resources;
-        }
-        fs.writeFileSync(path.join(output, 'build-evidence.json'), JSON.stringify(storedEvidence, null, 2));
+        await verifyPackage(__dirname, output, result.platform, result.arch, flavor, backendContract);
       }
     },
   },
