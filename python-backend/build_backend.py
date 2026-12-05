@@ -224,8 +224,9 @@ def build() -> None:
         raise RuntimeError("Frozen Python or OpenSSL does not match the build environment")
     openssl_license = root / "python-backend/openssl-license.txt" if runtime["openssl"] == pinned_runtime["openssl"] else None
     notices_sha256 = write_python_notices(run, root / "LICENSE", openssl_license, runtime_lock if vc_runtime else None)
-    manifest = {"contract": identity, "platform": sys.platform, "arch": architecture, "executable": executable.name,
-                "executableSha256": sha256(executable), "pythonLicensesSha256": notices_sha256}
+    manifest: dict[str, object] = {"contract": identity, "platform": sys.platform, "arch": architecture,
+                                   "executable": executable.name, "executableSha256": sha256(executable),
+                                   "pythonLicensesSha256": notices_sha256}
     if vc_runtime:
         manifest["appLocalVcRuntime"] = True
     (run / "dist/backend-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
