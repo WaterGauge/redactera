@@ -14,6 +14,8 @@ import { BAIDU_OCR_ORIGIN, cloudOcrRecipient } from '../types/settings';
 import { RELEASES_PAGE_URL, RELEASES_REPOSITORY, TENCENT_LATEST_RELEASE_URL, TENCENT_RELEASES_PAGE_URL,
   type ChangelogEntry, type UpdateCheckResult, type UpdateDownload, type UpdateSource, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
+import { compareVersions, normalizeVersion, parseVersion } from './updateVersion';
+import { checkTrustedUpdates, type TrustedUpdateConfig } from './trustedUpdateQuery';
 
 const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${RELEASES_REPOSITORY}/releases`;
 const UPDATE_TIMEOUT_MS = 10000;
@@ -109,96 +111,10 @@ interface UpdateIpcDependencies {
   updateAuthority: UpdateAuthority;
   getUpdateRegion?: () => string;
   updateService?: UpdateService;
+  trustedUpdates?: TrustedUpdateConfig;
 }
 
 export type RegisterIpcHandlersDependencies = CoreIpcDependencies & UpdateIpcDependencies;
-
-interface ParsedVersion {
-  major: string;
-  minor: string;
-  patch: string;
-  prerelease: string[];
-  raw: string;
-}
-
-function normalizeVersion(version: string): string {
-  return version.trim().replace(/^v/i, '');
-}
-
-function parseVersion(version: string): ParsedVersion | null {
-  const normalized = normalizeVersion(version);
-  const match = normalized.match(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/);
-  if (!match) {
-    return null;
-  }
-
-  const prerelease = match[4]?.split('.') ?? [];
-  if (prerelease.some(part => /^0\d+$/.test(part))) return null;
-
-  return { major: match[1], minor: match[2], patch: match[3], prerelease, raw: normalized };
-}
-
-function compareNumeric(left: string, right: string): number {
-  if (left.length !== right.length) return left.length - right.length;
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
-}
-
-function comparePrerelease(a: string[], b: string[]): number {
-  if (a.length === 0 && b.length === 0) {
-    return 0;
-  }
-  if (a.length === 0) {
-    return 1;
-  }
-  if (b.length === 0) {
-    return -1;
-  }
-
-  const maxLength = Math.max(a.length, b.length);
-  for (let index = 0; index < maxLength; index += 1) {
-    const left = a[index];
-    const right = b[index];
-
-    if (left === undefined) {
-      return -1;
-    }
-    if (right === undefined) {
-      return 1;
-    }
-
-    const leftNumeric = /^\d+$/.test(left);
-    const rightNumeric = /^\d+$/.test(right);
-
-    if (leftNumeric && rightNumeric) {
-      const diff = compareNumeric(left, right);
-      if (diff !== 0) {
-        return diff;
-      }
-      continue;
-    }
-
-    if (leftNumeric !== rightNumeric) {
-      return leftNumeric ? -1 : 1;
-    }
-
-    if (left !== right) return left < right ? -1 : 1;
-  }
-
-  return 0;
-}
-
-function compareVersions(leftVersion: string, rightVersion: string): number {
-  const left = parseVersion(leftVersion);
-  const right = parseVersion(rightVersion);
-
-  if (!left || !right) {
-    return normalizeVersion(leftVersion).localeCompare(normalizeVersion(rightVersion));
-  }
-
-  return compareNumeric(left.major, right.major) || compareNumeric(left.minor, right.minor) ||
-    compareNumeric(left.patch, right.patch) || comparePrerelease(left.prerelease, right.prerelease);
-}
 
 function createStructuredError(code: string, message: string) {
   return { code, message };
@@ -761,17 +677,17 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         error: createStructuredError('UPDATE_MANAGED_EXTERNALLY', 'Updates are not managed by this application channel') };
     }
     try {
-      return await updateService.checkForUpdates({
-        currentVersion,
-        timeoutMs: UPDATE_TIMEOUT_MS,
-      });
+      const options = { currentVersion, timeoutMs: UPDATE_TIMEOUT_MS };
+      return dependencies.trustedUpdates
+        ? await checkTrustedUpdates(dependencies.trustedUpdates, { ...options, region: dependencies.getUpdateRegion?.() })
+        : await updateService.checkForUpdates(options);
     } catch (error) {
       return {
         updateAvailable: false,
         currentVersion,
         latestVersion: currentVersion,
         error: createStructuredError(
-          error instanceof UpdateQueryError ? error.code : error instanceof Error && error.name === 'AbortError'
+          error instanceof UpdateQueryError ? error.code : error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
             ? 'UPDATE_CHECK_TIMEOUT'
             : 'UPDATE_CHECK_FAILED',
           'Update check failed'

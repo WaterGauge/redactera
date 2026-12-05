@@ -25,6 +25,8 @@ interface UpdateInfo {
   updateAvailable: boolean;
   currentVersion: string;
   latestVersion: string;
+  globalLatestVersion?: string;
+  targetStatus?: 'up-to-date' | 'incompatible' | 'no-safe-target';
   releaseNotes?: string;
   publishedAt?: string;
   download?: UpdateDownload;

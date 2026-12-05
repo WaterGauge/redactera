@@ -205,13 +205,18 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
       if (result.error) {
         setUpdateFeedback({ message: result.error.code === 'UPDATE_CHECK_RATE_LIMITED'
           ? '检查更新失败：GitHub 请求已达限制，请稍后重试或打开下载页面。' : failed });
+      } else if (result.targetStatus === 'incompatible') {
+        setUpdateFeedback({ message: '较新的版本不适用于当前系统。' });
+      } else if (result.targetStatus === 'no-safe-target') {
+        setUpdateFeedback({ message: '暂时没有适用于当前设备的安全更新。' });
       } else if (result.updateAvailable || result.mirrorOutOfSync) {
         setUpdateFeedback({ release: result.updateAvailable ? result : undefined, mirrorOutOfSync: result.mirrorOutOfSync });
       } else if (result.unavailableSources?.length) {
         const unavailable = result.unavailableSources.map(source => sourceNames[source]).join('、');
         setUpdateFeedback({ message: `${unavailable}暂不可用。可访问的来源暂未发现更新。` });
       } else {
-        setUpdateFeedback({ message: `已是最新版本（${withVersionPrefix(result.currentVersion)}）` });
+        const latest = result.targetStatus === 'up-to-date' ? '已是当前系统可用的最新版本' : '已是最新版本';
+        setUpdateFeedback({ message: `${latest}（${withVersionPrefix(result.currentVersion)}）` });
       }
     } catch {
       setUpdateFeedback({ message: failed });
