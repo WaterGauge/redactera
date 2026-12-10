@@ -59,11 +59,8 @@ async function prepare(input, output, root, reference = 'HEAD') {
   }
   fs.mkdirSync(output);
   try {
-    const lines = [];
     for (const file of files) {
-      const destination = path.join(output, file.name);
-      fs.copyFileSync(file.source, destination, fs.constants.COPYFILE_EXCL);
-      lines.push(`${await hashFile(destination)}  ${file.name}\n`);
+      fs.copyFileSync(file.source, path.join(output, file.name), fs.constants.COPYFILE_EXCL);
     }
     const sourceArchive = path.join(output, prefix + '-source.tar.gz');
     const upstreamDir = prefix + '/upstream/';
@@ -78,12 +75,9 @@ async function prepare(input, output, root, reference = 'HEAD') {
       ...sourceFiles.map(file => '--add-file=' + file.source),
       '--add-virtual-file=' + upstreamDir + 'README.md:' + sourceReadme,
       '--prefix=' + prefix + '/', '--output=' + sourceArchive, commit]);
-    const sourceDigest = await hashFile(sourceArchive);
-    lines.push(`${sourceDigest}  ${path.basename(sourceArchive)}\n`);
-    fs.writeFileSync(path.join(output, 'SHA256SUMS.txt'), lines.join(''), { flag: 'wx' });
     fs.writeFileSync(path.join(output, 'RELEASE_NOTES.md'),
       `## ${version} 更新日志 / What's New\n\n${release.markdown}\n\n${template.trim()}\n\nSource commit \`${commit}\`.\n`, { flag: 'wx' });
-    return [...files.map(file => path.join(output, file.name)), sourceArchive, path.join(output, 'SHA256SUMS.txt')];
+    return [...files.map(file => path.join(output, file.name)), sourceArchive];
   } catch (error) {
     // This invocation created this exact directory; never clear an existing one.
     fs.rmSync(output, { recursive: true });

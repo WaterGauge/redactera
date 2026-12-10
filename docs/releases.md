@@ -11,12 +11,12 @@
 ## 正式发行
 
 1. **产品验收。** 在 PR 通过适用检查，固定 `package.json`、锁文件和双语更新日志。合入后按需从 `main` 运行 `Release Candidates`，取得对应运行的 Windows Setup 和 macOS DMG。验收按实际改动范围进行。已验收候选的源码树、正式版本和普通打包形态一致时，可直接采用。
-2. **发行准备与授权。** 在候选对应的干净提交中准备四件附件。运行 `node scripts/prepare-release-assets.cjs <输入目录> <新输出目录> <成品源码提交>`。输入目录的 `macOS/` 和 `Windows/` 分别放 `Redactera-<version>-arm64.dmg` 和 `Redactera-<version> Setup.exe`，`upstream/` 放发行锁指定的四份原始源码。脚本生成完整对应源码、双语说明和 `SHA256SUMS.txt`，安装包沿用验收字节。正式附注标签指向所选的 `main` 提交。上传唯一 GitHub 草稿，核对已上传附件的服务端摘要和批准内容后公开。
+2. **发行准备与授权。** 在候选对应的干净提交中运行 `node scripts/prepare-release-assets.cjs <输入目录> <新输出目录> <成品源码提交>`。输入目录的 `macOS/` 和 `Windows/` 分别放 `Redactera-<version>-arm64.dmg` 和 `Redactera-<version> Setup.exe`，`upstream/` 放发行锁指定的四份原始源码。将输出的 Windows Setup、macOS DMG 及对应源码归档上传至唯一 GitHub 草稿，以 `RELEASE_NOTES.md` 作为正文。正式附注标签指向所选的 `main` 提交。对照验收成品核对 GitHub 附件的长度及原生 SHA-256，经负责人批准后公开。
 3. **上线与镜像。** 用 GitHub 公共发行状态、服务端摘要及轻量匿名请求确认下载入口和查新路径。腾讯源同步指定的最新稳定版并核对自己的公开入口。出现实际可取得性或摘要异常时，对受影响附件补做检查。
 
 Windows 11 x64 的 WiX 离线 Setup 附带应用 MSI，支持按用户和全机安装。从 2.1.2 起，锁定的微软 VC++ x64 DLL 随应用部署。正式对应源码归档包含安装器源码、相关许可及构建输入锁。 [Windows 安装器构建](../scripts/windows-installer/wix/README.md)
 
-公开发行从 Redactera 2.0.0 开始。从 2.1.2 起，应用通过 GitHub 源和腾讯源检查正式稳定版，用户在对应的发行页面手动下载。 [安装与升级指南](public/installation.md)
+公开发行从 Redactera 2.0.0 开始。2.1.2 至 2.2.0 通过正式发行页面手动升级。自 2.2.0 起，独立安装版使用同一套签名更新元数据检查并下载适合本机的安装包，用户也可从官方发行页面手动下载。 [安装与升级指南](public/installation.md)
 
 从旧版升级时，请从同一 Releases 页面下载对应平台的安装包，核对 SHA-256 后手动安装。Windows 2.1 向导可从 1.2.0、2.0.0 或 2.0.1 迁移。新版核对原账户的设置和凭据后，可立即移除旧版，也可稍后重新打开向导再移除。macOS 从旧名应用升级时按 [安装指南](handbook/mac-signing-notarization.md#从旧名版本升级)操作。
 
