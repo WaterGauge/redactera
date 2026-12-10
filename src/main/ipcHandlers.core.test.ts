@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { registerCoreHandlers, registerIpcHandlers, updateConstants } from './ipcHandlers';
+import { registerCoreHandlers, registerIpcHandlers } from './ipcHandlers';
 import { type WriteTarget, createPathValidator } from './pathValidator';
 import { DEFAULT_SETTINGS, type AppSettings } from '../types/settings';
 
@@ -272,7 +272,7 @@ describe('registerIpcHandlers default update service', () => {
     const sender = { mainFrame: { url: pageUrl } };
     const openExternal = vi.fn().mockResolvedValue(undefined);
     registerIpcHandlers({ ...dependencies, pageUrl, mainWindowProvider: () => ({ webContents: sender }),
-      app: { ...dependencies.app, getVersion: () => '2.1.1' }, updateAuthority: 'github-manual',
+      app: { ...dependencies.app, getVersion: () => '2.1.1' }, updateAuthority: 'desktop',
       shell: { openExternal } } as any);
     const open = handlers.get('documents:openLink');
     const owner = { sender, senderFrame: sender.mainFrame };
@@ -286,123 +286,17 @@ describe('registerIpcHandlers default update service', () => {
     expect(openExternal.mock.calls).toEqual([link, ...privacyLinks].map(href => [href]));
   });
 
-  it('uses fetch-based release lookup, filters changelog, and chooses the newest semver match', async () => {
+  it('returns a structured error when opening the releases page fails', async () => {
     const handlers = new Map<string, IpcHandler>();
-    const ipcMain = {
-      handle: vi.fn((channel: string, handler: IpcHandler) => {
-        handlers.set(channel, handler);
-      }),
-    };
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: vi.fn().mockResolvedValue([
-        { tag_name: 'v1.2.1-beta.1', prerelease: true, draft: false, body: 'beta 1', html_url: 'https://example.com/b1' },
-        { tag_name: 'v1.2.1-beta.2', prerelease: true, draft: false, body: 'beta 2', html_url: 'https://example.com/b2' },
-        { tag_name: 'v1.2.1', prerelease: false, draft: false, body: 'stable', html_url: 'https://example.com/stable',
-          assets: ['Setup.exe', 'arm64.dmg'].map(suffix => ({ name: `Redactera-1.2.1-${suffix}`, state: 'uploaded', size: 1 })) },
-        { tag_name: 'v1.3.0', prerelease: false, draft: true, body: 'draft', html_url: 'https://example.com/draft' },
-      ]),
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
     registerIpcHandlers({
-      updateAuthority: 'github-manual',
-      ipcMain: ipcMain as any,
-      app: { getVersion: vi.fn(() => '1.2.0'), getPath: vi.fn() } as any,
-      shell: { openExternal: vi.fn().mockResolvedValue(undefined) } as any,
-    } as any);
-
-    const changelog = await handlers.get('updates:getVersionInfo')?.({});
-    expect(changelog.currentVersion).toBe('1.2.0');
-    expect(changelog.entries.at(-1)?.version).toBe('v1.2.0');
-
-    const stableResult = await handlers.get('updates:check')?.({});
-    expect(stableResult).toMatchObject({
-      updateAvailable: true,
-      latestVersion: '1.2.1',
-      releaseNotes: 'stable',
-    });
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      `${updateConstants.GITHUB_RELEASES_API_URL}?per_page=100&page=1`,
-      expect.objectContaining({
-        headers: expect.objectContaining({ 'User-Agent': 'PDF-Desensitization' }),
-      })
-    );
-  });
-
-
-  it.each([
-    {
-      name: 'stable-only ignores invalid and mislabeled prerelease tags',
-      installed: '2.0.0+local',
-      tags: ['v2.0.0+other', 'v2.1.0-rc.1', 'v2.1.0-rc.01', 'v02.1.0', 'v2.1.0-beta..1', 'v2.0.1'],
-      latest: '2.0.1',
-    },
-    {
-      name: 'the stable release sorts above its candidates',
-      installed: '2.0.0-rc.1',
-      tags: ['v2.0.0-rc.2', 'v2.0.0'],
-      latest: '2.0.0',
-    },
-    {
-      name: 'build metadata does not create an update',
-      installed: '2.0.0+local',
-      tags: ['v2.0.0+remote'],
-      latest: '2.0.0+local',
-    },
-  ])('$name', async ({ installed, tags, latest }) => {
-    const handlers = new Map<string, IpcHandler>();
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true, json: async () => tags.map(tag_name => ({ tag_name, draft: false, prerelease: false,
-        assets: ['Setup.exe', 'arm64.dmg'].map(suffix => ({ name: `Redactera-${tag_name.slice(1)}-${suffix}`, state: 'uploaded', size: 1 })) })),
-    }));
-    registerIpcHandlers({
-      updateAuthority: 'github-manual',
-      ipcMain: { handle: (channel: string, handler: IpcHandler) => handlers.set(channel, handler) } as any,
-      app: { getVersion: () => installed } as any,
-      shell: { openExternal: vi.fn() } as any,
-    } as any);
-    const result = await handlers.get('updates:check')?.({});
-    expect(result).toMatchObject({
-      currentVersion: installed, latestVersion: latest, updateAvailable: latest !== installed,
-    });
-  });
-
-  it('returns structured errors when fetch fails or opening releases throws', async () => {
-    const handlers = new Map<string, IpcHandler>();
-    const ipcMain = {
-      handle: vi.fn((channel: string, handler: IpcHandler) => {
-        handlers.set(channel, handler);
-      }),
-    };
-
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
-    registerIpcHandlers({
-      updateAuthority: 'github-manual',
-      ipcMain: ipcMain as any,
-      app: { getVersion: vi.fn(() => '1.2.0'), getPath: vi.fn() } as any,
-      shell: { openExternal: vi.fn().mockRejectedValue(new Error('browser blocked https://synthetic:PRIVATE@proxy.invalid')) } as any,
-    } as any);
-
-    const updateResult = await handlers.get('updates:check')?.({});
-    expect(updateResult).toEqual({
-      updateAvailable: false,
-      currentVersion: '1.2.0',
-      latestVersion: '1.2.0',
-      error: {
-        code: 'UPDATE_CHECK_FAILED',
-        message: 'Update check failed',
-      },
-    });
-
-    const openResult = await handlers.get('updates:openReleasePage')?.({});
-    expect(openResult).toEqual({
+      updateAuthority: 'desktop',
+      ipcMain: { handle: (channel: string, handler: IpcHandler) => handlers.set(channel, handler) },
+      app: { getVersion: () => '1.2.0' },
+      shell: { openExternal: vi.fn().mockRejectedValue(new Error('browser blocked https://synthetic:PRIVATE@proxy.invalid')) },
+    } as unknown as Parameters<typeof registerIpcHandlers>[0]);
+    expect(await handlers.get('updates:openReleasePage')?.({})).toEqual({
       success: false,
-      error: {
-        code: 'OPEN_RELEASE_PAGE_FAILED',
-        message: 'Unable to open release page',
-      },
+      error: { code: 'OPEN_RELEASE_PAGE_FAILED', message: 'Unable to open release page' },
     });
   });
 });

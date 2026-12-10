@@ -14,10 +14,12 @@ import { macApplicationMenu } from './main/applicationMenu';
 import { createWindowsRecoveryProbe } from './main/windowsRecovery';
 import { BACKEND_CONTRACT } from './main/backendContract';
 import { captureDesktopProfile, desktopDistribution } from './main/distribution';
+import type { TrustedUpdateConfig } from './main/trustedUpdateQuery';
 import { isLegalLanguage, systemLegalLanguage } from './types/legal';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
+declare const __DESKTOP_UPDATE_TRUST__: Pick<TrustedUpdateConfig, 'bootstrapRoot' | 'sources'> | null;
 
 const isTestEnvironment = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
 const distribution = isTestEnvironment ? null : desktopDistribution({ windowsStore: process.windowsStore, mas: process.mas });
@@ -175,6 +177,13 @@ if (shouldBootstrapApp && distribution && profile) {
       pathValidator,
       settingsManager,
       updateAuthority: distribution.updateAuthority,
+      trustedUpdates: app.isPackaged && __DESKTOP_UPDATE_TRUST__ ? {
+        ...__DESKTOP_UPDATE_TRUST__,
+        stateDirectory: path.join(profile.userData, 'updates'),
+        platform: process.platform,
+        arch: process.arch,
+        systemVersion: process.getSystemVersion(),
+      } : undefined,
       getUpdateRegion: () => app.getLocaleCountryCode(),
       pythonProcessManager,
       logger,

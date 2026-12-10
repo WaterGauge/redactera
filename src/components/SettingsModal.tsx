@@ -80,7 +80,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<{
-    message?: string; release?: UpdateCheckResult; manualDownload?: string; mirrorOutOfSync?: true; downloaded?: boolean;
+    message?: string; release?: UpdateCheckResult; manualDownload?: string; downloaded?: boolean;
   }>({ release: initialUpdate });
 
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
@@ -208,24 +208,23 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true);
     setUpdateFeedback({});
-    const failed = '检查更新失败，请检查网络后重试';
+    const failed = '暂无法确认更新。请重试或打开官方下载页面。';
     try {
       const result = await window.electronAPI.checkForUpdates();
       if (result.error) {
-        setUpdateFeedback({ message: result.error.code === 'UPDATE_CHECK_RATE_LIMITED'
-          ? '检查更新失败：GitHub 请求已达限制，请稍后重试或打开下载页面。' : failed });
+        setUpdateFeedback({ message: result.error.code === 'UPDATE_NOT_CONFIGURED'
+          ? '暂无法确认更新。可以从官方页面下载。' : failed });
       } else if (result.targetStatus === 'incompatible') {
         setUpdateFeedback({ message: '较新的版本不适用于当前系统。' });
       } else if (result.targetStatus === 'no-safe-target') {
         setUpdateFeedback({ message: '暂时没有适用于当前设备的安全更新。' });
-      } else if (result.updateAvailable || result.mirrorOutOfSync) {
-        setUpdateFeedback({ release: result.updateAvailable ? result : undefined, mirrorOutOfSync: result.mirrorOutOfSync });
+      } else if (result.updateAvailable) {
+        setUpdateFeedback({ release: result });
       } else if (result.unavailableSources?.length) {
         const unavailable = result.unavailableSources.map(source => sourceNames[source]).join('、');
         setUpdateFeedback({ message: `${unavailable}暂不可用。可访问的来源暂未发现更新。` });
       } else {
-        const latest = result.targetStatus === 'up-to-date' ? '已是当前系统可用的最新版本' : '已是最新版本';
-        setUpdateFeedback({ message: `${latest}（${withVersionPrefix(result.currentVersion)}）` });
+        setUpdateFeedback({ message: `已是当前系统可用的最新版本（${withVersionPrefix(result.currentVersion)}）` });
       }
     } catch {
       setUpdateFeedback({ message: failed });
@@ -440,18 +439,15 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
               <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases()}>
                 打开下载页面
               </button>
+              <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases({ source: 'tencent' })}>
+                打开 {sourceNames.tencent} 下载页面
+              </button>
             </div>
             {updateFeedback.message && <p role="status" className="form-help-text">{updateFeedback.message}</p>}
-            {updateFeedback.mirrorOutOfSync && <p role="status" className="form-help-text">
-              {sourceNames.tencent}与{sourceNames.github}的版本暂不一致。{updateResult ? `已按${sourceNames.github}显示可用更新。` : `${sourceNames.github}暂未提供可用更新。`}
-            </p>}
             {updateResult && (
               <div className="update-result-card">
                 <div role="status" className="update-result-title">发现新版本：{withVersionPrefix(updateResult.latestVersion)}</div>
                 <div className="update-result-meta">当前版本：{withVersionPrefix(updateResult.currentVersion)}</div>
-                {updateResult.publishedAt && (
-                  <div className="update-result-meta">发布时间：{updateResult.publishedAt}</div>
-                )}
                 {updateResult.download && (
                   <div className="update-result-meta">推荐从 {sourceNames[updateResult.download.source]} 下载</div>
                 )}
@@ -459,7 +455,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                   <MarkdownContent markdown={updateResult.releaseNotes} />
                 </div>}
                 <div className="validate-row">
-                  {updateResult.verifiedDownload && (downloadingUpdate ?
+                  {downloadingUpdate ?
                     <button type="button" className="btn-validate" onClick={() => void window.electronAPI.cancelUpdateDownload()}>
                       取消下载
                     </button> : updateFeedback.downloaded ?
@@ -468,9 +464,9 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                       </button> :
                       <button type="button" className="btn-validate" onClick={() => void handleDownloadUpdate()}>
                         下载更新
-                      </button>)}
+                    </button>}
                   <button type="button" className="btn-validate" onClick={() => void handleOpenReleases(updateResult.download)}>
-                    {updateResult.verifiedDownload ? '打开下载页面' : '前往下载'}
+                    在浏览器中下载
                   </button>
                   {updateResult.alternativeDownload && (
                     <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(updateResult.alternativeDownload)}>
