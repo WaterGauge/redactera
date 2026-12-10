@@ -67,7 +67,6 @@ interface Operation {
   readonly writing: boolean;
   readonly backendId: string;
   readonly cancelling?: boolean;
-  readonly exporting: boolean;
   readonly options: ExportOptions | null;
 }
 interface Session {
@@ -250,8 +249,10 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
     const current = sessionRef.current;
     if (current.operation?.writing) return;
     const pendingExport = current.pendingExport && { ...current.pendingExport, options: null };
+    const operation = current.backend && current.operation && !resultReady(current)
+      ? { ...current.operation, options: null } : null;
     commit({ ...current, settingsOpen: true,
-      exportDialog: null, pendingExport, retryExport: null, operation: null, progress: null });
+      exportDialog: null, pendingExport, retryExport: null, operation, progress: operation ? current.progress : null });
   };
   const beginOperation = (status: string, options: ExportOptions | null, confirmed: ExportDecision | null) => {
     const current = sessionRef.current;
@@ -263,7 +264,7 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
       return null;
     }
     const operation: Operation = { id: ++operationSequence.current, input: current.input, writing: false,
-      backendId: `ui_${crypto.randomUUID()}`, exporting: options !== null, options };
+      backendId: `ui_${crypto.randomUUID()}`, options };
     commit({ ...current, operation, status, progress: null, pendingExport: null, retryExport: null, saved: null });
     return operation;
   };
@@ -287,16 +288,18 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
     return true;
   };
   const finishOperation = (operation: Operation) => {
-    if (mounted.current && sessionRef.current.operation?.id === operation.id && !sessionRef.current.operation.cancelling) {
-      if (operation.exporting) pendingExportFocus.current = operation;
-      commit({ ...sessionRef.current, operation: null, progress: null });
+    const current = sessionRef.current;
+    if (mounted.current && current.operation?.id === operation.id && !current.operation.cancelling) {
+      if (current.operation.options) pendingExportFocus.current = operation;
+      commit({ ...current, operation: null, progress: null });
     }
   };
   const operationError = (operation: Operation, error: unknown) => {
-    if (isCurrentOperation(operation)) commit({ ...sessionRef.current,
-      status: '错误：' + userError(error, operation.exporting && resultReady(sessionRef.current) ? 'export' : 'process'),
-      retryExport: operation.options && resultReady(sessionRef.current) && sessionRef.current.result
-        ? { result: sessionRef.current.result, options: operation.options } : null });
+    if (!isCurrentOperation(operation)) return;
+    const current = sessionRef.current;
+    const options = current.operation?.options;
+    const retryExport = options && current.result && resultReady(current) ? { result: current.result, options } : null;
+    commit({ ...current, status: '错误：' + userError(error, retryExport ? 'export' : 'process'), retryExport });
   };
 
   const runBackend = async (operation: Operation, action: string, payload: Record<string, unknown>) => {
@@ -367,6 +370,7 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
     if (!operation) return;
     try {
       let result = current.result;
+      let exportOptions = operation.options;
       if (!resultReady(current) || !result) {
         const { paddle_api_url, ocr_language, export_dpi, fuzzy_match_enabled,
           fuzzy_match_threshold, redaction_scope } = operation.input.settings;
@@ -385,13 +389,14 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
         result = { input: operation.input, path: response.output_path, warnings: [...(response.warnings ?? [])],
           sanitization: response.sanitization, review };
         commit({ ...sessionRef.current, result, previewError: null, status: '' });
-        if (options && needsExportDecision(review, result.warnings)) {
-          commit({ ...sessionRef.current, pendingExport: { result, options } });
+        exportOptions = sessionRef.current.operation?.options ?? null;
+        if (exportOptions && needsExportDecision(review, result.warnings)) {
+          commit({ ...sessionRef.current, pendingExport: { result, options: exportOptions } });
           return;
         }
       }
       if (!isCurrentResult(operation, result)) return;
-      if (options) await exportResult(operation, result, options);
+      if (exportOptions) await exportResult(operation, result, exportOptions);
       else commit({ ...sessionRef.current, status: '' });
     } catch (error) { operationError(operation, error); }
     finally { finishOperation(operation); }

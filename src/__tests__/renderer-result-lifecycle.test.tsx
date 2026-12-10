@@ -146,6 +146,8 @@ function makeAPI() {
     validateBaidu: vi.fn().mockResolvedValue({ valid: true }),
     checkForUpdates: vi.fn().mockResolvedValue({ updateAvailable: false }),
     checkForUpdatesOnStartup: vi.fn().mockResolvedValue(undefined),
+    downloadUpdate: vi.fn<Window['electronAPI']['downloadUpdate']>(),
+    onUpdateDownloadProgress: vi.fn<Window['electronAPI']['onUpdateDownloadProgress']>().mockReturnValue(vi.fn()),
     openReleasePage: vi.fn().mockResolvedValue({ success: true }),
     readPdfPreview: vi.fn(),
   };
@@ -598,6 +600,23 @@ describe('CR-004 result lifecycle through the real App', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('upload-zone')); });
     expect(screen.getByTestId('open-export-button')).toBeEnabled();
     expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+  });
+
+  it.each(['desensitize-button', 'open-export-button'])('allows a verified download during recognition started with %s', async (button) => {
+    await ready();
+    const recognition = deferred<unknown>();
+    api.processAction.mockReturnValueOnce(recognition.promise);
+    api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.downloadUpdate.mockResolvedValueOnce('downloaded');
+    fireEvent.click(screen.getByTestId(button));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
+    expect(screen.getByText('更新已下载并通过校验。')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '关闭设置' })); });
+    await act(async () => { recognition.resolve({ ...output, warnings: [] }); });
+    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+    expect(api.saveFile).not.toHaveBeenCalled();
   });
 
   it('withdraws the old result when retry starts, keeps it withdrawn on failure, and permits a later retry', async () => {
