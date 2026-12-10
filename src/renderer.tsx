@@ -16,6 +16,7 @@ import { userError } from './utils/userError';
 import { backendStartupFailure } from './utils/backendStartupFailure';
 import { readKeywords, keywordMaskCount, needsExportDecision, exportName } from './workflow';
 import { readMotionPreference, writeMotionPreference, type MotionPreference } from './utils/uiPreferences';
+import { useDesktopUpdates } from './utils/useDesktopUpdates';
 
 const OCR_MODE_LABELS: Record<string, string> = {
   local: '本地识别',
@@ -92,9 +93,15 @@ function resultReady(current: Session): boolean {
 
 function App({ initialStatus = '' }: { initialStatus?: string }) {
   const [startupUpdate, setStartupUpdate] = useState<UpdateCheckResult>();
+  const updates = useDesktopUpdates();
+  const { offerStartupUpdate } = updates;
   useEffect(() => {
-    void window.electronAPI.checkForUpdatesOnStartup().then(setStartupUpdate, () => undefined);
-  }, []);
+    void window.electronAPI.checkForUpdatesOnStartup().then(update => {
+      if (!update) return;
+      setStartupUpdate(update);
+      offerStartupUpdate(update);
+    }, () => undefined);
+  }, [offerStartupUpdate]);
   const [session, setSession] = useState<Session>(() => ({
     input: { version: 0, filePath: null, fileName: null, keywords: [], settings: { ...DEFAULT_SETTINGS } },
     result: null, operation: null, status: initialStatus, fileLoading: false, settingsReady: false, settingsOpen: false,
@@ -605,7 +612,7 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
             : <div className="preview-empty"><FileIcon /><h2>选择要打码的 PDF</h2></div>}
         </main>
       </div>
-      {showSettings && <SettingsModal initialUpdate={startupUpdate} motionPreference={motion} onMotionPreferenceChange={setMotionPreference}
+      {showSettings && <SettingsModal updates={updates} motionPreference={motion} onMotionPreferenceChange={setMotionPreference}
         onClose={credentialsEdited => { void refreshSettings(credentialsEdited); }} />}
       {exportTarget && exportTarget.input === session.input && exportTarget.result === session.result &&
         <ExportDialog fileName={exportTarget.input.fileName ?? '文档.pdf'} defaultDpi={exportTarget.input.settings.export_dpi}

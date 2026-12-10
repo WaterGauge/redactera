@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
 import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
-import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload, type UpdateDownloadResult, type VersionInfo } from '../types/updates';
+import { RELEASES_PAGE_URL, type VersionInfo } from '../types/updates';
+import type { useDesktopUpdates } from '../utils/useDesktopUpdates';
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
 import { ModalDialog } from './ModalDialog';
@@ -11,20 +12,7 @@ import { LegalDocumentDialog, LegalLanguagePreferenceSelect, type LegalDocument 
 import { systemLegalLanguage, type LegalLanguagePreference, type LegalStartupState } from '../types/legal';
 import type { MotionPreference } from '../utils/uiPreferences';
 
-interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; initialUpdate?: UpdateCheckResult; }
-
-const UPDATE_SOURCE_NAMES = {
-  'zh-Hans': { github: 'GitHub 源', tencent: '腾讯源' },
-  en: { github: 'GitHub', tencent: 'Tencent Mirror' },
-} as const;
-
-const UPDATE_DOWNLOAD_MESSAGES: Record<UpdateDownloadResult, string> = {
-  downloaded: '更新已下载并通过校验。',
-  cancelled: '已取消下载。',
-  busy: '已有更新正在下载。',
-  'check-again': '可用更新已变化，请重新检查后再下载。',
-  failed: '下载或校验失败，请重试或打开官方下载页面。',
-};
+interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; updates: ReturnType<typeof useDesktopUpdates>; }
 
 const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
   { value: 'local', label: '本地识别', desc: '在本机识别，不上传文档' },
@@ -48,7 +36,9 @@ function findScopeIndex(scope: RedactionScope): number {
   return idx === -1 ? 1 : idx;
 }
 
-export function SettingsModal({ onClose, motionPreference = 'system', onMotionPreferenceChange, initialUpdate }: Props) {
+export function SettingsModal({ onClose, motionPreference = 'system', onMotionPreferenceChange, updates }: Props) {
+  const { updateFeedback, checkingUpdates, downloadingUpdate, sourceNames,
+    handleOpenReleases, handleCheckUpdates, handleDownloadUpdate } = updates;
   const [draftMotion, setDraftMotion] = useState(motionPreference);
   const mountedRef = useRef(false);
   const settingsReadSequence = useRef(0);
@@ -77,12 +67,6 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const currentChangelog = versionInfo?.entries.find(entry =>
     withVersionPrefix(entry.version) === withVersionPrefix(versionInfo.currentVersion));
   const changelogHistory = versionInfo?.entries.filter(entry => entry !== currentChangelog).reverse() ?? [];
-  const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
-  const [updateFeedback, setUpdateFeedback] = useState<{
-    message?: string; release?: UpdateCheckResult; manualDownload?: string; downloaded?: boolean;
-  }>({ release: initialUpdate });
-
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
     const sequence = ++settingsReadSequence.current;
     loadingSettingsRef.current = true;
@@ -189,66 +173,6 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     ? `${pkg.branding.nameZh} ${withVersionPrefix(versionInfo.currentVersion).slice(1)}`
     : versionInfo === null ? '未知' : '加载中...';
   const updateResult = updateFeedback.release;
-  const sourceNames = UPDATE_SOURCE_NAMES[systemLegalLanguage(navigator.languages)];
-
-  const handleOpenReleases = async (download?: UpdateDownload) => {
-    try {
-      const result = await (download ? window.electronAPI.openReleasePage(download) : window.electronAPI.openReleasePage());
-      if (result.success) {
-        setUpdateFeedback(feedback => feedback.manualDownload ? { ...feedback, message: undefined, manualDownload: undefined } : feedback);
-        return;
-      }
-    } catch {
-      // Opening the browser can fail at the IPC boundary as well as in Main.
-    }
-    setUpdateFeedback(feedback => ({ ...feedback, message: '无法打开下载页面，请手动访问下方链接',
-      manualDownload: download?.source === 'tencent' ? TENCENT_RELEASES_PAGE_URL : RELEASES_PAGE_URL }));
-  };
-
-  const handleCheckUpdates = async () => {
-    setCheckingUpdates(true);
-    setUpdateFeedback({});
-    const failed = '暂无法确认更新。请重试或打开官方下载页面。';
-    try {
-      const result = await window.electronAPI.checkForUpdates();
-      if (result.error) {
-        setUpdateFeedback({ message: result.error.code === 'UPDATE_NOT_CONFIGURED'
-          ? '暂无法确认更新。可以从官方页面下载。' : failed });
-      } else if (result.targetStatus === 'incompatible') {
-        setUpdateFeedback({ message: '较新的版本不适用于当前系统。' });
-      } else if (result.targetStatus === 'no-safe-target') {
-        setUpdateFeedback({ message: '暂时没有适用于当前设备的安全更新。' });
-      } else if (result.updateAvailable) {
-        setUpdateFeedback({ release: result });
-      } else if (result.unavailableSources?.length) {
-        const unavailable = result.unavailableSources.map(source => sourceNames[source]).join('、');
-        setUpdateFeedback({ message: `${unavailable}暂不可用。可访问的来源暂未发现更新。` });
-      } else {
-        setUpdateFeedback({ message: `已是当前系统可用的最新版本（${withVersionPrefix(result.currentVersion)}）` });
-      }
-    } catch {
-      setUpdateFeedback({ message: failed });
-    } finally {
-      setCheckingUpdates(false);
-    }
-  };
-
-  const handleDownloadUpdate = async () => {
-    setDownloadingUpdate(true);
-    setUpdateFeedback(feedback => ({ ...feedback, downloaded: false, message: '正在准备下载更新。' }));
-    const stop = window.electronAPI.onUpdateDownloadProgress(({ source, percent }) => {
-      setUpdateFeedback(feedback => ({ ...feedback, message: `正在通过${sourceNames[source]}下载 ${percent}%` }));
-    });
-    try {
-      const status = await window.electronAPI.downloadUpdate();
-      setUpdateFeedback(feedback => ({ ...feedback, message: UPDATE_DOWNLOAD_MESSAGES[status], downloaded: status === 'downloaded' }));
-    } catch {
-      setUpdateFeedback(feedback => ({ ...feedback, message: UPDATE_DOWNLOAD_MESSAGES.failed }));
-    } finally {
-      stop();
-      setDownloadingUpdate(false);
-    }
-  };
 
   return <>
     <ModalDialog className="drawer" labelledBy="settings-title" onDismiss={handleClose}>
@@ -422,7 +346,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
             </div>
           </div>
 
-          <details className="form-section optional-settings" open={initialUpdate ? true : undefined}>
+          <details className="form-section optional-settings" open={updateResult ? true : undefined}>
             <summary>更新与版本</summary>
             <label className="form-label">
               <input type="checkbox" checked={settings.automatic_update_checks}

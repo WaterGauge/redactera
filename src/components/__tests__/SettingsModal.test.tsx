@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { SettingsModal } from '../SettingsModal';
+import { TestSettings as SettingsModal } from '../../__tests__/renderSettings';
 import { DEFAULT_SETTINGS } from '../../types/settings';
 
 // Mock electron API

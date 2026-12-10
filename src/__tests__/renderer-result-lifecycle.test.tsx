@@ -2,6 +2,7 @@ import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DEFAULT_SETTINGS } from '../types/settings';
+import type { UpdateDownloadResult } from '../types/updates';
 
 const capture = vi.hoisted(() => ({ element: null as React.ReactElement | null }));
 vi.mock('react-dom/client', async (importOriginal) => ({
@@ -605,18 +606,23 @@ describe('CR-004 result lifecycle through the real App', () => {
   it.each(['desensitize-button', 'open-export-button'])('allows a verified download during recognition started with %s', async (button) => {
     await ready();
     const recognition = deferred<unknown>();
+    const updateDownload = deferred<UpdateDownloadResult>();
     api.processAction.mockReturnValueOnce(recognition.promise);
     api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
-    api.downloadUpdate.mockResolvedValueOnce('downloaded');
+    api.downloadUpdate.mockReturnValueOnce(updateDownload.promise);
     fireEvent.click(screen.getByTestId(button));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
-    expect(screen.getByText('更新已下载并通过校验。')).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '关闭设置' })); });
     await act(async () => { recognition.resolve({ ...output, warnings: [] }); });
     expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
     expect(api.saveFile).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    expect(screen.getByRole('button', { name: '取消下载' })).toBeEnabled();
+    await act(async () => { updateDownload.resolve('downloaded'); });
+    expect(screen.getByText('更新已下载并通过校验。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '显示安装文件' })).toBeEnabled();
   });
 
   it('withdraws the old result when retry starts, keeps it withdrawn on failure, and permits a later retry', async () => {
