@@ -12,20 +12,18 @@ const appDirectory = path.join(project, 'out', `${branding.name}-win32-x64`);
 function buildNativeInstallerResources(staging, source, icon) {
   const programFiles = process.env['ProgramFiles(x86)'];
   const vswhere = path.join(programFiles, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
-  const installation = execFileSync(vswhere, [
-    '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
-    '-property', 'installationPath',
-  ], { encoding: 'utf8' }).trim();
-  const tools = path.join(installation, 'VC', 'Tools', 'MSVC');
-  const version = fs.readdirSync(tools).filter(name => /^14\.44\.\d+$/.test(name)).sort().at(-1);
-  if (!version) throw new Error('The Windows location check requires the existing MSVC v143 14.44 tools.');
-  const vc = path.join(tools, version);
+  const compiler = execFileSync(vswhere, [
+    '-all', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+    '-find', 'VC\\Tools\\MSVC\\14.44.*\\bin\\Hostx64\\x64\\cl.exe',
+  ], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+  if (!compiler) throw new Error('The Windows location check requires the existing MSVC v143 14.44 tools.');
+  const binaries = path.dirname(compiler);
+  const vc = path.resolve(binaries, '../../..');
   const sdk = path.join(programFiles, 'Windows Kits', '10');
   const sdkVersion = '10.0.26100.0';
-  const binaries = path.join(vc, 'bin', 'Hostx64', 'x64');
   const include = [path.join(vc, 'include'), ...['shared', 'um', 'ucrt', 'winrt'].map(name => path.join(sdk, 'Include', sdkVersion, name))];
   const lib = [path.join(vc, 'lib', 'x64'), ...['um', 'ucrt'].map(name => path.join(sdk, 'Lib', sdkVersion, name, 'x64'))];
-  execFileSync(path.join(binaries, 'cl.exe'), [
+  execFileSync(compiler, [
     '/nologo', '/std:c++17', '/O2', '/MT', '/EHsc', '/DUNICODE', '/D_UNICODE', '/LD',
     path.join(source, 'InstallLocation.cpp'), path.join(source, 'DesktopShortcut.cpp'),
     '/link', '/OUT:' + path.join(staging, 'Redactera.InstallLocation.dll'), 'msi.lib', 'advapi32.lib',
