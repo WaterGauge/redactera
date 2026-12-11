@@ -44,7 +44,7 @@
       <Directory Id="INSTALLFOLDER" Name="Redactera">
         <Component Id="UpdateLauncher">
           <File Id="UpdateLauncherExe" Name="Redactera.UpdateLauncher.exe"
-                SourceFile="!(bindpath.ManagedBA)\Redactera.UpdateLauncher.exe" KeyPath="yes" />
+                Source="!(bindpath.ManagedBA)\Redactera.UpdateLauncher.exe" KeyPath="yes" />
         </Component>
         <Component Id="ApplicationEntryPoint">
           <File Id="RedacteraExe" Source="!(bindpath.App)\Redactera.exe" KeyPath="yes">
