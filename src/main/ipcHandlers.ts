@@ -79,6 +79,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function owningPage(event: IpcMainInvokeEvent, window: BrowserWindow | null, pageUrl?: string): WebContents | undefined {
+  const owner = window && !window.isDestroyed() ? window.webContents : null;
+  const frame = event.senderFrame;
+  if (!pageUrl || !owner || owner.isDestroyed() || event.sender !== owner || !frame || frame !== owner.mainFrame) return;
+  try {
+    // Chromium serializes spaces and Unicode in the installed page URL.
+    if (new URL(frame.url).href === new URL(pageUrl).href) return owner;
+  } catch {
+    return;
+  }
+}
+
 function validateProcessingRequest(request: unknown, validator: PathValidator): {
   action: PdfAction; payload: Record<string, unknown> & { file_path: string }; operationId?: string;
 } {
@@ -391,15 +403,7 @@ export function registerCoreHandlers({
 
   const importDropped = createDroppedPdfImporter({ temporaryRoot, pathValidator, fsImpl });
   ipcMain.handle('file:saveDragged', async (event, payload: unknown) => {
-    const isOwner = () => {
-      try {
-        const window = mainWindowProvider();
-        const owner = window && !window.isDestroyed() ? window.webContents : null;
-        const frame = event.senderFrame;
-        return Boolean(pageUrl && owner && !owner.isDestroyed() && event.sender === owner &&
-          frame && frame === owner.mainFrame && new URL(frame.url).href === new URL(pageUrl).href);
-      } catch { return false; }
-    };
+    const isOwner = () => Boolean(owningPage(event, mainWindowProvider(), pageUrl));
     if (!isOwner()) return null;
     try { return await importDropped(payload, isOwner); }
     catch (error) {
@@ -424,15 +428,10 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
 
   registerCoreHandlers(dependencies);
 
-  function owningPage(event: IpcMainInvokeEvent): WebContents | undefined {
-    const owner = dependencies.mainWindowProvider()?.webContents;
-    const frame = event.senderFrame;
-    return owner && event.sender === owner && frame && frame === owner.mainFrame && frame.url === dependencies.pageUrl
-      ? owner : undefined;
-  }
+  const updateOwner = (event: IpcMainInvokeEvent) => owningPage(event, dependencies.mainWindowProvider(), dependencies.pageUrl);
 
   ipcMain.handle('documents:openLink', async (event, href: unknown): Promise<boolean> => {
-    if (!owningPage(event) || typeof href !== 'string') return false;
+    if (!updateOwner(event) || typeof href !== 'string') return false;
     try {
       const url = new URL(href);
       const project = `/${RELEASES_REPOSITORY.toLowerCase()}`;
@@ -469,7 +468,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
   }
 
   ipcMain.handle('updates:checkOnStartup', async (event): Promise<UpdateCheckResult | undefined> => {
-    if (!trustedUpdates || checkedOnStartup || !owningPage(event) || !dependencies.settingsManager.readLegalStatus().acknowledged) {
+    if (!trustedUpdates || checkedOnStartup || !updateOwner(event) || !dependencies.settingsManager.readLegalStatus().acknowledged) {
       return;
     }
     const preferences = dependencies.settingsManager.readPreferences();
@@ -510,7 +509,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
   });
 
   ipcMain.handle('updates:download', async (event): Promise<UpdateDownloadResult> => {
-    const owner = owningPage(event);
+    const owner = updateOwner(event);
     const offered = checkedInstaller;
     if (!owner || !trustedUpdates || !offered) return 'check-again';
     if (updateDownload || updateInstall) return 'busy';
@@ -538,17 +537,17 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
   });
 
   ipcMain.handle('updates:cancelDownload', (event): void => {
-    if (owningPage(event)) cancelUpdateDownload();
+    if (updateOwner(event)) cancelUpdateDownload();
   });
 
   ipcMain.handle('updates:revealDownload', (event): void => {
-    if (owningPage(event) && downloadedInstaller) dependencies.revealFile?.(downloadedInstaller.file);
+    if (updateOwner(event) && downloadedInstaller) dependencies.revealFile?.(downloadedInstaller.file);
   });
 
   ipcMain.handle('updates:install', async (event, work: unknown): Promise<UpdateInstallResult> => {
     const { prepareUpdateInstall, quitForUpdate } = dependencies;
     const window = dependencies.mainWindowProvider();
-    if (!window || !owningPage(event) || !isRecord(work) || !downloadedInstaller ||
+    if (!window || !owningPage(event, window, dependencies.pageUrl) || !isRecord(work) || !downloadedInstaller ||
         !prepareUpdateInstall || !quitForUpdate || !trustedUpdates) return 'manual';
     if (updateDownload || updateInstall) return 'busy';
     const active = work.active === true;

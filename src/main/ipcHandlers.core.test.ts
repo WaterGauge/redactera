@@ -268,10 +268,10 @@ describe('registerCoreHandlers', () => {
 describe('registerIpcHandlers default update service', () => {
   it('opens offline document links through the application frame for supported destinations', async () => {
     const { handlers, dependencies } = createHarness();
-    const pageUrl = 'file:///redactera/index.html';
-    const sender = { mainFrame: { url: pageUrl } };
+    const pageUrl = 'file:///C:/Program Files/页隐/resources/app.asar/index.html';
+    const sender = { mainFrame: { url: new URL(pageUrl).href }, isDestroyed: () => false };
     const openExternal = vi.fn().mockResolvedValue(undefined);
-    registerIpcHandlers({ ...dependencies, pageUrl, mainWindowProvider: () => ({ webContents: sender }),
+    registerIpcHandlers({ ...dependencies, pageUrl, mainWindowProvider: () => ({ webContents: sender, isDestroyed: () => false }),
       app: { ...dependencies.app, getVersion: () => '2.1.1' }, updateAuthority: 'desktop',
       shell: { openExternal } } as any);
     const open = handlers.get('documents:openLink');
@@ -283,6 +283,8 @@ describe('registerIpcHandlers default update service', () => {
     expect(await open?.(owner, 'https://docs.cnb.cool/en/saas/terms.html')).toBe(false);
     expect(await open?.(owner, 'file:///private/fixture')).toBe(false);
     expect(await open?.({ ...owner, senderFrame: { url: pageUrl } }, link)).toBe(false);
+    sender.mainFrame.url += '#other';
+    expect(await open?.(owner, link)).toBe(false);
     expect(openExternal.mock.calls).toEqual([link, ...privacyLinks].map(href => [href]));
   });
 
