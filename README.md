@@ -6,7 +6,7 @@
 
 页隐可以按关键词移除 PDF 中的敏感内容，支持文本、扫描件和混合页面。处理后保存一份新文件。
 
-[下载安装包与 SHA256 校验文件](https://github.com/WaterGauge/redactera/releases)
+[下载安装包](https://github.com/WaterGauge/redactera/releases)
 
 页隐 2.0.0 是本仓库的首个公开发行版。旧版应用使用 PDF Desensitization 名称。
 
@@ -30,7 +30,7 @@
 
 ## 安装
 
-从 Releases 选择适合系统和处理器的安装包，并与同一版本的 SHA256 校验文件核对。macOS 和 Windows 的可用附件及要求以对应版本为准。
+从官方发行页面选择适合系统和处理器的安装包。需要核对下载时，可对照 GitHub 同版附件的原生摘要。 [安装与升级指南](docs/public/installation.md)
 
 旧版用户可下载当前发行版手动升级。Windows 11 x64 使用离线 Setup，默认仅为当前账户安装。macOS 发行采用临时签名（ad hoc），首次打开及旧名应用迁移见 [macOS 安装说明](docs/handbook/mac-signing-notarization.md)。
 
@@ -46,4 +46,4 @@ Redactera is a desktop app for removing sensitive PDF content by keyword. Open a
 
 OCR runs locally by default. Cloud OCR requires approval for the selected service. PaddleOCR receives a static PDF copy with the original content. Baidu OCR receives images of pages that need recognition before redaction. Check the exported copy before sharing, especially for scanned documents. [Privacy Notice](docs/legal/PRIVACY.en.md)
 
-The screenshot shows the development build. To upgrade from PDF Desensitization, get the current installer and SHA256 checksums from [Releases](https://github.com/WaterGauge/redactera/releases). For macOS installation and migration from the earlier app name, see the [macOS first-launch guide](docs/handbook/mac-signing-notarization.md).
+The screenshot shows the development build. Download the installer for your platform from the official release pages. The installation guide covers optional download verification and upgrades from earlier versions. [GitHub releases](https://github.com/WaterGauge/redactera/releases) · [Installation and upgrades](docs/public/installation.md)
