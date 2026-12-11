@@ -1,8 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { createHash, randomUUID } = require('node:crypto');
-const { branding, installIdentity, productName, version: packageVersion } = require('../../../package.json');
+const { randomUUID } = require('node:crypto');
+const { branding, installIdentity, version: packageVersion } = require('../../../package.json');
 const { msiVersionForRelease } = require('./version.cjs');
 const { withToolchain } = require('./prepare.cjs');
 const project = path.resolve(__dirname, '../../..');
@@ -67,7 +67,6 @@ async function buildManagedBootstrapper(apiPackage, staging, resources) {
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
     '/out:' + path.join(staging, 'Redactera.Bootstrapper.exe'),
     '/win32manifest:' + path.join(source, 'Bootstrapper.manifest'),
-    '/resource:' + path.join(source, 'legacy-releases.json') + ',Redactera.LegacyReleases',
     '/resource:' + path.join(source, 'Wizard.xaml') + ',Redactera.Wizard',
     '/resource:' + path.join(project, 'assets/redactera-windows.png') + ',Redactera.Brand',
     '/resource:' + path.join(project, 'LICENSE') + ',Redactera.License',
@@ -76,20 +75,16 @@ async function buildManagedBootstrapper(apiPackage, staging, resources) {
     ...legalResources,
     '/reference:' + api,
     '/reference:' + path.join(framework, 'System.Xaml.dll'),
-    '/reference:' + path.join(framework, 'System.Web.Extensions.dll'),
     '/reference:' + path.join(framework, 'System.Windows.Forms.dll'),
     ...['WindowsBase.dll', 'PresentationCore.dll', 'PresentationFramework.dll']
       .map(file => '/reference:' + path.join(framework, 'WPF', file)),
     path.join(source, 'Bootstrapper.cs'),
-    path.join(source, 'LegacyMigration.cs'),
   ], { stdio: 'inherit' });
   fs.copyFileSync(path.join(source, 'Bootstrapper.exe.config'), path.join(staging, 'Redactera.Bootstrapper.exe.config'));
 }
 
 async function buildInstaller(toolchain, apiPackage) {
   const resources = path.join(appDirectory, 'resources');
-  const executable = path.join(appDirectory, branding.name + '.exe');
-  const executableSha256 = createHash('sha256').update(fs.readFileSync(executable)).digest('hex');
   const version = packageVersion;
   const msiVersion = msiVersionForRelease(version);
 
@@ -108,17 +103,13 @@ async function buildInstaller(toolchain, apiPackage) {
   try {
     await buildManagedBootstrapper(apiPackage, staging, resources);
     const bootstrapper = ['-b', `ManagedBA=${staging}`];
-    const profile = [
-      '-d', `AppProfile=${productName}`,
-      '-d', `AppExeSha256=${executableSha256}`,
-    ];
     const msi = path.join(staging, 'Redactera.msi');
     const bundle = path.join(staging, setup);
     buildWix(['-d', `MsiVersion=${msiVersion}`, '-d', `AppUserModelId=com.squirrel.${installIdentity.squirrelName}.${branding.name}`,
       ...bootstrapper, '-o', msi, path.join(__dirname, 'Package.wxs')]);
     buildWix(['-ext', path.join(toolchain, 'util', 'WixToolset.Util.wixext.dll'),
       '-b', staging, '-d', `SquirrelName=${installIdentity.squirrelName}`,
-      ...bootstrapper, ...profile, '-o', bundle, path.join(__dirname, 'Bundle.wxs')]);
+      ...bootstrapper, '-o', bundle, path.join(__dirname, 'Bundle.wxs')]);
     const attached = path.join(staging, 'attached');
     runWix(['burn', 'extract'], [bundle, '-o', attached]);
     const attachedFiles = fs.readdirSync(attached, { withFileTypes: true });

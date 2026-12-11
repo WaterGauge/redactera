@@ -30,7 +30,6 @@ export interface SettingsManager {
   readLegalStatus(): LegalStatus;
   acknowledgeLegalDocuments(preference: LegalLanguagePreference): boolean;
   saveLegalLanguagePreference(preference: LegalLanguagePreference): boolean;
-  verifyInstallerProfile(expectedRevision: string): boolean;
   writeSettings(settings: AppSettings, approvedRecipient?: string): void;
   writePreferences(settings: AppSettings, approvedRecipient?: string): void;
   validateBaiduKeys(apiKey: string, secretKey: string): Promise<boolean>;
@@ -211,11 +210,6 @@ export function createSettingsManager({
       : { ocr_mode: 'baidu', baidu_api_key: settings.baidu_api_key, baidu_secret_key: settings.baidu_secret_key };
   };
 
-  const verifyInstallerProfile = (expectedRevision: string): boolean => {
-    const { revision, status } = readStored();
-    return revision === expectedRevision && !credentialStorageBlocked(status);
-  };
-
   const replaceSettings = (serialized: string): void => {
     const temporary = path.join(path.dirname(getSettingsPath()), `.settings-${randomUUID()}.tmp`);
     let descriptor: number | undefined;
@@ -360,7 +354,6 @@ export function createSettingsManager({
     readLegalStatus,
     acknowledgeLegalDocuments: preference => writeLegalSettings(preference, true),
     saveLegalLanguagePreference: preference => writeLegalSettings(preference, false),
-    verifyInstallerProfile,
     writeSettings,
     writePreferences,
     validateBaiduKeys,

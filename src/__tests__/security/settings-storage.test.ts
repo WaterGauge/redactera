@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createHash } from 'node:crypto';
 import path from 'path';
 import { createSettingsManager } from '../../main/settingsManager';
 import { LEGAL_DOCUMENT_REVISIONS } from '../../types/legal';
@@ -106,18 +105,6 @@ describe('real settings manager credential boundary', () => {
     expect(h.manager.acknowledgeLegalDocuments('system')).toBe(false);
     expect(h.manager.readLegalStatus().acknowledged).toBe(false);
     expect([...h.files.values()]).toEqual([original]);
-  });
-
-  it('verifies the captured installer revision only when the original credentials are readable', () => {
-    const h = harness(encrypted(), true, 'win32');
-    const original = h.raw!;
-    const revision = createHash('sha256').update(original).digest('hex');
-    expect(h.manager.verifyInstallerProfile(revision)).toBe(true);
-    expect(h.manager.verifyInstallerProfile('missing')).toBe(false);
-    h.state.decryptError = true;
-    expect(h.manager.verifyInstallerProfile(revision)).toBe(false);
-    expect(h.raw).toBe(original);
-    expect(h.fsImpl.openSync).not.toHaveBeenCalled();
   });
 
   it.each([undefined, encrypted()])('loads preferences without querying or unlocking secure storage', initial => {

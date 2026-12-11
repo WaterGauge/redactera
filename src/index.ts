@@ -97,11 +97,6 @@ function createWindow(): void {
 
 if (shouldBootstrapApp && distribution && profile) {
   app.whenReady().then(() => {
-    if (process.platform === 'win32' && app.isPackaged && app.commandLine.hasSwitch('installer-verify-profile')) {
-      const expected = app.commandLine.getSwitchValue('installer-verify-profile');
-      app.exit(settingsManager.verifyInstallerProfile(expected) ? 0 : 1);
-      return;
-    }
     if (process.platform === 'darwin') {
       if (!app.isPackaged) app.dock?.setIcon(path.join(app.getAppPath(), 'assets', 'redactera-macos.png'));
       Menu.setApplicationMenu(Menu.buildFromTemplate(macApplicationMenu(app.getPreferredSystemLanguages())));

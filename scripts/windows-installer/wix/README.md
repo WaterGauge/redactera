@@ -4,7 +4,7 @@
 
 ## 维护
 
-交互升级保留安装范围和目录。早期 Squirrel 版本需要打开向导，由原账户完成读回并确认何时移除旧版。
+交互升级保留安装范围和目录。早期 Squirrel 版本先使用原安装账户通过 2.1.2 向导完成迁移，再安装新版。 [2.1.2 过渡版](https://github.com/WaterGauge/redactera/releases/tag/v2.1.2)
 
 以下命令可用于静默安装、修复和卸载。卸载也可从 Windows 设置中启动。全机安装及其维护操作需要管理员授权。
 
@@ -27,5 +27,3 @@ Windows 冻结后端从已获授权的 Visual Studio 工具链获取 [上游锁]
 构建使用 .NET Framework 4.8。`WIX_DOTNET` 可指定原生 `dotnet.exe`，默认从 `PATH` 读取。Forge 验证实际应用包，WiX 生成并回提核对 `Redactera-<version> Setup.exe` 中唯一的应用 MSI。对应源码归集时计算最终 Setup 的 SHA-256。
 
 WPF 自选位置使用本机现有 MSVC v143 14.44 和 Windows SDK 10.0.26100.0 构建的同一检查模块。向导选择本地固定磁盘的父文件夹，预览专用 `Redactera` 子目录。MSI 在写入文件前按实际安装范围复核目录，主要升级读取现有 MSI 登记的位置。
-
-迁移读回入口由原登录账号运行已安装的 `Redactera.exe --installer-verify-profile=<revision>`。参数是迁移前 `settings.json` 的 SHA-256，无设置文件时传 `missing`。退出码 `0` 表示同一份设置和已保存的凭据可读取。退出码 `1` 表示读回失败或设置已变动。该调用只读取设置，直接返回退出码。
