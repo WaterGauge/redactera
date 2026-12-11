@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AppSettings } from './types/settings';
 import type { OperationProgress } from './types/processing';
-import type { UpdateCheckResult, UpdateDownload, UpdateDownloadProgress, UpdateDownloadResult, VersionInfo } from './types/updates';
+import type { UpdateCheckResult, UpdateDownload, UpdateDownloadProgress, UpdateDownloadResult,
+  UpdateInstallResult, UpdateInstallWork, VersionInfo } from './types/updates';
 import type { LegalLanguagePreference, LegalStartupState } from './types/legal';
 import { PDF_IMPORT_ERRORS, PDF_IMPORT_LIMITS } from './types/fileImport';
 
@@ -28,6 +29,7 @@ declare global {
       downloadUpdate(): Promise<UpdateDownloadResult>;
       cancelUpdateDownload(): Promise<void>;
       revealUpdateDownload(): Promise<void>;
+      installUpdate(work: UpdateInstallWork): Promise<UpdateInstallResult>;
       onUpdateDownloadProgress(callback: (data: UpdateDownloadProgress) => void): () => void;
       openReleasePage(download?: UpdateDownload): Promise<{ success: boolean }>;
       validateBaidu(keys: { apiKey: string; secretKey: string }): Promise<{ valid: boolean }>;
@@ -145,6 +147,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   revealUpdateDownload(): Promise<void> {
     return ipcRenderer.invoke('updates:revealDownload');
+  },
+
+  installUpdate(work: UpdateInstallWork): Promise<UpdateInstallResult> {
+    return ipcRenderer.invoke('updates:install', work);
   },
 
   onUpdateDownloadProgress(callback: (data: UpdateDownloadProgress) => void): () => void {

@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { systemLegalLanguage } from '../types/legal';
-import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload, type UpdateDownloadResult } from '../types/updates';
+import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload,
+  type UpdateDownloadResult, type UpdateInstallResult, type UpdateInstallWork } from '../types/updates';
 
 const UPDATE_SOURCE_NAMES = {
   'zh-Hans': { github: 'GitHub 源', tencent: '腾讯源' },
@@ -15,9 +16,19 @@ const UPDATE_DOWNLOAD_MESSAGES: Record<UpdateDownloadResult, string> = {
   failed: '下载或校验失败，请重试或打开官方下载页面。',
 };
 
+const UPDATE_INSTALL_MESSAGES: Record<UpdateInstallResult, string> = {
+  closing: '正在完成退出，随后将打开安装向导。',
+  cancelled: '已取消安装。',
+  busy: '正在处理另一次更新操作。',
+  'in-use': '另一个 Windows 会话正在使用页隐，请稍后再安装。',
+  manual: '请打开安装文件或在浏览器中下载安装包。',
+  failed: '无法验证或准备安装，请重新检查更新或在浏览器中下载。',
+};
+
 export function useDesktopUpdates() {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<{
     message?: string; release?: UpdateCheckResult; manualDownload?: string; downloaded?: boolean;
   }>({});
@@ -87,8 +98,16 @@ export function useDesktopUpdates() {
     }
   };
 
+  const handleInstallUpdate = async (work: UpdateInstallWork) => {
+    setInstallingUpdate(true);
+    setUpdateFeedback(feedback => ({ ...feedback, message: '正在准备安装。' }));
+    const status = await window.electronAPI.installUpdate(work).catch(() => 'failed' as const);
+    setUpdateFeedback(feedback => ({ ...feedback, message: UPDATE_INSTALL_MESSAGES[status] }));
+    if (status !== 'closing') setInstallingUpdate(false);
+  };
+
   return {
-    updateFeedback, checkingUpdates, downloadingUpdate, sourceNames,
-    offerStartupUpdate, handleOpenReleases, handleCheckUpdates, handleDownloadUpdate,
+    updateFeedback, checkingUpdates, downloadingUpdate, installingUpdate, sourceNames,
+    offerStartupUpdate, handleOpenReleases, handleCheckUpdates, handleDownloadUpdate, handleInstallUpdate,
   };
 }

@@ -23,13 +23,19 @@ function buildNativeInstallerResources(staging, source, icon) {
   const sdkVersion = '10.0.26100.0';
   const include = [path.join(vc, 'include'), ...['shared', 'um', 'ucrt', 'winrt'].map(name => path.join(sdk, 'Include', sdkVersion, name))];
   const lib = [path.join(vc, 'lib', 'x64'), ...['um', 'ucrt'].map(name => path.join(sdk, 'Lib', sdkVersion, name, 'x64'))];
+  const env = { ...process.env, PATH: binaries + ';' + process.env.PATH, INCLUDE: include.join(';'), LIB: lib.join(';') };
+  const compile = ['/nologo', '/std:c++17', '/O2', '/MT', '/EHsc', '/DUNICODE', '/D_UNICODE'];
   execFileSync(compiler, [
-    '/nologo', '/std:c++17', '/O2', '/MT', '/EHsc', '/DUNICODE', '/D_UNICODE', '/LD',
+    ...compile, '/LD',
     path.join(source, 'InstallLocation.cpp'), path.join(source, 'DesktopShortcut.cpp'),
     '/link', '/OUT:' + path.join(staging, 'Redactera.InstallLocation.dll'), 'msi.lib', 'advapi32.lib',
     'ole32.lib', 'propsys.lib', 'uuid.lib',
-  ], { cwd: staging, stdio: 'inherit', env: { ...process.env, PATH: binaries + ';' + process.env.PATH,
-    INCLUDE: include.join(';'), LIB: lib.join(';') } });
+  ], { cwd: staging, stdio: 'inherit', env });
+  execFileSync(compiler, [
+    ...compile, '/utf-8', path.join(__dirname, 'UpdateLauncher.cpp'), path.join(source, 'InstallLocation.cpp'),
+    '/link', '/SUBSYSTEM:WINDOWS', '/OUT:' + path.join(staging, 'Redactera.UpdateLauncher.exe'),
+    'msi.lib', 'advapi32.lib', 'ole32.lib', 'shell32.lib', 'user32.lib', 'uuid.lib',
+  ], { cwd: staging, stdio: 'inherit', env });
   // Advertised MSI shortcuts require their own small PE with the target extension.
   fs.copyFileSync(icon, path.join(staging, 'shortcut.ico'));
   fs.writeFileSync(path.join(staging, 'shortcut.rc'), '1 ICON "shortcut.ico"\r\n');

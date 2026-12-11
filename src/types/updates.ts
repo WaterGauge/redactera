@@ -15,6 +15,11 @@ export interface UpdateDownloadProgress {
 }
 
 export type UpdateDownloadResult = 'downloaded' | 'cancelled' | 'busy' | 'check-again' | 'failed';
+export type UpdateInstallResult = 'closing' | 'cancelled' | 'busy' | 'in-use' | 'manual' | 'failed';
+export interface UpdateInstallWork {
+  active: boolean;
+  unsaved: boolean;
+}
 
 export interface ChangelogEntry {
   version: string;
@@ -25,6 +30,7 @@ export interface ChangelogEntry {
 export interface VersionInfo {
   currentVersion: string;
   entries: ChangelogEntry[];
+  canInstallUpdate?: boolean;
 }
 
 interface UpdateInfo {

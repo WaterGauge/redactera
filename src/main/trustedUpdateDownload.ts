@@ -26,6 +26,33 @@ function run(argv) {
   }
 }`;
 
+export async function writeVerifiedInstaller(source: Readable, destination: string,
+  installer: Pick<TrustedInstaller, 'length' | 'sha256'>, signal: AbortSignal,
+  onBytes?: (bytes: number) => void): Promise<void> {
+  const hash = createHash('sha256');
+  let received = 0;
+  const measure = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      received += chunk.length;
+      if (received > installer.length) {
+        callback(new Error('Update package exceeds its signed length'));
+        return;
+      }
+      hash.update(chunk);
+      onBytes?.(received);
+      callback(null, chunk);
+    },
+  });
+  await pipeline(source, measure, createWriteStream(destination, { flags: 'wx', mode: 0o600 }), { signal });
+  if (received !== installer.length || hash.digest('hex') !== installer.sha256) {
+    throw new Error('Update package does not match its signed length and hash');
+  }
+}
+
+export async function markWindowsInternetDownload(file: string): Promise<void> {
+  await fs.writeFile(file + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n');
+}
+
 export async function downloadTrustedInstaller(installer: TrustedInstaller, stateDirectory: string, signal: AbortSignal,
   progress: (value: UpdateDownloadProgress) => void): Promise<string> {
   const directory = path.join(stateDirectory, 'downloads');
@@ -49,36 +76,22 @@ export async function downloadTrustedInstaller(installer: TrustedInstaller, stat
         await response.body?.cancel();
         throw new Error(`Update package HTTP ${response.status}`);
       }
-      const hash = createHash('sha256');
-      let received = 0;
       let reported = 0;
-      const measure = new Transform({
-        transform(chunk: Buffer, _encoding, callback) {
+      await writeVerifiedInstaller(Readable.fromWeb(response.body as ReadableStream), temporary, installer, transfer,
+        received => {
           timer.refresh();
-          received += chunk.length;
-          if (received > installer.length) {
-            callback(new Error('Update package exceeds its signed length'));
-            return;
-          }
-          hash.update(chunk);
           const percent = Math.floor(received / installer.length * 100);
           if (percent > reported && percent < 100) {
             reported = percent;
             emit(percent);
           }
-          callback(null, chunk);
-        },
-      });
-      await pipeline(Readable.fromWeb(response.body as ReadableStream), measure, createWriteStream(temporary, { flags: 'wx', mode: 0o600 }),
-        { signal: transfer });
-      if (received !== installer.length || hash.digest('hex') !== installer.sha256) {
-        throw new Error('Update package does not match its signed length and hash');
-      }
+        });
       verified = true;
       signal.throwIfAborted();
       if (process.platform === 'darwin') {
         await runFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macQuarantine, temporary, url.origin + url.pathname], { signal });
       }
+      if (process.platform === 'win32') await markWindowsInternetDownload(temporary);
       signal.throwIfAborted();
       await fs.rename(temporary, ready);
       emit(100);

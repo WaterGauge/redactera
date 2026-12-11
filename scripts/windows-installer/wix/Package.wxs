@@ -7,6 +7,7 @@
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <Property Id="INSTALLFOLDER" Secure="yes" />
     <Property Id="DESKTOPSHORTCUT" Secure="yes" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
     <Binary Id="InstallLocationCheck" SourceFile="!(bindpath.ManagedBA)\Redactera.InstallLocation.dll" />
     <?define DesktopShortcutData = "[REMOVE]|[DesktopFolder]|[INSTALLFOLDER]Redactera.exe|$(AppUserModelId)" ?>
     <SetProperty Id="UserDesktopShortcut" Value="$(DesktopShortcutData)" Before="UserDesktopShortcut" Sequence="execute" />
@@ -41,6 +42,9 @@
     <StandardDirectory Id="DesktopFolder" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Redactera">
+        <Component Id="UpdateLauncher">
+          <File SourceFile="!(bindpath.ManagedBA)\Redactera.UpdateLauncher.exe" KeyPath="yes" />
+        </Component>
         <Component Id="ApplicationEntryPoint">
           <File Id="RedacteraExe" Source="!(bindpath.App)\Redactera.exe" KeyPath="yes">
             <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Redactera"
@@ -53,6 +57,7 @@
     </StandardDirectory>
     <Feature Id="Application" Title="Redactera">
       <ComponentRef Id="ApplicationEntryPoint" />
+      <ComponentRef Id="UpdateLauncher" />
       <Files Directory="INSTALLFOLDER" Include="!(bindpath.App)\**">
         <Exclude Files="!(bindpath.App)\Redactera.exe" />
       </Files>

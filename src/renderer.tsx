@@ -613,6 +613,13 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
         </main>
       </div>
       {showSettings && <SettingsModal updates={updates} motionPreference={motion} onMotionPreferenceChange={setMotionPreference}
+        onInstallUpdate={() => {
+          const current = sessionRef.current;
+          void updates.handleInstallUpdate({
+            active: !!current.operation || !!current.backend,
+            unsaved: resultReady(current) && current.saved?.result !== current.result,
+          });
+        }}
         onClose={credentialsEdited => { void refreshSettings(credentialsEdited); }} />}
       {exportTarget && exportTarget.input === session.input && exportTarget.result === session.result &&
         <ExportDialog fileName={exportTarget.input.fileName ?? '文档.pdf'} defaultDpi={exportTarget.input.settings.export_dpi}

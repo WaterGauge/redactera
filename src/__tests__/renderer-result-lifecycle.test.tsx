@@ -148,6 +148,7 @@ function makeAPI() {
     checkForUpdates: vi.fn().mockResolvedValue({ updateAvailable: false }),
     checkForUpdatesOnStartup: vi.fn().mockResolvedValue(undefined),
     downloadUpdate: vi.fn<Window['electronAPI']['downloadUpdate']>(),
+    installUpdate: vi.fn<Window['electronAPI']['installUpdate']>(),
     onUpdateDownloadProgress: vi.fn<Window['electronAPI']['onUpdateDownloadProgress']>().mockReturnValue(vi.fn()),
     openReleasePage: vi.fn().mockResolvedValue({ success: true }),
     readPdfPreview: vi.fn(),
@@ -623,6 +624,21 @@ describe('CR-004 result lifecycle through the real App', () => {
     await act(async () => { updateDownload.resolve('downloaded'); });
     expect(screen.getByText('更新已下载并通过校验。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '显示安装文件' })).toBeEnabled();
+  });
+
+  it('offers Windows installation without discarding an unsaved result when the user cancels', async () => {
+    await processed();
+    api.getVersionInfo.mockResolvedValue({ currentVersion: '2.2.0', entries: [], canInstallUpdate: true });
+    api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.downloadUpdate.mockResolvedValueOnce('downloaded');
+    api.installUpdate.mockResolvedValueOnce('cancelled');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '安装更新' })); });
+    expect(api.installUpdate).toHaveBeenCalledWith({ active: false, unsaved: true });
+    expect(screen.getByText('已取消安装。')).toBeInTheDocument();
+    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
   });
 
   it('withdraws the old result when retry starts, keeps it withdrawn on failure, and permits a later retry', async () => {

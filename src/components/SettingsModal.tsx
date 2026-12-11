@@ -12,7 +12,7 @@ import { LegalDocumentDialog, LegalLanguagePreferenceSelect, type LegalDocument 
 import { systemLegalLanguage, type LegalLanguagePreference, type LegalStartupState } from '../types/legal';
 import type { MotionPreference } from '../utils/uiPreferences';
 
-interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; updates: ReturnType<typeof useDesktopUpdates>; }
+interface Props { onClose: (credentialsEdited?: boolean) => void; onInstallUpdate?: () => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; updates: ReturnType<typeof useDesktopUpdates>; }
 
 const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
   { value: 'local', label: '本地识别', desc: '在本机识别，不上传文档' },
@@ -36,8 +36,8 @@ function findScopeIndex(scope: RedactionScope): number {
   return idx === -1 ? 1 : idx;
 }
 
-export function SettingsModal({ onClose, motionPreference = 'system', onMotionPreferenceChange, updates }: Props) {
-  const { updateFeedback, checkingUpdates, downloadingUpdate, sourceNames,
+export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'system', onMotionPreferenceChange, updates }: Props) {
+  const { updateFeedback, checkingUpdates, downloadingUpdate, installingUpdate, sourceNames,
     handleOpenReleases, handleCheckUpdates, handleDownloadUpdate } = updates;
   const [draftMotion, setDraftMotion] = useState(motionPreference);
   const mountedRef = useRef(false);
@@ -123,11 +123,11 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     }
   };
 
-  const handleClose = () => { if (!savingRef.current && !pickingFolderRef.current) onClose(); };
+  const handleClose = () => { if (!installingUpdate && !savingRef.current && !pickingFolderRef.current) onClose(); };
   const handleSave = async (requestCloudConsent = false) => {
     const includeCredentials = editedCredentials.current.size > 0 ||
       (credentialsLoaded && settings.credential_storage_status === 'legacy');
-    if (savingRef.current || pickingFolderRef.current || loadingSettingsRef.current || !settingsLoaded ||
+    if (installingUpdate || savingRef.current || pickingFolderRef.current || loadingSettingsRef.current || !settingsLoaded ||
         settings.credential_storage_status === 'read-error' ||
         (includeCredentials && credentialStorageBlocked(settings.credential_storage_status))) return;
     savingRef.current = true; setSaving(true); setSaveError('');
@@ -357,7 +357,7 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
               <div className="version-chip">{displayCurrentVersion}</div>
             </div>
             <div className="validate-row">
-              <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates || downloadingUpdate}>
+              <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates || downloadingUpdate || installingUpdate}>
                 {checkingUpdates ? '检查中...' : '检查更新'}
               </button>
               <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases()}>
@@ -382,10 +382,14 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                   {downloadingUpdate ?
                     <button type="button" className="btn-validate" onClick={() => void window.electronAPI.cancelUpdateDownload()}>
                       取消下载
-                    </button> : updateFeedback.downloaded ?
+                    </button> : updateFeedback.downloaded ? <>
+                      {versionInfo?.canInstallUpdate && onInstallUpdate &&
+                        <button type="button" className="btn-validate" disabled={installingUpdate || saving || pickingFolder}
+                          onClick={onInstallUpdate}>安装更新</button>}
                       <button type="button" className="btn-validate" onClick={() => void window.electronAPI.revealUpdateDownload()}>
                         显示安装文件
-                      </button> :
+                      </button>
+                    </> :
                       <button type="button" className="btn-validate" onClick={() => void handleDownloadUpdate()}>
                         下载更新
                     </button>}
@@ -489,9 +493,9 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
               disabled={loadingSettings || saving || pickingFolder}>重试读取</button>
           )}
           {saveError && <div role="alert">{saveError}</div>}
-          <button className="btn-drawer-cancel" onClick={handleClose} disabled={saving || pickingFolder}>取消</button>
+          <button className="btn-drawer-cancel" onClick={handleClose} disabled={installingUpdate || saving || pickingFolder}>取消</button>
           <button className="btn-drawer-save" onClick={() => void handleSave(changingCloudRecipient)}
-            disabled={saveDisabled}>{saving ? '正在保存...' : '保存'}</button>
+            disabled={installingUpdate || saveDisabled}>{saving ? '正在保存...' : '保存'}</button>
         </div>
     </ModalDialog>
     {legal && <LegalDocumentDialog kind={legal} defaultLanguage={legalLanguage} onClose={() => setLegal(null)} />}

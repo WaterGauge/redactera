@@ -15,6 +15,8 @@ import { createWindowsRecoveryProbe } from './main/windowsRecovery';
 import { BACKEND_CONTRACT } from './main/backendContract';
 import { captureDesktopProfile, desktopDistribution } from './main/distribution';
 import type { TrustedUpdateConfig } from './main/trustedUpdateQuery';
+import { verifyWindowsUpdate } from './main/verifyWindowsUpdate';
+import { prepareWindowsUpdate } from './main/windowsUpdateLauncher';
 import { isLegalLanguage, systemLegalLanguage } from './types/legal';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
@@ -29,8 +31,30 @@ if (!isTestEnvironment && !distribution) {
   dialog.showErrorBox('不支持的发行渠道', '此版本尚未支持当前应用包身份。请使用正式桌面安装版。');
   app.exit(1);
 }
-const shouldBootstrapApp = distribution !== null;
+const verifyUpdate = process.platform === 'win32' && app.isPackaged &&
+  app.commandLine.hasSwitch('redactera-verify-windows-update');
+const shouldBootstrapApp = distribution !== null && !verifyUpdate;
 const profile = shouldBootstrapApp ? captureDesktopProfile(app.getPath('userData'), app.getPath('sessionData')) : undefined;
+
+function updateConfig(stateDirectory: string): TrustedUpdateConfig | undefined {
+  return app.isPackaged && __DESKTOP_UPDATE_TRUST__ ? {
+    ...__DESKTOP_UPDATE_TRUST__,
+    stateDirectory,
+    platform: process.platform,
+    arch: process.arch,
+    systemVersion: process.getSystemVersion(),
+  } : undefined;
+}
+
+if (verifyUpdate && distribution) {
+  const stage = process.cwd();
+  const config = updateConfig(path.join(stage, 'authorization'));
+  const version = app.commandLine.getSwitchValue('redactera-verify-windows-update');
+  if (config) {
+    void app.whenReady().then(() => verifyWindowsUpdate(config, app.getVersion(), version, stage))
+      .then(() => app.exit(0), () => app.exit(1));
+  } else app.exit(1);
+}
 
 if (shouldBootstrapApp && process.platform === 'win32' && app.isPackaged &&
     path.basename(process.execPath).toLowerCase() === `${pkg.branding.name}.exe`.toLowerCase()) {
@@ -121,6 +145,7 @@ if (shouldBootstrapApp && distribution && profile) {
     logger.initialize(settings.log_folder_path, settings.developer_mode && !temporaryLogFolder);
     logger.log('Electron app ready');
     let cancelUpdateDownload: (() => void) | undefined;
+    let commitUpdate: (() => Promise<void>) | undefined;
     installFileShutdown({
       app, lifecycle: fileLifecycle,
       closeWindows: () => {
@@ -130,6 +155,7 @@ if (shouldBootstrapApp && distribution && profile) {
       },
       stopBackend: () => pythonProcessManager.stop(),
       cleanup: () => fileSession?.cleanup() ?? true,
+      afterDrain: () => commitUpdate?.(),
       logger,
     });
 
@@ -172,13 +198,12 @@ if (shouldBootstrapApp && distribution && profile) {
       pathValidator,
       settingsManager,
       updateAuthority: distribution.updateAuthority,
-      trustedUpdates: app.isPackaged && __DESKTOP_UPDATE_TRUST__ ? {
-        ...__DESKTOP_UPDATE_TRUST__,
-        stateDirectory: path.join(profile.userData, 'updates'),
-        platform: process.platform,
-        arch: process.arch,
-        systemVersion: process.getSystemVersion(),
-      } : undefined,
+      trustedUpdates: updateConfig(path.join(profile.userData, 'updates')),
+      prepareUpdateInstall: process.platform === 'win32' && app.isPackaged ? prepareWindowsUpdate : undefined,
+      quitForUpdate: commit => {
+        commitUpdate = commit;
+        app.quit();
+      },
       getUpdateRegion: () => app.getLocaleCountryCode(),
       pythonProcessManager,
       logger,

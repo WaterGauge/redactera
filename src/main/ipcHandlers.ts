@@ -13,11 +13,13 @@ import { diagnosticErrorKind } from './diagnostics';
 import { createDroppedPdfImporter, PdfImportLimitError } from './fileImport';
 import { BAIDU_OCR_ORIGIN, cloudOcrRecipient } from '../types/settings';
 import { RELEASES_PAGE_URL, RELEASES_REPOSITORY, TENCENT_RELEASES_PAGE_URL,
-  type ChangelogEntry, type UpdateCheckResult, type UpdateDownload, type UpdateDownloadResult, type VersionInfo } from '../types/updates';
+  type ChangelogEntry, type UpdateCheckResult, type UpdateDownload, type UpdateDownloadResult,
+  type UpdateInstallResult, type VersionInfo } from '../types/updates';
 import { validateSettings } from '../utils/validation';
 import { isStableVersion } from './updateVersion';
 import { checkTrustedUpdates, type TrustedInstaller, type TrustedUpdateConfig } from './trustedUpdateQuery';
 import { downloadTrustedInstaller } from './trustedUpdateDownload';
+import { WindowsUpdateError, type DownloadedInstaller, type prepareWindowsUpdate } from './windowsUpdateLauncher';
 
 const UPDATE_TIMEOUT_MS = 10000;
 
@@ -51,6 +53,8 @@ interface UpdateIpcDependencies {
   updateAuthority: UpdateAuthority;
   getUpdateRegion?: () => string;
   trustedUpdates?: TrustedUpdateConfig;
+  prepareUpdateInstall?: typeof prepareWindowsUpdate;
+  quitForUpdate?: (commit: () => Promise<void>) => void;
 }
 
 export type RegisterIpcHandlersDependencies = CoreIpcDependencies & UpdateIpcDependencies;
@@ -414,7 +418,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
   let trustedCheck: Promise<UpdateCheckResult> | undefined;
   let checkedInstaller: TrustedInstaller | undefined;
   let updateDownload: AbortController | undefined;
-  let downloadedInstaller: string | undefined;
+  let updateInstall: AbortController | undefined;
+  let downloadedInstaller: DownloadedInstaller | undefined;
   const cancelUpdateDownload = () => updateDownload?.abort();
 
   registerCoreHandlers(dependencies);
@@ -447,6 +452,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
   ipcMain.handle('updates:getVersionInfo', (): VersionInfo => ({
     entries: getChangelogForVersion(currentVersion),
     currentVersion,
+    ...(trustedUpdates && dependencies.prepareUpdateInstall ? { canInstallUpdate: true } : {}),
   }));
 
   function checkTrusted(config: TrustedUpdateConfig): Promise<UpdateCheckResult> {
@@ -507,21 +513,22 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     const owner = owningPage(event);
     const offered = checkedInstaller;
     if (!owner || !trustedUpdates || !offered) return 'check-again';
-    if (updateDownload) return 'busy';
+    if (updateDownload || updateInstall) return 'busy';
     const controller = new AbortController();
     updateDownload = controller;
     downloadedInstaller = undefined;
     try {
-      const { installer } = await checkTrustedUpdates(trustedUpdates, {
+      const { result, installer } = await checkTrustedUpdates(trustedUpdates, {
         currentVersion, timeoutMs: UPDATE_TIMEOUT_MS, region: dependencies.getUpdateRegion?.(), signal: controller.signal,
       });
       controller.signal.throwIfAborted();
       if (!installer || offered.path !== installer.path || offered.length !== installer.length || offered.sha256 !== installer.sha256) {
         return 'check-again';
       }
-      downloadedInstaller = await downloadTrustedInstaller(installer, trustedUpdates.stateDirectory, controller.signal, progress => {
+      const file = await downloadTrustedInstaller(installer, trustedUpdates.stateDirectory, controller.signal, progress => {
         if (!owner.isDestroyed()) owner.send('updates:downloadProgress', progress);
       });
+      downloadedInstaller = { file, length: installer.length, version: result.latestVersion };
       return 'downloaded';
     } catch {
       return controller.signal.aborted ? 'cancelled' : 'failed';
@@ -535,7 +542,42 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
   });
 
   ipcMain.handle('updates:revealDownload', (event): void => {
-    if (owningPage(event) && downloadedInstaller) dependencies.revealFile?.(downloadedInstaller);
+    if (owningPage(event) && downloadedInstaller) dependencies.revealFile?.(downloadedInstaller.file);
+  });
+
+  ipcMain.handle('updates:install', async (event, work: unknown): Promise<UpdateInstallResult> => {
+    const { prepareUpdateInstall, quitForUpdate } = dependencies;
+    const window = dependencies.mainWindowProvider();
+    if (!window || !owningPage(event) || !isRecord(work) || !downloadedInstaller ||
+        !prepareUpdateInstall || !quitForUpdate || !trustedUpdates) return 'manual';
+    if (updateDownload || updateInstall) return 'busy';
+    const active = work.active === true;
+    const unsaved = work.unsaved === true;
+    const controller = new AbortController();
+    updateInstall = controller;
+    try {
+      const { response } = await dependencies.dialog.showMessageBox(window, {
+        type: 'question',
+        message: `退出页隐并安装 v${downloadedInstaller.version}？`,
+        detail: [
+          active ? '页隐会等待正在写入的文件，并结束仍在处理的任务。' : '',
+          unsaved ? '未导出的结果会丢失。' : '',
+        ].filter(Boolean).join('\n'),
+        buttons: [unsaved ? '返回保存' : active ? '继续处理' : '稍后',
+          unsaved ? '放弃结果并安装' : '退出并安装'],
+        cancelId: 0,
+        defaultId: 0,
+      });
+      if (response !== 1) return 'cancelled';
+      const commit = await prepareUpdateInstall(downloadedInstaller, controller.signal);
+      updateInstall = undefined;
+      quitForUpdate(commit);
+      return 'closing';
+    } catch (error) {
+      return error instanceof WindowsUpdateError ? error.status : 'failed';
+    } finally {
+      updateInstall = undefined;
+    }
   });
 
   ipcMain.handle('updates:openReleasePage', async (_event, download?: unknown): Promise<{
@@ -566,5 +608,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
       };
     }
   });
-  return cancelUpdateDownload;
+  return () => {
+    cancelUpdateDownload();
+    updateInstall?.abort();
+  };
 }

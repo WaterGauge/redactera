@@ -62,6 +62,7 @@ export function installFileShutdown(options: {
   closeWindows: () => void;
   stopBackend: () => Promise<unknown>;
   cleanup: () => boolean;
+  afterDrain?: () => Promise<void> | undefined;
   logger: { log(message: string, level?: 'INFO' | 'WARN' | 'ERROR' | 'DEBUG'): void; cleanup(): void };
 }): void {
   let started = false;
@@ -71,9 +72,10 @@ export function installFileShutdown(options: {
     event.preventDefault();
     if (started) return;
     started = true;
-    void finishFileShutdown(options).then(clean => {
+    void finishFileShutdown(options).then(async clean => {
       if (!clean) options.logger.log('Temporary session retained for safe recovery', 'WARN');
-    }, error => {
+      await options.afterDrain?.();
+    }).catch(error => {
       options.logger.log(`Shutdown did not confirm cleanup: ${diagnosticErrorKind(error)}`, 'WARN');
     }).finally(() => {
       try { options.logger.cleanup(); }

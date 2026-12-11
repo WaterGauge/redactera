@@ -38,7 +38,7 @@ it('waits for rejected write completion and does not retain rejected tasks', asy
   fail(new Error('disk failure')); await expect(work).rejects.toThrow('disk failure'); await drain;
   expect(done).toBe(true);
 });
-it('prevents recursive Electron quit until shutdown and logging are complete', async () => {
+it('acknowledges update installation after shutdown and before the final Electron quit', async () => {
   const h = harness(); let beforeQuit!: (event: { preventDefault(): void }) => void;
   const events: string[] = [];
   const app = { on: (_name: string, fn: typeof beforeQuit) => { beforeQuit = fn; },
@@ -48,12 +48,13 @@ it('prevents recursive Electron quit until shutdown and logging are complete', a
     closeWindows: () => { events.push('windows'); beforeQuit({ preventDefault: vi.fn() }); },
     stopBackend: async () => { events.push('EOF'); },
     cleanup: () => { events.push('files'); return true; },
+    afterDrain: async () => { events.push('install'); },
     logger: { log: vi.fn(), cleanup: () => { events.push('logger'); } },
   });
   const preventDefault = vi.fn(); beforeQuit({ preventDefault });
   await vi.waitFor(() => expect(app.quit).toHaveBeenCalledOnce());
   expect(preventDefault).toHaveBeenCalledOnce();
-  expect(events).toEqual(['windows', 'EOF', 'files', 'logger', 'quit']);
+  expect(events).toEqual(['windows', 'EOF', 'files', 'install', 'logger', 'quit']);
 });
 
 
