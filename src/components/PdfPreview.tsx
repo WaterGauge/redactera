@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { getDocument, PDFWorker, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { getDocument, PDFWorker, type PDFPageProxy, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { ReviewRegion } from '../types/processing';
 
 const assets = new URL('./pdf-assets/', document.baseURI).href;
@@ -9,10 +9,16 @@ function loadWorkerSource(): Promise<string> {
     .then(response => { if (!response.ok) throw new Error('Worker read rejected'); return response.text(); })
     .catch(error => { workerSource = undefined; throw error; });
 }
-const ZOOMS = ['fit', '0.5', '0.75', '1', '1.25', '1.5', '2'] as const;
+const ZOOMS = ['page', 'fit', '0.5', '0.75', '1', '1.25', '1.5', '2'] as const;
 const MAX_PAGE_TEXT_UNITS = 1024 * 1024; // optional auxiliary text, not a PDF processing limit
 const PAGE_TEXT_LIMIT = '本页文字量超过辅助阅读容量，页面图像仍可查看。';
 const PREVIEW_ERROR = '无法预览 PDF。请重新加载；若仍失败，请检查文件是否过大、损坏、加密或无权读取。';
+
+function previewScale(zoom: string, width: number, height: number, page: { width: number; height: number }) {
+  if (zoom !== 'page' && zoom !== 'fit') return Number(zoom);
+  const fitWidth = (width - 32) / page.width;
+  return Math.max(0.01, zoom === 'page' ? Math.min(fitWidth, (height - 32) / page.height) : fitWidth);
+}
 
 export function PdfPreview({ filePath, location, disabled, region, onPageRendered, onPreviewError }: {
   filePath: string;
@@ -24,15 +30,15 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
 }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(1);
-  const [zoom, setZoom] = useState<string>('fit');
-  const [width, setWidth] = useState(0);
+  const [zoom, setZoom] = useState<string>('page');
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const width = zoom === 'page' || zoom === 'fit' ? size.width : 0;
+  const height = zoom === 'page' ? size.height : 0;
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [pageNotice, setPageNotice] = useState('');
   const [rendering, setRendering] = useState(true);
-  const [text, setText] = useState('');
-  const [textNotice, setTextNotice] = useState('');
-  const [painted, setPainted] = useState<{ pdf: PDFDocumentProxy; page: number; zoom: string; width: number; attempt: number; viewWidth: number; viewHeight: number } | null>(null);
+  const [painted, setPainted] = useState<{ source: PDFPageProxy; pdf: PDFDocumentProxy; page: number; zoom: string; width: number; height: number; attempt: number; viewWidth: number; viewHeight: number } | null>(null);
   const callbacks = useRef({ onPageRendered, onPreviewError });
   callbacks.current = { onPageRendered, onPreviewError };
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -41,8 +47,9 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
   useEffect(() => {
     const container = viewport.current;
     if (!container) return;
-    const observer = new ResizeObserver(() => setWidth(container.clientWidth));
-    observer.observe(container); setWidth(container.clientWidth);
+    const measure = () => setSize({ width: container.clientWidth, height: container.clientHeight });
+    const observer = new ResizeObserver(measure);
+    observer.observe(container); measure();
     return () => observer.disconnect();
   }, []);
 
@@ -53,7 +60,7 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
     let port: Worker | undefined;
     let workerUrl: string | undefined;
     let startupTimer: ReturnType<typeof setTimeout> | undefined;
-    setPdf(null); setError(''); setText(''); setTextNotice(''); setPage(1); setRendering(true); setPainted(null);
+    setPdf(null); setError(''); setPage(1); setRendering(true); setPainted(null);
     void (async () => {
       // Main asynchronously reads through the existing exact-file gate. Only
       // this trusted main document can use the bridge; no cross-origin read
@@ -104,18 +111,17 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
   }, [pdf, location?.page, location?.sequence]);
 
   useEffect(() => {
-    if (!pdf || width <= 0 || !canvas.current) return;
+    if (!pdf || (zoom === 'page' && !height) || !canvas.current) return;
     let stopped = false;
     let renderTask: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | undefined;
-    let textReader: ReadableStreamDefaultReader<{ items: Array<{ str?: string; hasEOL?: boolean }> }> | undefined;
     const target = canvas.current;
-    setRendering(true); setText(''); setTextNotice(''); setError(''); setPainted(null);
+    setRendering(true); setError('');
     void (async () => {
       const source = await pdf.getPage(page);
       if (stopped) return;
       const natural = source.getViewport({ scale: 1 });
       if (!Number.isFinite(natural.width) || !Number.isFinite(natural.height) || natural.width <= 0 || natural.height <= 0) throw new Error('Invalid preview geometry');
-      const scale = zoom === 'fit' ? Math.max(0.01, (width - 32) / natural.width) : Number(zoom);
+      const scale = previewScale(zoom, width, height, natural);
       const view = source.getViewport({ scale });
       if (!Number.isFinite(view.width) || !Number.isFinite(view.height) || view.width <= 0 || view.height <= 0) throw new Error('Invalid preview geometry');
       // Bound the backing bitmap, while preserving the visible aspect ratio.
@@ -125,37 +131,14 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
       renderTask = source.render({ canvas: target, viewport: view, transform: [ratio, 0, 0, ratio, 0, 0] });
       await renderTask.promise;
       if (stopped) return;
-      // Stream optional reading text instead of collecting an unbounded page
-      // object graph. Do not show a partial string as if it were the full page.
-      const reader = source.streamTextContent().getReader() as ReadableStreamDefaultReader<{ items: Array<{ str?: string; hasEOL?: boolean }> }>;
-      textReader = reader;
-      let pageText = '', overLimit = false;
-      try {
-        while (!stopped) {
-          const { done, value } = await reader.read();
-          if (done || stopped) break;
-          for (const item of value.items) {
-            if (typeof item.str !== 'string') continue;
-            if (item.str.length + 1 > MAX_PAGE_TEXT_UNITS - pageText.length) { overLimit = true; break; }
-            pageText += item.str + (item.hasEOL ? '\n' : ' ');
-          }
-          if (overLimit) { await reader.cancel(); break; }
-        }
-      } finally {
-        textReader = undefined;
-        reader.releaseLock();
-      }
-      if (stopped) return;
-      if (overLimit) setTextNotice(PAGE_TEXT_LIMIT);
-      else setText(pageText);
-      setPainted({ pdf, page, zoom, width, attempt, viewWidth: view.width, viewHeight: view.height });
+      setPainted({ source, pdf, page, zoom, width, height, attempt, viewWidth: view.width, viewHeight: view.height });
       setRendering(false);
     })().catch(() => { if (!stopped) { setError(PREVIEW_ERROR); setRendering(false); } });
-    return () => { stopped = true; renderTask?.cancel(); void textReader?.cancel().catch(() => undefined); };
-  }, [pdf, page, zoom, width, attempt]);
+    return () => { stopped = true; renderTask?.cancel(); };
+  }, [pdf, page, zoom, width, height, attempt]);
 
   const ready = !error && !rendering && painted?.pdf === pdf && painted?.page === page &&
-    painted?.zoom === zoom && painted?.width === width && painted?.attempt === attempt;
+    painted?.zoom === zoom && painted?.width === width && painted.height === height && painted?.attempt === attempt;
   const visibleRegion = ready && region?.page === page ? region : null;
   useEffect(() => {
     if (ready && pdf) callbacks.current.onPageRendered?.(page, pdf.numPages, visibleRegion?.id);
@@ -185,21 +168,64 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
       <span> / {pdf?.numPages ?? '—'}</span>
       <button type="button" aria-label="下一页" disabled={disabled || !pdf || page >= pdf.numPages} onClick={() => changePage(page + 1)}>下一页</button>
       <label>缩放 <select aria-label="预览缩放" disabled={disabled || !pdf} value={zoom} onChange={event => setZoom(event.target.value)}>
-        {ZOOMS.map(value => <option key={value} value={value}>{value === 'fit' ? '适合宽度' : `${Number(value) * 100}%`}</option>)}
+        {ZOOMS.map(value => <option key={value} value={value}>{value === 'page' ? '适合整页' : value === 'fit' ? '适合宽度' : `${Number(value) * 100}%`}</option>)}
       </select></label>
     </div>
     <div className="pdf-status" role="status" aria-live="polite">{error || pageNotice || (!ready ? '正在加载页面…' : `第 ${page} 页，共 ${pdf?.numPages} 页${visibleRegion ? '，已标出所选遮盖区域' : ''}`)}</div>
     {error && <button type="button" className="btn-secondary" disabled={disabled} onClick={() => setAttempt(value => value + 1)}>重新加载</button>}
     <div ref={viewport} className="pdf-viewport" tabIndex={0} aria-label="PDF 页面滚动区">
       <div className="pdf-page-frame" style={{ width: ready ? painted.viewWidth : undefined, height: ready ? painted.viewHeight : undefined }}>
-        <canvas key={`${page}:${zoom}:${width}:${attempt}`} ref={canvas} role="img" aria-label={`PDF 第 ${page} 页`} hidden={!ready} />
+        <canvas key={`${page}:${zoom}:${width}:${height}:${attempt}`} ref={canvas} role="img" aria-label={`PDF 第 ${page} 页`} hidden={!ready} />
         {visibleRegion && <svg className="pdf-region-marker" data-testid="pdf-region-marker" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
           <polygon points={visibleRegion.polygon.map(point => point.join(',')).join(' ')} className="marker-halo" vectorEffect="non-scaling-stroke" />
           <polygon points={visibleRegion.polygon.map(point => point.join(',')).join(' ')} className="marker-outline" vectorEffect="non-scaling-stroke" />
         </svg>}
       </div>
     </div>
-    {ready && textNotice && <p role="status">{textNotice}</p>}
-    {text && !error && <details className="pdf-page-text"><summary>本页文字</summary><p>文字顺序可能与页面不同，版式以页面为准。</p><pre>{text}</pre></details>}
+    {!error && painted?.pdf === pdf && painted?.page === page &&
+      <PageText key={page} source={painted.source} />}
   </section>;
+}
+
+function PageText({ source }: { source: PDFPageProxy }) {
+  const [text, setText] = useState('');
+  const [textNotice, setTextNotice] = useState('');
+
+  useEffect(() => {
+    let stopped = false;
+    let textReader: ReadableStreamDefaultReader<{ items: Array<{ str?: string; hasEOL?: boolean }> }> | undefined;
+    void (async () => {
+      // Stream optional reading text instead of collecting an unbounded page
+      // object graph. Do not show a partial string as if it were the full page.
+      const reader = source.streamTextContent().getReader() as ReadableStreamDefaultReader<{ items: Array<{ str?: string; hasEOL?: boolean }> }>;
+      textReader = reader;
+      let pageText = '', overLimit = false;
+      try {
+        while (!stopped) {
+          const { done, value } = await reader.read();
+          if (done || stopped) break;
+          for (const item of value.items) {
+            if (typeof item.str !== 'string') continue;
+            if (item.str.length + 1 > MAX_PAGE_TEXT_UNITS - pageText.length) { overLimit = true; break; }
+            pageText += item.str + (item.hasEOL ? '\n' : ' ');
+          }
+          if (overLimit) { await reader.cancel(); break; }
+        }
+      } finally {
+        textReader = undefined;
+        reader.releaseLock();
+      }
+      if (stopped) return;
+      if (overLimit) setTextNotice(PAGE_TEXT_LIMIT);
+      else setText(pageText);
+    })().catch(() => {
+      if (!stopped) setTextNotice('无法读取本页文字，页面图像仍可查看。');
+    });
+    return () => { stopped = true; void textReader?.cancel().catch(() => undefined); };
+  }, [source]);
+
+  return <>
+    {textNotice && <p role="status">{textNotice}</p>}
+    {text && <details className="pdf-page-text"><summary>本页文字</summary><p>文字顺序可能与页面不同，版式以页面为准。</p><pre>{text}</pre></details>}
+  </>;
 }
