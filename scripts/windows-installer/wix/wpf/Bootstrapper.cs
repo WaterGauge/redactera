@@ -71,8 +71,8 @@ namespace Redactera.Setup
         {
             dispatcher = Dispatcher.CurrentDispatcher;
             var interactive = command.Display == Display.Full || command.Display == Display.Passive;
-            // Burn requires a live owner window for Apply, including quiet mode.
-            using (var hiddenOwner = interactive ? null : new HwndSource(new HwndSourceParameters("Redactera Setup")))
+            // Burn needs an owner HWND for Apply. HwndSource defaults to a visible window.
+            using (var hiddenOwner = interactive ? null : new HwndSource(new HwndSourceParameters("Redactera Setup") { WindowStyle = 0 }))
             {
                 if (interactive) ShowWindow();
                 else windowHandle = hiddenOwner.Handle;

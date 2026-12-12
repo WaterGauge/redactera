@@ -33,7 +33,11 @@ export async function prepareWindowsUpdate(update: DownloadedInstaller, signal: 
       return channel;
     });
     const launcher = path.join(path.dirname(process.execPath), 'Redactera.UpdateLauncher.exe');
-    const child = spawn(launcher, [nonce, String(process.pid), update.version], { windowsHide: true, stdio: 'ignore' });
+    // The launcher waits for this process to exit before starting Setup.
+    const child = spawn(launcher, [nonce, String(process.pid), update.version], {
+      detached: true, windowsHide: true, stdio: 'ignore',
+    });
+    child.unref();
     const refused = new Promise<never>((_resolve, reject) => {
       child.once('error', (error: NodeJS.ErrnoException) => reject(new WindowsUpdateError(error.code === 'ENOENT' ? 'manual' : 'failed')));
       child.once('exit', code => reject(new WindowsUpdateError(

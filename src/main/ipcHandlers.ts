@@ -557,6 +557,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     try {
       const { response } = await dependencies.dialog.showMessageBox(window, {
         type: 'question',
+        title: '页隐',
         message: `退出页隐并安装 v${downloadedInstaller.version}？`,
         detail: [
           active ? '页隐会等待正在写入的文件，并结束仍在处理的任务。' : '',

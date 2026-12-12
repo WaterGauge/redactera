@@ -141,7 +141,8 @@ namespace
         const auto localAppData = verifier ? stage : KnownFolder(FOLDERID_LocalAppData);
         const auto profile = verifier ? stage : KnownFolder(FOLDERID_Profile);
         for (const auto& pair : { std::pair{L"APPDATA", appData.native()}, std::pair{L"LOCALAPPDATA", localAppData.native()},
-            std::pair{L"Path", (fs::path(windows) / L"System32").native()}, std::pair{L"SystemRoot", std::wstring(windows)},
+            std::pair{L"Path", (fs::path(windows) / L"System32").native()},
+            std::pair{L"SystemDrive", fs::path(windows).root_name().native()}, std::pair{L"SystemRoot", std::wstring(windows)},
             std::pair{L"TEMP", stage.native()}, std::pair{L"TMP", stage.native()}, std::pair{L"USERPROFILE", profile.native()},
             std::pair{L"WINDIR", std::wstring(windows)} })
         {
