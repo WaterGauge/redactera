@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, 
 import path from 'path';
 import pkg from '../package.json';
 import { logger } from './logger';
+import { retireInstalledDownloads } from './main/trustedUpdateDownload';
 import { registerIpcHandlers } from './main/ipcHandlers';
 import { createPathValidator } from './main/pathValidator';
 import { createPythonProcessManager } from './main/pythonProcessManager';
@@ -14,10 +15,14 @@ import { macApplicationMenu } from './main/applicationMenu';
 import { createWindowsRecoveryProbe } from './main/windowsRecovery';
 import { BACKEND_CONTRACT } from './main/backendContract';
 import { captureDesktopProfile, desktopDistribution } from './main/distribution';
+import type { TrustedUpdateConfig } from './main/trustedUpdateQuery';
+import { verifyWindowsUpdate } from './main/verifyWindowsUpdate';
+import { prepareWindowsUpdate } from './main/windowsUpdateLauncher';
 import { isLegalLanguage, systemLegalLanguage } from './types/legal';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
+declare const __DESKTOP_UPDATE_TRUST__: Pick<TrustedUpdateConfig, 'bootstrapRoot' | 'sources'> | null;
 
 const isTestEnvironment = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
 const distribution = isTestEnvironment ? null : desktopDistribution({ windowsStore: process.windowsStore, mas: process.mas });
@@ -27,8 +32,30 @@ if (!isTestEnvironment && !distribution) {
   dialog.showErrorBox('不支持的发行渠道', '此版本尚未支持当前应用包身份。请使用正式桌面安装版。');
   app.exit(1);
 }
-const shouldBootstrapApp = distribution !== null;
+const verifyUpdate = process.platform === 'win32' && app.isPackaged &&
+  app.commandLine.hasSwitch('redactera-verify-windows-update');
+const shouldBootstrapApp = distribution !== null && !verifyUpdate;
 const profile = shouldBootstrapApp ? captureDesktopProfile(app.getPath('userData'), app.getPath('sessionData')) : undefined;
+
+function updateConfig(stateDirectory: string): TrustedUpdateConfig | undefined {
+  return app.isPackaged && __DESKTOP_UPDATE_TRUST__ ? {
+    ...__DESKTOP_UPDATE_TRUST__,
+    stateDirectory,
+    platform: process.platform,
+    arch: process.arch,
+    systemVersion: process.getSystemVersion(),
+  } : undefined;
+}
+
+if (verifyUpdate && distribution) {
+  const stage = process.cwd();
+  const config = updateConfig(path.join(stage, 'authorization'));
+  const version = app.commandLine.getSwitchValue('redactera-verify-windows-update');
+  if (config) {
+    void app.whenReady().then(() => verifyWindowsUpdate(config, app.getVersion(), version, stage))
+      .then(() => app.exit(0), () => app.exit(1));
+  } else app.exit(1);
+}
 
 if (shouldBootstrapApp && process.platform === 'win32' && app.isPackaged &&
     path.basename(process.execPath).toLowerCase() === `${pkg.branding.name}.exe`.toLowerCase()) {
@@ -95,11 +122,6 @@ function createWindow(): void {
 
 if (shouldBootstrapApp && distribution && profile) {
   app.whenReady().then(() => {
-    if (process.platform === 'win32' && app.isPackaged && app.commandLine.hasSwitch('installer-verify-profile')) {
-      const expected = app.commandLine.getSwitchValue('installer-verify-profile');
-      app.exit(settingsManager.verifyInstallerProfile(expected) ? 0 : 1);
-      return;
-    }
     if (process.platform === 'darwin') {
       if (!app.isPackaged) app.dock?.setIcon(path.join(app.getAppPath(), 'assets', 'redactera-macos.png'));
       Menu.setApplicationMenu(Menu.buildFromTemplate(macApplicationMenu(app.getPreferredSystemLanguages())));
@@ -119,21 +141,15 @@ if (shouldBootstrapApp && distribution && profile) {
         expectedContract: BACKEND_CONTRACT,
       }) : undefined,
     });
+    const trustedUpdates = updateConfig(path.join(profile.userData, 'updates'));
+    if (trustedUpdates && distribution.updateAuthority === 'desktop' && !fileSession.hasOtherSessions) {
+      void retireInstalledDownloads(trustedUpdates.stateDirectory, app.getVersion());
+    }
     const temporaryLogFolder = !!settings.log_folder_path &&
       fileSession.isManagedPath(path.join(settings.log_folder_path, 'application-log.txt'));
     logger.initialize(settings.log_folder_path, settings.developer_mode && !temporaryLogFolder);
     logger.log('Electron app ready');
-    installFileShutdown({
-      app, lifecycle: fileLifecycle,
-      closeWindows: () => {
-        pathValidator.clearWriteTarget();
-        BrowserWindow.getAllWindows().forEach(window => { if (!window.isDestroyed()) window.destroy(); });
-      },
-      stopBackend: () => pythonProcessManager.stop(),
-      cleanup: () => fileSession?.cleanup() ?? true,
-      logger,
-    });
-
+    let commitUpdate: (() => Promise<void>) | undefined;
     const previewHandler = createPdfPreviewHandler({
       pathValidator, isClosing: () => fileLifecycle.closing,
       fetchFile: fileUrl => net.fetch(fileUrl),
@@ -160,7 +176,7 @@ if (shouldBootstrapApp && distribution && profile) {
     });
     applicationIpc.handle('legal:exit', () => app.quit());
 
-    registerIpcHandlers({
+    const cancelUpdates = registerIpcHandlers({
       pageUrl: MAIN_WINDOW_WEBPACK_ENTRY,
       ipcMain: applicationIpc,
       session: fileSession,
@@ -173,8 +189,27 @@ if (shouldBootstrapApp && distribution && profile) {
       pathValidator,
       settingsManager,
       updateAuthority: distribution.updateAuthority,
+      trustedUpdates,
+      prepareUpdateInstall: process.platform === 'win32' && app.isPackaged ? prepareWindowsUpdate : undefined,
+      quitForUpdate: commit => {
+        commitUpdate = commit;
+        app.quit();
+      },
       getUpdateRegion: () => app.getLocaleCountryCode(),
       pythonProcessManager,
+      logger,
+    });
+
+    installFileShutdown({
+      app, lifecycle: fileLifecycle,
+      closeWindows: () => {
+        cancelUpdates();
+        pathValidator.clearWriteTarget();
+        BrowserWindow.getAllWindows().forEach(window => { if (!window.isDestroyed()) window.destroy(); });
+      },
+      stopBackend: () => pythonProcessManager.stop(),
+      cleanup: () => fileSession?.cleanup() ?? true,
+      afterDrain: () => commitUpdate?.(),
       logger,
     });
 

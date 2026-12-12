@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { SettingsModal } from '../components/SettingsModal';
+import { TestSettings as SettingsModal } from './renderSettings';
 import { registerCoreHandlers } from '../main/ipcHandlers';
 import { createPathValidator } from '../main/pathValidator';
 import { DEFAULT_SETTINGS } from '../types/settings';

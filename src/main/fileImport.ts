@@ -1,4 +1,4 @@
-import fs from 'fs';
+import fs, { type Stats } from 'fs';
 import path from 'path';
 import type { FileHandle } from 'fs/promises';
 import type { PathValidator } from './pathValidator';
@@ -8,9 +8,7 @@ export class PdfImportLimitError extends Error {}
 
 type Limits = { [K in keyof typeof PDF_IMPORT_LIMITS]: number };
 type FileSystem = Pick<typeof fs, 'promises'>;
-type FileState = Awaited<ReturnType<FileHandle['stat']>>;
-
-function sameFile(a: FileState, b: FileState): boolean {
+function sameFile(a: Stats, b: Stats): boolean {
   return a.isFile() && b.isFile() && a.dev === b.dev && a.ino === b.ino &&
     a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
@@ -66,7 +64,7 @@ export function createDroppedPdfImporter(options: {
     const deadline = now() + limits.deadlineMs;
     const check = () => { if (now() > deadline || !canPublish()) throw new Error('PDF import is no longer current'); };
     let source: FileHandle | undefined, output: FileHandle | undefined, directory: string | undefined;
-    let initial: FileState | undefined;
+    let initial: Stats | undefined;
     let published = false;
     try {
       check();

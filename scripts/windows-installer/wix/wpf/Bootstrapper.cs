@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -23,7 +22,7 @@ namespace Redactera.Setup
 {
     internal sealed class Bootstrapper : BootstrapperApplication
     {
-        private enum Stage { Detecting, Ready, Planning, Applying, Verifying, Finished }
+        private enum Stage { Detecting, Ready, Planning, Applying, Finished }
 
         private IBootstrapperCommand command;
         private Dispatcher dispatcher;
@@ -54,8 +53,6 @@ namespace Redactera.Setup
         private readonly HashSet<string> plannedRelatedBundles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private LaunchAction operation;
         private int exitCode = 1602;
-        private LegacyMigration migration;
-        private string legacyVersion;
 
         private IEngine Engine { get { return engine; } }
 
@@ -74,14 +71,13 @@ namespace Redactera.Setup
         {
             dispatcher = Dispatcher.CurrentDispatcher;
             var interactive = command.Display == Display.Full || command.Display == Display.Passive;
-            // Burn requires a live owner window for Apply, including quiet mode.
-            using (var hiddenOwner = interactive ? null : new HwndSource(new HwndSourceParameters("Redactera Setup")))
+            // Burn needs an owner HWND for Apply. HwndSource defaults to a visible window.
+            using (var hiddenOwner = interactive ? null : new HwndSource(new HwndSourceParameters("Redactera Setup") { WindowStyle = 0 }))
             {
                 if (interactive) ShowWindow();
                 else windowHandle = hiddenOwner.Handle;
                 Dispatch(delegate { Engine.Detect(windowHandle); });
                 Dispatcher.Run();
-                if (migration != null) migration.Dispose();
                 Engine.Quit(ExitCode(exitCode));
             }
         }
@@ -133,17 +129,17 @@ namespace Redactera.Setup
             window.Height = Math.Min(window.Height, workArea.Height);
             window.PreviewKeyDown += delegate(object sender, KeyEventArgs args)
             {
-                if (args.Key != Key.Escape || stage == Stage.Verifying) return;
+                if (args.Key != Key.Escape) return;
                 if (stage == Stage.Finished) window.Close();
                 else RequestCancel();
                 args.Handled = true;
             };
             window.Closing += delegate(object sender, CancelEventArgs args)
             {
-                if (stage == Stage.Detecting || stage == Stage.Planning || stage == Stage.Applying || stage == Stage.Verifying)
+                if (stage == Stage.Detecting || stage == Stage.Planning || stage == Stage.Applying)
                 {
                     args.Cancel = true;
-                    if (stage != Stage.Verifying) RequestCancel();
+                    RequestCancel();
                 }
             };
             window.Closed += delegate { dispatcher.BeginInvokeShutdown(DispatcherPriority.Normal); };
@@ -453,47 +449,17 @@ namespace Redactera.Setup
                 }
                 if (!registered && command.Action == LaunchAction.Install && Engine.GetVariableNumeric("LegacySquirrelRegistered") != 0)
                 {
-                    if (command.Display != Display.Full)
-                    {
-                        Finish(1638, L("请打开安装向导以迁移旧版本。", "Open the setup wizard to migrate the earlier version."));
-                        return;
-                    }
-                    migration = new LegacyMigration(Engine.GetVariableString("LegacySquirrelName"), Engine.GetVariableString("LegacyAppProfile"));
-                    legacyVersion = migration.CurrentVersion();
-                    if (String.IsNullOrEmpty(legacyVersion) || Engine.CompareVersions(legacyVersion, Engine.GetVariableVersion("WixBundleVersion")) > 0)
-                    {
-                        Finish(1638, L("请使用当前版本或更新版本的安装程序。", "Use an installer for this version of Redactera or later."));
-                        return;
-                    }
-                }
-                if (registered && command.Display == Display.Full &&
-                    (command.Action == LaunchAction.Install || command.Action == LaunchAction.Modify))
-                {
-                    if (detectedScope != BundleScope.Default)
-                    {
-                        var pending = new LegacyMigration(Engine.GetVariableString("LegacySquirrelName"),
-                            Engine.GetVariableString("LegacyAppProfile"));
-                        try
-                        {
-                            if (pending.Resume(detectedScope,
-                                Engine.GetVariableVersion("WixBundleVersion"), Engine.GetVariableString("AppExeSha256"),
-                                Engine.GetVariableString("AppProductCode")))
-                            {
-                                migration = pending;
-                                VerifyMigration();
-                                return;
-                            }
-                        }
-                        catch (IOException)
-                        {
-                            pending.Dispose();
-                            Finish(1603, L("无法继续迁移。请使用原安装账户重试。", "Could not continue the migration. Retry from the original account."));
-                            return;
-                        }
-                    }
+                    Finish(1638, L("请先使用原安装账户运行 2.1.2 安装向导并完成迁移，再安装此版本。",
+                        "Run the 2.1.2 setup wizard from the original Windows account and complete migration before installing this version.")
+                        + Environment.NewLine + "https://github.com/WaterGauge/redactera/releases/tag/v2.1.2");
+                    return;
                 }
                 stage = Stage.Ready;
-                if (command.Display == Display.Full) ShowActions();
+                if (command.Display == Display.Full)
+                {
+                    desktopShortcut.IsChecked = relatedScope == BundleScope.Default;
+                    ShowActions();
+                }
                 else if (registered && command.Action == LaunchAction.Install) Finish(0, L("页隐已经安装。", "Redactera is already installed."));
                 else Begin(command.Action);
             });
@@ -580,7 +546,7 @@ namespace Redactera.Setup
         private void ShowWelcome()
         {
             refreshPage = ShowWelcome;
-            bool upgrading = migration != null || relatedScope != BundleScope.Default;
+            bool upgrading = relatedScope != BundleScope.Default;
             ShowPage("Welcome", upgrading ? L("升级页隐", "Update Redactera") : L("安装页隐", "Install Redactera"),
                 upgrading ? L("本向导将引导您升级页隐。", "This wizard will guide you through updating Redactera.")
                     : L("本向导将引导您完成页隐的安装。", "This wizard will guide you through installing Redactera."));
@@ -617,7 +583,10 @@ namespace Redactera.Setup
         }
 
         private string KeepLocationNotice() { return L("保留现有安装位置。", "Setup will keep the current install folder."); }
-        private bool MayCreateDesktopShortcut() { return !registered && relatedScope == BundleScope.Default && migration == null; }
+        private bool MayCreateDesktopShortcut()
+        {
+            return !registered && (command.Display == Display.Full || relatedScope == BundleScope.Default);
+        }
 
         private void ShowReview()
         {
@@ -634,7 +603,7 @@ namespace Redactera.Setup
             AddButton(L("安装", "Install"), delegate { Begin(LaunchAction.Install); }, true, allUsers);
         }
 
-        private async void Begin(LaunchAction action)
+        private void Begin(LaunchAction action)
         {
             if (action != LaunchAction.Install && action != LaunchAction.Repair && action != LaunchAction.Uninstall && action != LaunchAction.Layout)
             {
@@ -684,40 +653,12 @@ namespace Redactera.Setup
                     }
                     Engine.SetVariableNumeric("DesktopShortcut", requested == "1" ? 1 : 0);
                 }
-                if (migration != null && action == LaunchAction.Install)
-                {
-                    SetStatus(L("正在准备升级……", "Preparing the upgrade…"));
-                    var version = Engine.GetVariableVersion("WixBundleVersion");
-                    var digest = Engine.GetVariableString("AppExeSha256");
-                    var productCode = Engine.GetVariableString("AppProductCode");
-                    await Task.Run(delegate { migration.Prepare(legacyVersion, scope, version, digest, productCode,
-                        location ?? DefaultLocation(scope)); });
-                }
                 if (cancelRequested) Finish(1602, L("安装已取消。", "Setup was canceled."));
                 else Engine.Plan(action, scope);
             }
             catch (System.Runtime.InteropServices.COMException error)
             {
                 Finish(error.ErrorCode, L("无法连接 Windows Installer。", "Setup could not communicate with Windows Installer."));
-            }
-            catch (IOException error)
-            {
-                Engine.Log(LogLevel.Error, "Redactera migration preparation failed: " + error.GetType().Name + " 0x" + error.HResult.ToString("X8"));
-                Finish(1603, L("无法准备升级。请退出旧版页隐，确认旧版仍可运行后重试。",
-                    "Could not prepare the upgrade. Verify the earlier version opens, then close it and retry."));
-            }
-            catch (UnauthorizedAccessException)
-            {
-                Finish(1603, L("无法访问恢复文件。请使用原安装账户重试。", "Could not access the recovery files. Retry from the original account."));
-            }
-            catch (Win32Exception error)
-            {
-                Engine.Log(LogLevel.Error, "Redactera migration preparation failed: Windows error " + error.NativeErrorCode);
-                Finish(1603, L("Windows 无法检查旧版安装。请退出旧版页隐后重试。", "Windows could not check the earlier installation. Close it and retry."));
-            }
-            catch (ArgumentException)
-            {
-                Finish(1603, L("旧版安装位置无效。请检查原安装目录。", "The earlier installation location is invalid. Check the original folder."));
             }
         }
 
@@ -806,80 +747,11 @@ namespace Redactera.Setup
                 else if (args.Restart != ApplyRestart.None)
                     Finish(args.Restart == ApplyRestart.RestartInitiated ? 1641 : 3010,
                         L("请重启 Windows 以完成操作。", "Restart Windows to finish setup."));
-                else if (migration != null && operation == LaunchAction.Install)
-                    VerifyMigration();
                 else Finish(args.Status, operation == LaunchAction.Uninstall ? L("页隐已卸载。", "Redactera was uninstalled.")
                     : operation == LaunchAction.Repair ? L("修复完成。", "Repair complete.")
                     : operation == LaunchAction.Layout ? L("文件已提取。", "Files extracted.")
                     : L("安装完成。", "Installation complete."));
             });
-        }
-
-        private async void VerifyMigration(Func<string> successMessage = null)
-        {
-            stage = Stage.Verifying;
-            ShowPage("Finish", L("正在验证安装", "Verifying the installation"),
-                L("正在检查新版能否读取设置和凭据……", "Checking that the new version can read your settings and credentials…"));
-            try
-            {
-                await Task.Run(delegate { migration.VerifyInstalled(); });
-                ShowMigrationCompletion(successMessage ?? (() => L("新版已安装并可使用。是否移除旧版本？",
-                    "The new version is ready to use. Remove the earlier version?")), true);
-            }
-            catch (Exception error)
-            {
-                Engine.Log(LogLevel.Error, "Redactera migration readback failed: " + error.GetType().Name);
-                ShowMigrationCompletion(() => L("无法验证新版的设置和凭据。请检查设置后重试。",
-                    "Setup could not verify your settings and credentials. Check your settings and try again."), false);
-            }
-        }
-
-        private void ShowMigrationCompletion(Func<string> message, bool verified)
-        {
-            stage = Stage.Ready;
-            exitCode = verified ? 0 : 1603;
-            refreshPage = () => ShowMigrationCompletion(message, verified);
-            ShowPage("Finish", verified ? L("升级成功", "Upgrade complete") : L("升级待完成", "Upgrade pending"), message());
-            if (verified)
-                AddButton(L("移除旧版本", "Remove earlier version"), delegate { CompleteMigration(false); });
-            else
-                AddButton(L("重新验证", "Verify again"), delegate { VerifyMigration(); });
-            if (migration.CleanupStarted)
-                AddButton(L("恢复旧版本", "Restore earlier version"), delegate { CompleteMigration(true); });
-            AddButton(L("关闭", "Close"), window.Close);
-        }
-
-        private async void CompleteMigration(bool restore)
-        {
-            stage = Stage.Verifying;
-            language.IsEnabled = false;
-            SetStatus(restore ? L("正在恢复旧版本……", "Restoring the earlier version…")
-                : L("正在验证新版并移除旧版本……", "Verifying the new version and removing the earlier one…"));
-            actions.IsEnabled = false;
-            try
-            {
-                if (restore)
-                {
-                    await Task.Run(delegate { migration.RestoreEarlier(ShowLegacyInstallerWaiting); });
-                    VerifyMigration(() => L("旧版本已恢复，两个版本都可使用。", "The earlier version was restored. Both versions are available."));
-                }
-                else
-                {
-                    await Task.Run(delegate { migration.RetireEarlier(ShowLegacyInstallerWaiting); });
-                    Finish(0, L("升级完成。可从开始菜单打开页隐。", "Upgrade complete. Open Redactera from the Start menu."));
-                }
-            }
-            catch (Exception error)
-            {
-                Engine.Log(LogLevel.Error, "Redactera migration finalization failed: " + error.GetType().Name);
-                ShowMigrationCompletion(() => L("操作未完成。请关闭旧版页隐，等待旧版安装程序结束后重试。",
-                    "The operation did not finish. Close the earlier Redactera and let any earlier installer finish before trying again."), false);
-            }
-        }
-
-        private void ShowLegacyInstallerWaiting()
-        {
-            Dispatch(delegate { SetStatus(L("旧版安装程序仍在运行，请等待它完成。", "The earlier installer is still running. Wait for it to finish.")); });
         }
 
         private void RequestCancel()

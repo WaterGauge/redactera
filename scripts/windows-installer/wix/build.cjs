@@ -1,8 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { createHash, randomUUID } = require('node:crypto');
-const { branding, installIdentity, productName, version: packageVersion } = require('../../../package.json');
+const { randomUUID } = require('node:crypto');
+const { branding, installIdentity, version: packageVersion } = require('../../../package.json');
 const { msiVersionForRelease } = require('./version.cjs');
 const { withToolchain } = require('./prepare.cjs');
 const project = path.resolve(__dirname, '../../..');
@@ -12,26 +12,30 @@ const appDirectory = path.join(project, 'out', `${branding.name}-win32-x64`);
 function buildNativeInstallerResources(staging, source, icon) {
   const programFiles = process.env['ProgramFiles(x86)'];
   const vswhere = path.join(programFiles, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
-  const installation = execFileSync(vswhere, [
-    '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
-    '-property', 'installationPath',
-  ], { encoding: 'utf8' }).trim();
-  const tools = path.join(installation, 'VC', 'Tools', 'MSVC');
-  const version = fs.readdirSync(tools).filter(name => /^14\.44\.\d+$/.test(name)).sort().at(-1);
-  if (!version) throw new Error('The Windows location check requires the existing MSVC v143 14.44 tools.');
-  const vc = path.join(tools, version);
+  const compiler = execFileSync(vswhere, [
+    '-all', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+    '-find', 'VC\\Tools\\MSVC\\14.44.*\\bin\\Hostx64\\x64\\cl.exe',
+  ], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+  if (!compiler) throw new Error('The Windows location check requires the existing MSVC v143 14.44 tools.');
+  const binaries = path.dirname(compiler);
+  const vc = path.resolve(binaries, '../../..');
   const sdk = path.join(programFiles, 'Windows Kits', '10');
   const sdkVersion = '10.0.26100.0';
-  const binaries = path.join(vc, 'bin', 'Hostx64', 'x64');
   const include = [path.join(vc, 'include'), ...['shared', 'um', 'ucrt', 'winrt'].map(name => path.join(sdk, 'Include', sdkVersion, name))];
   const lib = [path.join(vc, 'lib', 'x64'), ...['um', 'ucrt'].map(name => path.join(sdk, 'Lib', sdkVersion, name, 'x64'))];
-  execFileSync(path.join(binaries, 'cl.exe'), [
-    '/nologo', '/std:c++17', '/O2', '/MT', '/EHsc', '/DUNICODE', '/D_UNICODE', '/LD',
+  const env = { ...process.env, PATH: binaries + ';' + process.env.PATH, INCLUDE: include.join(';'), LIB: lib.join(';') };
+  const compile = ['/nologo', '/std:c++17', '/O2', '/MT', '/EHsc', '/DUNICODE', '/D_UNICODE'];
+  execFileSync(compiler, [
+    ...compile, '/LD',
     path.join(source, 'InstallLocation.cpp'), path.join(source, 'DesktopShortcut.cpp'),
     '/link', '/OUT:' + path.join(staging, 'Redactera.InstallLocation.dll'), 'msi.lib', 'advapi32.lib',
     'ole32.lib', 'propsys.lib', 'uuid.lib',
-  ], { cwd: staging, stdio: 'inherit', env: { ...process.env, PATH: binaries + ';' + process.env.PATH,
-    INCLUDE: include.join(';'), LIB: lib.join(';') } });
+  ], { cwd: staging, stdio: 'inherit', env });
+  execFileSync(compiler, [
+    ...compile, '/utf-8', path.join(__dirname, 'UpdateLauncher.cpp'), path.join(source, 'InstallLocation.cpp'),
+    '/link', '/SUBSYSTEM:WINDOWS', '/OUT:' + path.join(staging, 'Redactera.UpdateLauncher.exe'),
+    'msi.lib', 'advapi32.lib', 'ole32.lib', 'shell32.lib', 'user32.lib', 'uuid.lib',
+  ], { cwd: staging, stdio: 'inherit', env });
   // Advertised MSI shortcuts require their own small PE with the target extension.
   fs.copyFileSync(icon, path.join(staging, 'shortcut.ico'));
   fs.writeFileSync(path.join(staging, 'shortcut.rc'), '1 ICON "shortcut.ico"\r\n');
@@ -69,7 +73,6 @@ async function buildManagedBootstrapper(apiPackage, staging, resources) {
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
     '/out:' + path.join(staging, 'Redactera.Bootstrapper.exe'),
     '/win32manifest:' + path.join(source, 'Bootstrapper.manifest'),
-    '/resource:' + path.join(source, 'legacy-releases.json') + ',Redactera.LegacyReleases',
     '/resource:' + path.join(source, 'Wizard.xaml') + ',Redactera.Wizard',
     '/resource:' + path.join(project, 'assets/redactera-windows.png') + ',Redactera.Brand',
     '/resource:' + path.join(project, 'LICENSE') + ',Redactera.License',
@@ -78,20 +81,16 @@ async function buildManagedBootstrapper(apiPackage, staging, resources) {
     ...legalResources,
     '/reference:' + api,
     '/reference:' + path.join(framework, 'System.Xaml.dll'),
-    '/reference:' + path.join(framework, 'System.Web.Extensions.dll'),
     '/reference:' + path.join(framework, 'System.Windows.Forms.dll'),
     ...['WindowsBase.dll', 'PresentationCore.dll', 'PresentationFramework.dll']
       .map(file => '/reference:' + path.join(framework, 'WPF', file)),
     path.join(source, 'Bootstrapper.cs'),
-    path.join(source, 'LegacyMigration.cs'),
   ], { stdio: 'inherit' });
   fs.copyFileSync(path.join(source, 'Bootstrapper.exe.config'), path.join(staging, 'Redactera.Bootstrapper.exe.config'));
 }
 
 async function buildInstaller(toolchain, apiPackage) {
   const resources = path.join(appDirectory, 'resources');
-  const executable = path.join(appDirectory, branding.name + '.exe');
-  const executableSha256 = createHash('sha256').update(fs.readFileSync(executable)).digest('hex');
   const version = packageVersion;
   const msiVersion = msiVersionForRelease(version);
 
@@ -110,17 +109,13 @@ async function buildInstaller(toolchain, apiPackage) {
   try {
     await buildManagedBootstrapper(apiPackage, staging, resources);
     const bootstrapper = ['-b', `ManagedBA=${staging}`];
-    const profile = [
-      '-d', `AppProfile=${productName}`,
-      '-d', `AppExeSha256=${executableSha256}`,
-    ];
     const msi = path.join(staging, 'Redactera.msi');
     const bundle = path.join(staging, setup);
     buildWix(['-d', `MsiVersion=${msiVersion}`, '-d', `AppUserModelId=com.squirrel.${installIdentity.squirrelName}.${branding.name}`,
       ...bootstrapper, '-o', msi, path.join(__dirname, 'Package.wxs')]);
     buildWix(['-ext', path.join(toolchain, 'util', 'WixToolset.Util.wixext.dll'),
       '-b', staging, '-d', `SquirrelName=${installIdentity.squirrelName}`,
-      ...bootstrapper, ...profile, '-o', bundle, path.join(__dirname, 'Bundle.wxs')]);
+      ...bootstrapper, '-o', bundle, path.join(__dirname, 'Bundle.wxs')]);
     const attached = path.join(staging, 'attached');
     runWix(['burn', 'extract'], [bundle, '-o', attached]);
     const attachedFiles = fs.readdirSync(attached, { withFileTypes: true });

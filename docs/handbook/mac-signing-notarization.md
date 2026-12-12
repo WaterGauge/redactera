@@ -2,17 +2,11 @@
 
 macOS 发行采用临时签名（ad hoc），未经 Apple 公证。
 
-1. 从 [Releases](https://github.com/WaterGauge/redactera/releases) 下载适合你的 Mac 的 DMG，并核对同一版本的 SHA256 校验文件。可在终端运行 `shasum -a 256 <DMG路径>`。
-2. 退出正在使用的旧版，将 App 拖入「应用程序」。已有 Redactera.app 时选择替换。从旧名版本升级时，按下方步骤处理。
+1. 在页隐下载更新并通过校验后，点击「显示安装文件」。也可从官方发行页面下载 arm64 DMG，按需核对 GitHub 附件摘要。 [安装与升级指南](../public/installation.md)
+2. 退出正在使用的旧版，打开 DMG，将 App 拖入「应用程序」。已有 Redactera.app 时选择替换。从旧名版本升级时，按下方步骤处理。
 3. 尝试打开 App。若 macOS 拦截，前往「系统设置 → 隐私与安全性」，在可用时选择「仍要打开」。
 
-核对过来源和完整性后，也可以只移除这个 App 的下载隔离属性。
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/Redactera.app"
-```
-
-历史发行版的 App 名为 `PDF Desensitization.app`。使用命令时请填写实际安装的 App 路径。若文件校验失败或签名无效，请重新获取匹配的安装包。
+若文件校验失败或签名无效，请重新获取匹配的安装包。
 
 维护者运行 `npm run check:mac-release` 核对普通 App、内置后端和各原生组件的签名，以及实际 DMG 中的应用、法律文件和图标。
 

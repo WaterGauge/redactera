@@ -30,7 +30,6 @@ export interface SettingsManager {
   readLegalStatus(): LegalStatus;
   acknowledgeLegalDocuments(preference: LegalLanguagePreference): boolean;
   saveLegalLanguagePreference(preference: LegalLanguagePreference): boolean;
-  verifyInstallerProfile(expectedRevision: string): boolean;
   writeSettings(settings: AppSettings, approvedRecipient?: string): void;
   writePreferences(settings: AppSettings, approvedRecipient?: string): void;
   validateBaiduKeys(apiKey: string, secretKey: string): Promise<boolean>;
@@ -67,6 +66,7 @@ function persistentSettings(settings: AppSettings): StoredSettings {
     baidu_secret_key: settings.baidu_secret_key, ocr_language: settings.ocr_language,
     export_dpi: settings.export_dpi, fuzzy_match_enabled: settings.fuzzy_match_enabled,
     fuzzy_match_threshold: settings.fuzzy_match_threshold, redaction_scope: settings.redaction_scope,
+    automatic_update_checks: settings.automatic_update_checks,
     developer_mode: settings.developer_mode, log_folder_path: settings.log_folder_path };
 }
 
@@ -208,11 +208,6 @@ export function createSettingsManager({
     return settings.ocr_mode === 'paddle'
       ? { ocr_mode: 'paddle', paddle_api_url: settings.paddle_api_url, paddle_token: settings.paddle_token }
       : { ocr_mode: 'baidu', baidu_api_key: settings.baidu_api_key, baidu_secret_key: settings.baidu_secret_key };
-  };
-
-  const verifyInstallerProfile = (expectedRevision: string): boolean => {
-    const { revision, status } = readStored();
-    return revision === expectedRevision && !credentialStorageBlocked(status);
   };
 
   const replaceSettings = (serialized: string): void => {
@@ -359,7 +354,6 @@ export function createSettingsManager({
     readLegalStatus,
     acknowledgeLegalDocuments: preference => writeLegalSettings(preference, true),
     saveLegalLanguagePreference: preference => writeLegalSettings(preference, false),
-    verifyInstallerProfile,
     writeSettings,
     writePreferences,
     validateBaiduKeys,

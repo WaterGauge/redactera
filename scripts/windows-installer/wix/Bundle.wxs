@@ -12,10 +12,6 @@
       <Payload SourceFile="!(bindpath.ManagedBA)\Redactera.InstallLocation.dll" />
     </BootstrapperApplication>
     <Variable Name="LegacySquirrelRegistered" Type="numeric" Value="0" />
-    <Variable Name="LegacySquirrelName" Type="string" Value="$(SquirrelName)" />
-    <Variable Name="LegacyAppProfile" Type="string" Value="$(AppProfile)" />
-    <Variable Name="AppExeSha256" Type="string" Value="$(AppExeSha256)" />
-    <Variable Name="AppProductCode" Type="string" Value="$(MsiProductCode)" />
     <Variable Name="CustomInstallFolder" Type="string" Value="" />
     <Variable Name="DesktopShortcut" Type="numeric" Value="0" />
     <util:RegistrySearch Id="FindLegacySquirrelRegistration" Root="HKCU" Bitness="always64"

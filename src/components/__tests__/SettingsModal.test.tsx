@@ -1,24 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { SettingsModal } from '../SettingsModal';
+import { TestSettings as SettingsModal } from '../../__tests__/renderSettings';
 import { DEFAULT_SETTINGS } from '../../types/settings';
 
 // Mock electron API
 const mockElectronAPI = {
-  getSettings: vi.fn().mockResolvedValue({
-    ocr_mode: 'local',
-    ocr_language: 'chi_sim+eng',
-    export_dpi: 150,
-    fuzzy_match_enabled: false,
-    fuzzy_match_threshold: 0.8,
-    redaction_scope: 'normal',
-    developer_mode: false,
-    log_folder_path: '',
-    paddle_api_url: '',
-    paddle_token: '',
-    baidu_api_key: '',
-    baidu_secret_key: '',
-  }),
+  getSettings: vi.fn().mockResolvedValue(DEFAULT_SETTINGS),
   getVersionInfo: vi.fn().mockResolvedValue({
     currentVersion: '1.2.1-beta.3',
     entries: [
@@ -153,8 +140,7 @@ describe('SettingsModal', () => {
       updateAvailable: true,
       currentVersion: '1.2.1-beta.3',
       latestVersion: '1.2.1',
-      releaseNotes: `### 修复\n\n- 稳定性与性能优化\n\n核对 \`SHA256SUMS.txt\`。参阅[安装与升级指南](${guide})。`,
-      publishedAt: '2026-03-31',
+      releaseNotes: `### 修复\n\n- 稳定性与性能优化\n\n下载 \`Redactera-1.2.1-arm64.dmg\`。参阅[安装与升级指南](${guide})。`,
     });
 
     const mockOnClose = vi.fn();
@@ -172,7 +158,7 @@ describe('SettingsModal', () => {
     expect((await screen.findAllByText('发现新版本：v1.2.1')).length).toBeGreaterThan(0);
     expect(screen.getByRole('heading', { name: '修复', level: 3 })).toBeInTheDocument();
     expect(screen.getByText('稳定性与性能优化', { selector: 'li' })).toBeInTheDocument();
-    expect(screen.getByText('SHA256SUMS.txt', { selector: 'code' })).toBeInTheDocument();
+    expect(screen.getByText('Redactera-1.2.1-arm64.dmg', { selector: 'code' })).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('link', { name: '安装与升级指南' })); });
     expect(mockElectronAPI.openDocumentLink).toHaveBeenCalledWith(guide);
   });
@@ -188,7 +174,7 @@ describe('SettingsModal', () => {
       fireEvent.click(screen.getByText('检查更新'));
     });
 
-    expect(await screen.findByText('检查更新失败，请检查网络后重试')).toBeInTheDocument();
+    expect(await screen.findByText('暂无法确认更新。请重试或打开官方下载页面。')).toBeInTheDocument();
     expect(screen.getByText(/^v1\.0\.0/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('打开下载页面'));

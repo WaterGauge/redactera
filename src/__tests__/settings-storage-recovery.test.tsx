@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { SettingsModal } from '../components/SettingsModal';
+import { TestSettings as SettingsModal } from './renderSettings';
 import { createSettingsManager } from '../main/settingsManager';
 import { registerCoreHandlers } from '../main/ipcHandlers';
 import { createPathValidator } from '../main/pathValidator';

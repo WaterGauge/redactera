@@ -16,7 +16,7 @@ npm run package
 npm run make
 ```
 
-使用PDF_DESENSITIZATION_PYTHON指定开发后端解释器，PDF_BUILD_PYTHON指定构建解释器；必要时用PDF_TESSERACT_PATH和PDF_TESSDATA_DIR指定现有OCR资源。Windows变量使用实际Windows路径。
+使用 `PDF_DESENSITIZATION_PYTHON` 指定开发后端解释器，`PDF_BUILD_PYTHON` 指定构建解释器。两端均使用 `npm run build:backend`，由同一入口确认 Node 与 Python 的原生系统及架构一致，再运行 `python-backend/build_backend.py`。必要时使用 `PDF_TESSERACT_PATH` 和 `PDF_TESSDATA_DIR` 指定现有 OCR 资源。Windows 变量使用实际 Windows 路径。
 
 Windows 可以在安装 Node 依赖后运行 `node scripts/prepare-windows-ocr.cjs`，将输出的可执行文件路径设为 `PDF_TESSERACT_PATH`。脚本按 [Windows OCR 锁清单](../../scripts/windows-ocr-lock.json) 校验上游归档和提取文件的 SHA256。冻结时，Tesseract 及其依赖（含 OpenSSL）保存在独立的 `tesseract` 子目录，Python 使用自身原生归档中的 OpenSSL。
 
@@ -38,7 +38,7 @@ Windows 冻结后端使用随包的 Microsoft Visual C++ x64 运行库。直接�
 
 ## 后端源码身份与子包
 
-Node 构建脚本复用 Python 的后端源码清单。清单对 `python-backend/` 中未排除的普通文件按仓库相对路径（`/` 分隔，ASCII 字典序）计算原始字节 SHA256。后端身份绑定发行上游锁和应用版本。正式候选以 Git 提交、源码树和对应的 GitHub Actions 运行标识来源。新增、修改、删除或改名的生产子模块、配置及资源都需要重建，不得复用旧冻结后端。协议版本不变。
+Node 构建脚本复用 Python 的后端源码清单，按仓库相对路径的 ASCII 顺序计算 `python-backend/` 生产输入的 SHA-256。包内后端身份绑定实际源码输入、发行上游锁、应用版本和后端协议。整套发行候选以 Git 提交、源码树和对应的构建运行追溯。后端生产文件有变动时重新冻结后端。
 
 后端源文件及目录名使用 ASCII 字母、数字、下划线、点和连字符，首字符为字母、数字或下划线，不使用末尾点、Windows 设备保留名或大小写冲突名。生产输入禁止符号链接、目录联接及特殊文件。所有层级排除隐藏项、`__pycache__`、`.pyc`、`.pyo`；仅后端根层保留 `tests`、`build`、`dist`、`coverage`、`htmlcov`、`venv`、`env`、`node_modules`、`tmp`、`temp`、`logs`、`coverage.xml` 作为非生产用途（不区分大小写）。不得从排除项导入生产模块或加载生产资源；本地私有资料与生成产物应放在项目专用状态目录或其他隔离位置，不放进生产树。此命名规则不限制用户打开或导出的文件名。
 
@@ -57,4 +57,4 @@ Node 构建脚本复用 Python 的后端源码清单。清单对 `python-backend
 
 桌面版继续使用原有应用身份、用户数据和系统加密凭据。当前未启用商店版：检测到 MSIX 或 MAS 包上下文时拒绝启动桌面业务，不得将其路由到旧版配置、会话清理或 GitHub 更新。未来商店版本需要先完成原生包身份与获批发行身份的匹配，核验 LocalState 实际位置、所有权及重解析点，再在 Electron ready 前配置独立数据路径。仅有包类型标志或字符串路径不能证明身份与隔离。
 
-桌面版检查 GitHub 和腾讯源的正式发行，由用户打开下载页手动安装。可信更新在后续版本接入，经签名验证的目标需匹配平台、架构和渠道，再按许可和实际成品验收。
+自 2.2 起，独立安装版从 GitHub 和腾讯源读取同一套签名元数据。可信目标匹配平台、系统版本、架构和渠道，下载后按签名元数据核对长度和 SHA-256。正式包使用受批准的内嵌根，隔离候选使用合成信任配置。用户也可通过官方发行页面手动下载。

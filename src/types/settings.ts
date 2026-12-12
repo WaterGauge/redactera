@@ -30,6 +30,7 @@ export interface AppSettings {
   fuzzy_match_enabled: boolean;
   fuzzy_match_threshold: number;
   redaction_scope: RedactionScope;
+  automatic_update_checks: boolean;
   developer_mode: boolean;
   log_folder_path: string;
   // Main-issued read metadata; never persisted or used as credentials.
@@ -81,6 +82,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fuzzy_match_enabled: false,
   fuzzy_match_threshold: 0.7,
   redaction_scope: 'normal',
+  automatic_update_checks: true,
   developer_mode: false,
   log_folder_path: '',
 };

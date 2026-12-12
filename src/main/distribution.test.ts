@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('distribution boundaries', () => {
   it.each([undefined, false])('preserves the desktop runtime for %s', marker => {
     const context = desktopDistribution({ windowsStore: marker, mas: marker });
-    expect(context).toEqual({ channel: 'github', updateAuthority: 'github-manual' });
+    expect(context).toEqual({ channel: 'github', updateAuthority: 'desktop' });
     expect(Object.isFrozen(context)).toBe(true);
   });
   it.each([true, 'false', null, 0, {}])('rejects unsupported or invalid package markers %s', marker => {
@@ -76,16 +76,14 @@ describe('distribution boundaries', () => {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock);
     const openExternal = vi.fn();
-    const updateService = { getChangelog: vi.fn(() => []), checkForUpdates: vi.fn(), openReleasePage: vi.fn() };
     registerIpcHandlers({ ipcMain: { handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler) },
-      app: { getVersion: () => '2.0.0' }, shell: { openExternal }, updateAuthority: authority, updateService,
+      app: { getVersion: () => '2.0.0' }, shell: { openExternal }, updateAuthority: authority,
     } as unknown as Parameters<typeof registerIpcHandlers>[0]);
     expect(await handlers.get('updates:check')?.({})).toMatchObject({
       updateAvailable: false, error: { code: 'UPDATE_MANAGED_EXTERNALLY' },
     });
     expect(await handlers.get('updates:openReleasePage')?.({})).toMatchObject({ success: false, error: { code: 'UPDATE_MANAGED_EXTERNALLY' } });
     expect(fetchMock).not.toHaveBeenCalled(); expect(openExternal).not.toHaveBeenCalled();
-    expect(updateService.checkForUpdates).not.toHaveBeenCalled(); expect(updateService.openReleasePage).not.toHaveBeenCalled();
-    expect(await handlers.get('updates:getVersionInfo')?.({})).toEqual({ entries: [], currentVersion: '2.0.0' });
+    expect(await handlers.get('updates:getVersionInfo')?.({})).toMatchObject({ currentVersion: '2.0.0' });
   });
 });

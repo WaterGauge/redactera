@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
 import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
-import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload, type VersionInfo } from '../types/updates';
+import { RELEASES_PAGE_URL, type VersionInfo } from '../types/updates';
+import type { useDesktopUpdates } from '../utils/useDesktopUpdates';
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
 import { ModalDialog } from './ModalDialog';
@@ -11,12 +12,7 @@ import { LegalDocumentDialog, LegalLanguagePreferenceSelect, type LegalDocument 
 import { systemLegalLanguage, type LegalLanguagePreference, type LegalStartupState } from '../types/legal';
 import type { MotionPreference } from '../utils/uiPreferences';
 
-interface Props { onClose: (credentialsEdited?: boolean) => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; }
-
-const UPDATE_SOURCE_NAMES = {
-  'zh-Hans': { github: 'GitHub 源', tencent: '腾讯源' },
-  en: { github: 'GitHub', tencent: 'Tencent Mirror' },
-} as const;
+interface Props { onClose: (credentialsEdited?: boolean) => void; onInstallUpdate?: () => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; updates: ReturnType<typeof useDesktopUpdates>; }
 
 const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
   { value: 'local', label: '本地识别', desc: '在本机识别，不上传文档' },
@@ -40,7 +36,9 @@ function findScopeIndex(scope: RedactionScope): number {
   return idx === -1 ? 1 : idx;
 }
 
-export function SettingsModal({ onClose, motionPreference = 'system', onMotionPreferenceChange }: Props) {
+export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'system', onMotionPreferenceChange, updates }: Props) {
+  const { updateFeedback, checkingUpdates, downloadingUpdate, installingUpdate, sourceNames,
+    handleOpenReleases, handleCheckUpdates, handleDownloadUpdate } = updates;
   const [draftMotion, setDraftMotion] = useState(motionPreference);
   const mountedRef = useRef(false);
   const settingsReadSequence = useRef(0);
@@ -69,11 +67,6 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
   const currentChangelog = versionInfo?.entries.find(entry =>
     withVersionPrefix(entry.version) === withVersionPrefix(versionInfo.currentVersion));
   const changelogHistory = versionInfo?.entries.filter(entry => entry !== currentChangelog).reverse() ?? [];
-  const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [updateFeedback, setUpdateFeedback] = useState<{
-    message?: string; release?: UpdateCheckResult; manualDownload?: string; mirrorOutOfSync?: true;
-  }>({});
-
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
     const sequence = ++settingsReadSequence.current;
     loadingSettingsRef.current = true;
@@ -130,11 +123,11 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     }
   };
 
-  const handleClose = () => { if (!savingRef.current && !pickingFolderRef.current) onClose(); };
+  const handleClose = () => { if (!installingUpdate && !savingRef.current && !pickingFolderRef.current) onClose(); };
   const handleSave = async (requestCloudConsent = false) => {
     const includeCredentials = editedCredentials.current.size > 0 ||
       (credentialsLoaded && settings.credential_storage_status === 'legacy');
-    if (savingRef.current || pickingFolderRef.current || loadingSettingsRef.current || !settingsLoaded ||
+    if (installingUpdate || savingRef.current || pickingFolderRef.current || loadingSettingsRef.current || !settingsLoaded ||
         settings.credential_storage_status === 'read-error' ||
         (includeCredentials && credentialStorageBlocked(settings.credential_storage_status))) return;
     savingRef.current = true; setSaving(true); setSaveError('');
@@ -180,45 +173,6 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
     ? `${pkg.branding.nameZh} ${withVersionPrefix(versionInfo.currentVersion).slice(1)}`
     : versionInfo === null ? '未知' : '加载中...';
   const updateResult = updateFeedback.release;
-  const sourceNames = UPDATE_SOURCE_NAMES[systemLegalLanguage(navigator.languages)];
-
-  const handleOpenReleases = async (download?: UpdateDownload) => {
-    try {
-      const result = await (download ? window.electronAPI.openReleasePage(download) : window.electronAPI.openReleasePage());
-      if (result.success) {
-        setUpdateFeedback(feedback => feedback.manualDownload ? { ...feedback, message: undefined, manualDownload: undefined } : feedback);
-        return;
-      }
-    } catch {
-      // Opening the browser can fail at the IPC boundary as well as in Main.
-    }
-    setUpdateFeedback(feedback => ({ ...feedback, message: '无法打开下载页面，请手动访问下方链接',
-      manualDownload: download?.source === 'tencent' ? TENCENT_RELEASES_PAGE_URL : RELEASES_PAGE_URL }));
-  };
-
-  const handleCheckUpdates = async () => {
-    setCheckingUpdates(true);
-    setUpdateFeedback({});
-    const failed = '检查更新失败，请检查网络后重试';
-    try {
-      const result = await window.electronAPI.checkForUpdates();
-      if (result.error) {
-        setUpdateFeedback({ message: result.error.code === 'UPDATE_CHECK_RATE_LIMITED'
-          ? '检查更新失败：GitHub 请求已达限制，请稍后重试或打开下载页面。' : failed });
-      } else if (result.updateAvailable || result.mirrorOutOfSync) {
-        setUpdateFeedback({ release: result.updateAvailable ? result : undefined, mirrorOutOfSync: result.mirrorOutOfSync });
-      } else if (result.unavailableSources?.length) {
-        const unavailable = result.unavailableSources.map(source => sourceNames[source]).join('、');
-        setUpdateFeedback({ message: `${unavailable}暂不可用。可访问的来源暂未发现更新。` });
-      } else {
-        setUpdateFeedback({ message: `已是最新版本（${withVersionPrefix(result.currentVersion)}）` });
-      }
-    } catch {
-      setUpdateFeedback({ message: failed });
-    } finally {
-      setCheckingUpdates(false);
-    }
-  };
 
   return <>
     <ModalDialog className="drawer" labelledBy="settings-title" onDismiss={handleClose}>
@@ -392,31 +346,32 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
             </div>
           </div>
 
-          <details className="form-section optional-settings">
+          <details className="form-section optional-settings" open={updateResult ? true : undefined}>
             <summary>更新与版本</summary>
+            <label className="form-label">
+              <input type="checkbox" checked={settings.automatic_update_checks}
+                onChange={event => set('automatic_update_checks', event.target.checked)} /> 自动检查更新
+            </label>
             <div className="form-field">
               <span className="form-label">当前版本</span>
               <div className="version-chip">{displayCurrentVersion}</div>
             </div>
             <div className="validate-row">
-              <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates}>
+              <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates || downloadingUpdate || installingUpdate}>
                 {checkingUpdates ? '检查中...' : '检查更新'}
               </button>
               <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases()}>
                 打开下载页面
               </button>
+              <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases({ source: 'tencent' })}>
+                打开 {sourceNames.tencent} 下载页面
+              </button>
             </div>
             {updateFeedback.message && <p role="status" className="form-help-text">{updateFeedback.message}</p>}
-            {updateFeedback.mirrorOutOfSync && <p role="status" className="form-help-text">
-              {sourceNames.tencent}与{sourceNames.github}的版本暂不一致。{updateResult ? `已按${sourceNames.github}显示可用更新。` : `${sourceNames.github}暂未提供可用更新。`}
-            </p>}
             {updateResult && (
               <div className="update-result-card">
                 <div role="status" className="update-result-title">发现新版本：{withVersionPrefix(updateResult.latestVersion)}</div>
                 <div className="update-result-meta">当前版本：{withVersionPrefix(updateResult.currentVersion)}</div>
-                {updateResult.publishedAt && (
-                  <div className="update-result-meta">发布时间：{updateResult.publishedAt}</div>
-                )}
                 {updateResult.download && (
                   <div className="update-result-meta">推荐从 {sourceNames[updateResult.download.source]} 下载</div>
                 )}
@@ -424,8 +379,22 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
                   <MarkdownContent markdown={updateResult.releaseNotes} />
                 </div>}
                 <div className="validate-row">
+                  {downloadingUpdate ?
+                    <button type="button" className="btn-validate" onClick={() => void window.electronAPI.cancelUpdateDownload()}>
+                      取消下载
+                    </button> : updateFeedback.downloaded ? <>
+                      {versionInfo?.canInstallUpdate && onInstallUpdate &&
+                        <button type="button" className="btn-validate" disabled={installingUpdate || saving || pickingFolder}
+                          onClick={onInstallUpdate}>安装更新</button>}
+                      <button type="button" className="btn-validate" onClick={() => void window.electronAPI.revealUpdateDownload()}>
+                        显示安装文件
+                      </button>
+                    </> :
+                      <button type="button" className="btn-validate" onClick={() => void handleDownloadUpdate()}>
+                        下载更新
+                    </button>}
                   <button type="button" className="btn-validate" onClick={() => void handleOpenReleases(updateResult.download)}>
-                    前往下载
+                    在浏览器中下载
                   </button>
                   {updateResult.alternativeDownload && (
                     <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(updateResult.alternativeDownload)}>
@@ -524,9 +493,9 @@ export function SettingsModal({ onClose, motionPreference = 'system', onMotionPr
               disabled={loadingSettings || saving || pickingFolder}>重试读取</button>
           )}
           {saveError && <div role="alert">{saveError}</div>}
-          <button className="btn-drawer-cancel" onClick={handleClose} disabled={saving || pickingFolder}>取消</button>
+          <button className="btn-drawer-cancel" onClick={handleClose} disabled={installingUpdate || saving || pickingFolder}>取消</button>
           <button className="btn-drawer-save" onClick={() => void handleSave(changingCloudRecipient)}
-            disabled={saveDisabled}>{saving ? '正在保存...' : '保存'}</button>
+            disabled={installingUpdate || saveDisabled}>{saving ? '正在保存...' : '保存'}</button>
         </div>
     </ModalDialog>
     {legal && <LegalDocumentDialog kind={legal} defaultLanguage={legalLanguage} onClose={() => setLegal(null)} />}

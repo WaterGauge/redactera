@@ -2,6 +2,7 @@ import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DEFAULT_SETTINGS } from '../types/settings';
+import type { UpdateDownloadResult } from '../types/updates';
 
 const capture = vi.hoisted(() => ({ element: null as React.ReactElement | null }));
 vi.mock('react-dom/client', async (importOriginal) => ({
@@ -145,6 +146,10 @@ function makeAPI() {
     selectLogFolder: vi.fn().mockResolvedValue({ success: false }),
     validateBaidu: vi.fn().mockResolvedValue({ valid: true }),
     checkForUpdates: vi.fn().mockResolvedValue({ updateAvailable: false }),
+    checkForUpdatesOnStartup: vi.fn().mockResolvedValue(undefined),
+    downloadUpdate: vi.fn<Window['electronAPI']['downloadUpdate']>(),
+    installUpdate: vi.fn<Window['electronAPI']['installUpdate']>(),
+    onUpdateDownloadProgress: vi.fn<Window['electronAPI']['onUpdateDownloadProgress']>().mockReturnValue(vi.fn()),
     openReleasePage: vi.fn().mockResolvedValue({ success: true }),
     readPdfPreview: vi.fn(),
   };
@@ -596,6 +601,73 @@ describe('CR-004 result lifecycle through the real App', () => {
     api.openFile.mockResolvedValueOnce([]);
     await act(async () => { fireEvent.click(screen.getByTestId('upload-zone')); });
     expect(screen.getByTestId('open-export-button')).toBeEnabled();
+    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+  });
+
+  it.each(['desensitize-button', 'open-export-button'])('allows a verified download during recognition started with %s', async (button) => {
+    await ready();
+    const recognition = deferred<unknown>();
+    const updateDownload = deferred<UpdateDownloadResult>();
+    api.processAction.mockReturnValueOnce(recognition.promise);
+    api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.downloadUpdate.mockReturnValueOnce(updateDownload.promise);
+    fireEvent.click(screen.getByTestId(button));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '关闭设置' })); });
+    await act(async () => { recognition.resolve({ ...output, warnings: [] }); });
+    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+    expect(api.saveFile).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    expect(screen.getByRole('button', { name: '取消下载' })).toBeEnabled();
+    await act(async () => { updateDownload.resolve('downloaded'); });
+    expect(screen.getByText('更新已下载并通过校验。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '显示安装文件' })).toBeEnabled();
+  });
+
+  it('withdraws the startup notice when a manual check finds no safe target', async () => {
+    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: false, currentVersion: '2.2.0',
+      latestVersion: '2.2.0', targetStatus: 'no-safe-target' });
+    await mount();
+    await act(async () => { fireEvent.click(screen.getByText('查看更新 2.3.0')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
+    expect(screen.getByText('暂时没有适用于当前设备的安全更新。')).toBeInTheDocument();
+    expect(screen.queryByText('查看更新 2.3.0')).not.toBeInTheDocument();
+  });
+
+  it('reports active OCR and retains a newly completed result if installation is cancelled', async () => {
+    await ready();
+    const recognition = deferred<unknown>();
+    const install = deferred<'cancelled'>();
+    api.processAction.mockReturnValueOnce(recognition.promise);
+    api.getVersionInfo.mockResolvedValue({ currentVersion: '2.2.0', entries: [], canInstallUpdate: true });
+    api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.downloadUpdate.mockResolvedValueOnce('downloaded');
+    api.installUpdate.mockReturnValueOnce(install.promise);
+    fireEvent.click(start());
+    for (const name of ['设置', '检查更新', '下载更新', '安装更新']) {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    }
+    expect(api.installUpdate).toHaveBeenCalledWith({ active: true, unsaved: false });
+    await act(async () => { recognition.resolve({ ...output, warnings: [] }); });
+    await act(async () => { install.resolve('cancelled'); });
+    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+  });
+
+  it('offers Windows installation without discarding an unsaved result when the user cancels', async () => {
+    await processed();
+    api.getVersionInfo.mockResolvedValue({ currentVersion: '2.2.0', entries: [], canInstallUpdate: true });
+    api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.downloadUpdate.mockResolvedValueOnce('downloaded');
+    api.installUpdate.mockResolvedValueOnce('cancelled');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '安装更新' })); });
+    expect(api.installUpdate).toHaveBeenCalledWith({ active: false, unsaved: true });
+    expect(screen.getByText('已取消安装。')).toBeInTheDocument();
     expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
   });
 

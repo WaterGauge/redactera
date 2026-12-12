@@ -14,6 +14,7 @@ describe('validateSettings', () => {
       fuzzy_match_enabled: false,
       fuzzy_match_threshold: 0.7,
       redaction_scope: 'normal',
+      automatic_update_checks: true,
       developer_mode: false,
       log_folder_path: '',
     };

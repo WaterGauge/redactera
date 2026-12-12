@@ -7,6 +7,7 @@
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <Property Id="INSTALLFOLDER" Secure="yes" />
     <Property Id="DESKTOPSHORTCUT" Secure="yes" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
     <Binary Id="InstallLocationCheck" SourceFile="!(bindpath.ManagedBA)\Redactera.InstallLocation.dll" />
     <?define DesktopShortcutData = "[REMOVE]|[DesktopFolder]|[INSTALLFOLDER]Redactera.exe|$(AppUserModelId)" ?>
     <SetProperty Id="UserDesktopShortcut" Value="$(DesktopShortcutData)" Before="UserDesktopShortcut" Sequence="execute" />
@@ -32,15 +33,19 @@
               Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS &lt;&gt; 1" />
       <Custom Action="CheckMachineLocation" Before="ProcessComponents"
               Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS = 1" />
-      <!-- Major upgrades inherit the install folder and leave the existing desktop link as chosen. -->
+      <!-- Creation preserves any existing link. Major-upgrade removal keeps the desktop link. -->
       <Custom Action="UserDesktopShortcut" Before="InstallFinalize"
-              Condition="ALLUSERS &lt;&gt; 1 AND ((DESKTOPSHORTCUT = 1 AND NOT Installed AND NOT WIX_UPGRADE_DETECTED) OR (REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE))" />
+              Condition="ALLUSERS &lt;&gt; 1 AND ((DESKTOPSHORTCUT = 1 AND NOT Installed) OR (REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE))" />
       <Custom Action="MachineDesktopShortcut" Before="InstallFinalize"
-              Condition="ALLUSERS = 1 AND ((DESKTOPSHORTCUT = 1 AND NOT Installed AND NOT WIX_UPGRADE_DETECTED) OR (REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE))" />
+              Condition="ALLUSERS = 1 AND ((DESKTOPSHORTCUT = 1 AND NOT Installed) OR (REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE))" />
     </InstallExecuteSequence>
     <StandardDirectory Id="DesktopFolder" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Redactera">
+        <Component Id="UpdateLauncher">
+          <File Id="UpdateLauncherExe" Name="Redactera.UpdateLauncher.exe"
+                Source="!(bindpath.ManagedBA)\Redactera.UpdateLauncher.exe" KeyPath="yes" />
+        </Component>
         <Component Id="ApplicationEntryPoint">
           <File Id="RedacteraExe" Source="!(bindpath.App)\Redactera.exe" KeyPath="yes">
             <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Redactera"
@@ -53,6 +58,7 @@
     </StandardDirectory>
     <Feature Id="Application" Title="Redactera">
       <ComponentRef Id="ApplicationEntryPoint" />
+      <ComponentRef Id="UpdateLauncher" />
       <Files Directory="INSTALLFOLDER" Include="!(bindpath.App)\**">
         <Exclude Files="!(bindpath.App)\Redactera.exe" />
       </Files>

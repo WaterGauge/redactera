@@ -193,6 +193,11 @@ extern "C" __declspec(dllexport) DWORD WINAPI CheckInstallLocation(PCWSTR path, 
     return ValidateLocation(path, machine);
 }
 
+extern "C" DWORD WINAPI CheckInstalledLocation(PCWSTR path, BOOL machine)
+{
+    return ValidateLocation(path, machine, true);
+}
+
 extern "C" __declspec(dllexport) UINT WINAPI CheckUserLocation(MSIHANDLE install)
 {
     return ValidateMsiLocation(install, false);

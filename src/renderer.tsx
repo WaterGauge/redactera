@@ -15,6 +15,7 @@ import { userError } from './utils/userError';
 import { backendStartupFailure } from './utils/backendStartupFailure';
 import { readKeywords, keywordMaskCount, needsExportDecision, exportName } from './workflow';
 import { readMotionPreference, writeMotionPreference, type MotionPreference } from './utils/uiPreferences';
+import { useDesktopUpdates } from './utils/useDesktopUpdates';
 
 const OCR_MODE_LABELS: Record<string, string> = {
   local: '本地识别',
@@ -66,7 +67,6 @@ interface Operation {
   readonly writing: boolean;
   readonly backendId: string;
   readonly cancelling?: boolean;
-  readonly exporting: boolean;
   readonly options: ExportOptions | null;
 }
 interface Session {
@@ -91,6 +91,16 @@ function resultReady(current: Session): boolean {
 }
 
 function App({ initialStatus = '' }: { initialStatus?: string }) {
+  const [showUpdateNotice, setShowUpdateNotice] = useState(false);
+  const updates = useDesktopUpdates();
+  const { offerStartupUpdate } = updates;
+  useEffect(() => {
+    void window.electronAPI.checkForUpdatesOnStartup().then(update => {
+      if (!update) return;
+      setShowUpdateNotice(true);
+      offerStartupUpdate(update);
+    }, () => undefined);
+  }, [offerStartupUpdate]);
   const [session, setSession] = useState<Session>(() => ({
     input: { version: 0, filePath: null, fileName: null, keywords: [], settings: { ...DEFAULT_SETTINGS } },
     result: null, operation: null, status: initialStatus, fileLoading: false, settingsReady: false, settingsOpen: false,
@@ -245,8 +255,10 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
     const current = sessionRef.current;
     if (current.operation?.writing) return;
     const pendingExport = current.pendingExport && { ...current.pendingExport, options: null };
+    const operation = current.backend && current.operation && !resultReady(current)
+      ? { ...current.operation, options: null } : null;
     commit({ ...current, settingsOpen: true,
-      exportDialog: null, pendingExport, retryExport: null, operation: null, progress: null });
+      exportDialog: null, pendingExport, retryExport: null, operation, progress: operation ? current.progress : null });
   };
   const beginOperation = (status: string, options: ExportOptions | null, confirmed: ExportDecision | null) => {
     const current = sessionRef.current;
@@ -258,7 +270,7 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
       return null;
     }
     const operation: Operation = { id: ++operationSequence.current, input: current.input, writing: false,
-      backendId: `ui_${crypto.randomUUID()}`, exporting: options !== null, options };
+      backendId: `ui_${crypto.randomUUID()}`, options };
     commit({ ...current, operation, status, progress: null, pendingExport: null, retryExport: null, saved: null });
     return operation;
   };
@@ -282,16 +294,18 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
     return true;
   };
   const finishOperation = (operation: Operation) => {
-    if (mounted.current && sessionRef.current.operation?.id === operation.id && !sessionRef.current.operation.cancelling) {
-      if (operation.exporting) pendingExportFocus.current = operation;
-      commit({ ...sessionRef.current, operation: null, progress: null });
+    const current = sessionRef.current;
+    if (mounted.current && current.operation?.id === operation.id && !current.operation.cancelling) {
+      if (current.operation.options) pendingExportFocus.current = operation;
+      commit({ ...current, operation: null, progress: null });
     }
   };
   const operationError = (operation: Operation, error: unknown) => {
-    if (isCurrentOperation(operation)) commit({ ...sessionRef.current,
-      status: '错误：' + userError(error, operation.exporting && resultReady(sessionRef.current) ? 'export' : 'process'),
-      retryExport: operation.options && resultReady(sessionRef.current) && sessionRef.current.result
-        ? { result: sessionRef.current.result, options: operation.options } : null });
+    if (!isCurrentOperation(operation)) return;
+    const current = sessionRef.current;
+    const options = current.operation?.options;
+    const retryExport = options && current.result && resultReady(current) ? { result: current.result, options } : null;
+    commit({ ...current, status: '错误：' + userError(error, retryExport ? 'export' : 'process'), retryExport });
   };
 
   const runBackend = async (operation: Operation, action: string, payload: Record<string, unknown>) => {
@@ -362,6 +376,7 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
     if (!operation) return;
     try {
       let result = current.result;
+      let exportOptions = operation.options;
       if (!resultReady(current) || !result) {
         const { paddle_api_url, ocr_language, export_dpi, fuzzy_match_enabled,
           fuzzy_match_threshold, redaction_scope } = operation.input.settings;
@@ -380,13 +395,14 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
         result = { input: operation.input, path: response.output_path, warnings: [...(response.warnings ?? [])],
           sanitization: response.sanitization, review };
         commit({ ...sessionRef.current, result, previewError: null, status: '' });
-        if (options && needsExportDecision(review, result.warnings)) {
-          commit({ ...sessionRef.current, pendingExport: { result, options } });
+        exportOptions = sessionRef.current.operation?.options ?? null;
+        if (exportOptions && needsExportDecision(review, result.warnings)) {
+          commit({ ...sessionRef.current, pendingExport: { result, options: exportOptions } });
           return;
         }
       }
       if (!isCurrentResult(operation, result)) return;
-      if (options) await exportResult(operation, result, options);
+      if (exportOptions) await exportResult(operation, result, exportOptions);
       else commit({ ...sessionRef.current, status: '' });
     } catch (error) { operationError(operation, error); }
     finally { finishOperation(operation); }
@@ -491,6 +507,12 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
           <span className="ocr-badge">{OCR_MODE_LABELS[ocrMode]}</span>
         </div>
         <div className="topbar-actions">
+          {showUpdateNotice && updates.updateFeedback.release && <div className="validate-row" role="status">
+            <button type="button" className="btn-link-inline" onClick={openSettings} disabled={inputsLocked}>
+              查看更新 {updates.updateFeedback.release.latestVersion}
+            </button>
+            <button type="button" className="btn-link-inline" onClick={() => setShowUpdateNotice(false)}>稍后</button>
+          </div>}
           <button className="settings-btn" onClick={openSettings} disabled={inputsLocked}><SettingsIcon />设置</button>
           <div className="export-actions">
             <button ref={exportButtonRef} data-testid="open-export-button" className="btn-primary" disabled={!canRun}
@@ -589,7 +611,15 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
             : <div className="preview-empty"><FileIcon /><h2>选择要打码的 PDF</h2></div>}
         </main>
       </div>
-      {showSettings && <SettingsModal motionPreference={motion} onMotionPreferenceChange={setMotionPreference} onClose={credentialsEdited => { void refreshSettings(credentialsEdited); }} />}
+      {showSettings && <SettingsModal updates={updates} motionPreference={motion} onMotionPreferenceChange={setMotionPreference}
+        onInstallUpdate={() => {
+          const current = sessionRef.current;
+          void updates.handleInstallUpdate({
+            active: !!current.operation || !!current.backend,
+            unsaved: resultReady(current) && current.saved?.result !== current.result,
+          });
+        }}
+        onClose={credentialsEdited => { void refreshSettings(credentialsEdited); }} />}
       {exportTarget && exportTarget.input === session.input && exportTarget.result === session.result &&
         <ExportDialog fileName={exportTarget.input.fileName ?? '文档.pdf'} defaultDpi={exportTarget.input.settings.export_dpi}
           onClose={() => closeExportDialog(exportTarget)} onConfirm={options => confirmExport(exportTarget, options)} />}
