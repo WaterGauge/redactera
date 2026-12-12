@@ -31,6 +31,7 @@ export interface StagingOwner {
 export interface FileSession extends StagingOwner {
   directory: string;
   recoveryWarnings: number;
+  hasOtherSessions: boolean;
   prepareBackend(): BackendLaunch;
   isManagedPath(filePath: string): boolean;
   cleanup(): boolean;
@@ -296,7 +297,7 @@ export function createFileSession(options: {
   persist();
 
   return {
-    directory, recoveryWarnings,
+    directory, recoveryWarnings, hasOtherSessions: candidates.length > 0,
     prepareBackend(): BackendLaunch {
       const record: BackendRecord = { id: randomUUID(), pid: null, confirmed: false };
       const backend = path.join(directory, 'backend-' + record.id);

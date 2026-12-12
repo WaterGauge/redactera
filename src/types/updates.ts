@@ -15,7 +15,7 @@ export interface UpdateDownloadProgress {
 }
 
 export type UpdateDownloadResult = 'downloaded' | 'cancelled' | 'busy' | 'check-again' | 'failed';
-export type UpdateInstallResult = 'closing' | 'cancelled' | 'busy' | 'in-use' | 'manual' | 'failed';
+export type UpdateInstallResult = 'check-again' | 'closing' | 'cancelled' | 'busy' | 'in-use' | 'manual' | 'failed';
 export interface UpdateInstallWork {
   active: boolean;
   unsaved: boolean;

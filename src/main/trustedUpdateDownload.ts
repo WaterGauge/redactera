@@ -6,7 +6,9 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream } from 'node:stream/web';
 import { promisify } from 'node:util';
+import { lte } from 'semver';
 import type { UpdateDownloadProgress } from '../types/updates';
+import { isStableVersion } from './updateVersion';
 import type { TrustedInstaller } from './trustedUpdateQuery';
 
 const STALL_TIMEOUT_MS = 12_000;
@@ -51,6 +53,18 @@ export async function writeVerifiedInstaller(source: Readable, destination: stri
 
 export async function markWindowsInternetDownload(file: string): Promise<void> {
   await fs.writeFile(file + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n');
+}
+
+export async function retireInstalledDownloads(stateDirectory: string, currentVersion: string): Promise<void> {
+  const directory = path.join(stateDirectory, 'downloads');
+  if (!(await fs.lstat(directory).catch(() => undefined))?.isDirectory()) return;
+  const files = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
+  for (const file of files) {
+    const version = /^Redactera-(\d+\.\d+\.\d+)-(?:Setup\.exe|arm64\.dmg)$/.exec(file.name)?.[1];
+    if (file.isFile() && isStableVersion(version) && lte(version, currentVersion)) {
+      await fs.unlink(path.join(directory, file.name)).catch(() => undefined);
+    }
+  }
 }
 
 export async function downloadTrustedInstaller(installer: TrustedInstaller, stateDirectory: string, signal: AbortSignal,

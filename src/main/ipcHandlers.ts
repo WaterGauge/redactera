@@ -508,6 +508,17 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     }
   });
 
+  async function recheckInstaller(config: TrustedUpdateConfig, offered: Pick<TrustedInstaller, 'path' | 'length' | 'sha256'>,
+    signal: AbortSignal) {
+    const { installer, result } = await checkTrustedUpdates(config, {
+      currentVersion, timeoutMs: UPDATE_TIMEOUT_MS, region: dependencies.getUpdateRegion?.(), signal,
+    });
+    signal.throwIfAborted();
+    if (installer && offered.path === installer.path && offered.length === installer.length && offered.sha256 === installer.sha256) {
+      return { installer, version: result.latestVersion };
+    }
+  }
+
   ipcMain.handle('updates:download', async (event): Promise<UpdateDownloadResult> => {
     const owner = updateOwner(event);
     const offered = checkedInstaller;
@@ -517,17 +528,13 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
     updateDownload = controller;
     downloadedInstaller = undefined;
     try {
-      const { result, installer } = await checkTrustedUpdates(trustedUpdates, {
-        currentVersion, timeoutMs: UPDATE_TIMEOUT_MS, region: dependencies.getUpdateRegion?.(), signal: controller.signal,
-      });
-      controller.signal.throwIfAborted();
-      if (!installer || offered.path !== installer.path || offered.length !== installer.length || offered.sha256 !== installer.sha256) {
-        return 'check-again';
-      }
+      const checked = await recheckInstaller(trustedUpdates, offered, controller.signal);
+      if (!checked) return 'check-again';
+      const { installer, version } = checked;
       const file = await downloadTrustedInstaller(installer, trustedUpdates.stateDirectory, controller.signal, progress => {
         if (!owner.isDestroyed()) owner.send('updates:downloadProgress', progress);
       });
-      downloadedInstaller = { file, length: installer.length, version: result.latestVersion };
+      downloadedInstaller = { file, version, path: installer.path, length: installer.length, sha256: installer.sha256 };
       return 'downloaded';
     } catch {
       return controller.signal.aborted ? 'cancelled' : 'failed';
@@ -561,14 +568,19 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         message: `退出页隐并安装 v${downloadedInstaller.version}？`,
         detail: [
           active ? '页隐会等待正在写入的文件，并结束仍在处理的任务。' : '',
-          unsaved ? '未导出的结果会丢失。' : '',
+          active ? '未导出的结果将丢失，包括等待安装时新生成的结果。' : unsaved ? '未导出的结果将丢失。' : '',
         ].filter(Boolean).join('\n'),
         buttons: [unsaved ? '返回保存' : active ? '继续处理' : '稍后',
-          unsaved ? '放弃结果并安装' : '退出并安装'],
+          active || unsaved ? '放弃结果并安装' : '退出并安装'],
         cancelId: 0,
         defaultId: 0,
       });
       if (response !== 1) return 'cancelled';
+      const checked = await recheckInstaller(trustedUpdates, downloadedInstaller, controller.signal);
+      if (checked?.version !== downloadedInstaller.version) {
+        downloadedInstaller = undefined;
+        return 'check-again';
+      }
       const commit = await prepareUpdateInstall(downloadedInstaller, controller.signal);
       updateInstall = undefined;
       quitForUpdate(commit);

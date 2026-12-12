@@ -4,7 +4,6 @@ import { createRoot } from 'react-dom/client';
 import { LegalStartup } from './components/LegalStartup';
 import pkg from '../package.json';
 import { SettingsModal } from './components/SettingsModal';
-import type { UpdateCheckResult } from './types/updates';
 import { ProcessingWarnings } from './components/ProcessingWarnings';
 import { ReviewRegions } from './components/ReviewRegions';
 import { parseReviewReport, type ReviewReport, type ProcessingProgress } from './types/processing';
@@ -92,13 +91,13 @@ function resultReady(current: Session): boolean {
 }
 
 function App({ initialStatus = '' }: { initialStatus?: string }) {
-  const [startupUpdate, setStartupUpdate] = useState<UpdateCheckResult>();
+  const [showUpdateNotice, setShowUpdateNotice] = useState(false);
   const updates = useDesktopUpdates();
   const { offerStartupUpdate } = updates;
   useEffect(() => {
     void window.electronAPI.checkForUpdatesOnStartup().then(update => {
       if (!update) return;
-      setStartupUpdate(update);
+      setShowUpdateNotice(true);
       offerStartupUpdate(update);
     }, () => undefined);
   }, [offerStartupUpdate]);
@@ -508,11 +507,11 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
           <span className="ocr-badge">{OCR_MODE_LABELS[ocrMode]}</span>
         </div>
         <div className="topbar-actions">
-          {startupUpdate && <div className="validate-row" role="status">
+          {showUpdateNotice && updates.updateFeedback.release && <div className="validate-row" role="status">
             <button type="button" className="btn-link-inline" onClick={openSettings} disabled={inputsLocked}>
-              查看更新 {startupUpdate.latestVersion}
+              查看更新 {updates.updateFeedback.release.latestVersion}
             </button>
-            <button type="button" className="btn-link-inline" onClick={() => setStartupUpdate(undefined)}>稍后</button>
+            <button type="button" className="btn-link-inline" onClick={() => setShowUpdateNotice(false)}>稍后</button>
           </div>}
           <button className="settings-btn" onClick={openSettings} disabled={inputsLocked}><SettingsIcon />设置</button>
           <div className="export-actions">

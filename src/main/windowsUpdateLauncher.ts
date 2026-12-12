@@ -5,10 +5,10 @@ import { open } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import type { TrustedInstaller } from './trustedUpdateQuery';
 
-export interface DownloadedInstaller {
+export interface DownloadedInstaller extends Pick<TrustedInstaller, 'path' | 'length' | 'sha256'> {
   file: string;
-  length: number;
   version: string;
 }
 
@@ -55,6 +55,7 @@ export async function prepareWindowsUpdate(update: DownloadedInstaller, signal: 
     const file = opened.createReadStream({ end: update.length - 1 });
     let transferred = 0;
     file.on('data', chunk => { transferred += chunk.length; });
+    socket.write(Buffer.from(update.sha256, 'hex'));
     const transfer = pipeline(file, socket, { end: false, signal }).then(() => {
       if (transferred !== update.length) throw new WindowsUpdateError('failed');
     });

@@ -626,6 +626,36 @@ describe('CR-004 result lifecycle through the real App', () => {
     expect(screen.getByRole('button', { name: '显示安装文件' })).toBeEnabled();
   });
 
+  it('withdraws the startup notice when a manual check finds no safe target', async () => {
+    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: false, currentVersion: '2.2.0',
+      latestVersion: '2.2.0', targetStatus: 'no-safe-target' });
+    await mount();
+    await act(async () => { fireEvent.click(screen.getByText('查看更新 2.3.0')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
+    expect(screen.getByText('暂时没有适用于当前设备的安全更新。')).toBeInTheDocument();
+    expect(screen.queryByText('查看更新 2.3.0')).not.toBeInTheDocument();
+  });
+
+  it('reports active OCR and retains a newly completed result if installation is cancelled', async () => {
+    await ready();
+    const recognition = deferred<unknown>();
+    const install = deferred<'cancelled'>();
+    api.processAction.mockReturnValueOnce(recognition.promise);
+    api.getVersionInfo.mockResolvedValue({ currentVersion: '2.2.0', entries: [], canInstallUpdate: true });
+    api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.downloadUpdate.mockResolvedValueOnce('downloaded');
+    api.installUpdate.mockReturnValueOnce(install.promise);
+    fireEvent.click(start());
+    for (const name of ['设置', '检查更新', '下载更新', '安装更新']) {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    }
+    expect(api.installUpdate).toHaveBeenCalledWith({ active: true, unsaved: false });
+    await act(async () => { recognition.resolve({ ...output, warnings: [] }); });
+    await act(async () => { install.resolve('cancelled'); });
+    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+  });
+
   it('offers Windows installation without discarding an unsaved result when the user cancels', async () => {
     await processed();
     api.getVersionInfo.mockResolvedValue({ currentVersion: '2.2.0', entries: [], canInstallUpdate: true });

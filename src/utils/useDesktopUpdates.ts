@@ -17,6 +17,7 @@ const UPDATE_DOWNLOAD_MESSAGES: Record<UpdateDownloadResult, string> = {
 };
 
 const UPDATE_INSTALL_MESSAGES: Record<UpdateInstallResult, string> = {
+  'check-again': '可用更新已变化，请重新检查更新。',
   closing: '正在完成退出，随后将打开安装向导。',
   cancelled: '已取消安装。',
   busy: '正在处理另一次更新操作。',
@@ -89,7 +90,8 @@ export function useDesktopUpdates() {
     });
     try {
       const status = await window.electronAPI.downloadUpdate();
-      setUpdateFeedback(feedback => ({ ...feedback, message: UPDATE_DOWNLOAD_MESSAGES[status], downloaded: status === 'downloaded' }));
+      setUpdateFeedback(feedback => ({ ...(status === 'check-again' ? {} : feedback),
+        message: UPDATE_DOWNLOAD_MESSAGES[status], downloaded: status === 'downloaded' }));
     } catch {
       setUpdateFeedback(feedback => ({ ...feedback, message: UPDATE_DOWNLOAD_MESSAGES.failed }));
     } finally {
@@ -102,7 +104,7 @@ export function useDesktopUpdates() {
     setInstallingUpdate(true);
     setUpdateFeedback(feedback => ({ ...feedback, message: '正在准备安装。' }));
     const status = await window.electronAPI.installUpdate(work).catch(() => 'failed' as const);
-    setUpdateFeedback(feedback => ({ ...feedback, message: UPDATE_INSTALL_MESSAGES[status] }));
+    setUpdateFeedback(feedback => ({ ...(status === 'check-again' ? {} : feedback), message: UPDATE_INSTALL_MESSAGES[status] }));
     if (status !== 'closing') setInstallingUpdate(false);
   };
 

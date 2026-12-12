@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, 
 import path from 'path';
 import pkg from '../package.json';
 import { logger } from './logger';
+import { retireInstalledDownloads } from './main/trustedUpdateDownload';
 import { registerIpcHandlers } from './main/ipcHandlers';
 import { createPathValidator } from './main/pathValidator';
 import { createPythonProcessManager } from './main/pythonProcessManager';
@@ -140,25 +141,15 @@ if (shouldBootstrapApp && distribution && profile) {
         expectedContract: BACKEND_CONTRACT,
       }) : undefined,
     });
+    const trustedUpdates = updateConfig(path.join(profile.userData, 'updates'));
+    if (trustedUpdates && distribution.updateAuthority === 'desktop' && !fileSession.hasOtherSessions) {
+      void retireInstalledDownloads(trustedUpdates.stateDirectory, app.getVersion());
+    }
     const temporaryLogFolder = !!settings.log_folder_path &&
       fileSession.isManagedPath(path.join(settings.log_folder_path, 'application-log.txt'));
     logger.initialize(settings.log_folder_path, settings.developer_mode && !temporaryLogFolder);
     logger.log('Electron app ready');
-    let cancelUpdateDownload: (() => void) | undefined;
     let commitUpdate: (() => Promise<void>) | undefined;
-    installFileShutdown({
-      app, lifecycle: fileLifecycle,
-      closeWindows: () => {
-        cancelUpdateDownload?.();
-        pathValidator.clearWriteTarget();
-        BrowserWindow.getAllWindows().forEach(window => { if (!window.isDestroyed()) window.destroy(); });
-      },
-      stopBackend: () => pythonProcessManager.stop(),
-      cleanup: () => fileSession?.cleanup() ?? true,
-      afterDrain: () => commitUpdate?.(),
-      logger,
-    });
-
     const previewHandler = createPdfPreviewHandler({
       pathValidator, isClosing: () => fileLifecycle.closing,
       fetchFile: fileUrl => net.fetch(fileUrl),
@@ -185,7 +176,7 @@ if (shouldBootstrapApp && distribution && profile) {
     });
     applicationIpc.handle('legal:exit', () => app.quit());
 
-    cancelUpdateDownload = registerIpcHandlers({
+    const cancelUpdates = registerIpcHandlers({
       pageUrl: MAIN_WINDOW_WEBPACK_ENTRY,
       ipcMain: applicationIpc,
       session: fileSession,
@@ -198,7 +189,7 @@ if (shouldBootstrapApp && distribution && profile) {
       pathValidator,
       settingsManager,
       updateAuthority: distribution.updateAuthority,
-      trustedUpdates: updateConfig(path.join(profile.userData, 'updates')),
+      trustedUpdates,
       prepareUpdateInstall: process.platform === 'win32' && app.isPackaged ? prepareWindowsUpdate : undefined,
       quitForUpdate: commit => {
         commitUpdate = commit;
@@ -206,6 +197,19 @@ if (shouldBootstrapApp && distribution && profile) {
       },
       getUpdateRegion: () => app.getLocaleCountryCode(),
       pythonProcessManager,
+      logger,
+    });
+
+    installFileShutdown({
+      app, lifecycle: fileLifecycle,
+      closeWindows: () => {
+        cancelUpdates();
+        pathValidator.clearWriteTarget();
+        BrowserWindow.getAllWindows().forEach(window => { if (!window.isDestroyed()) window.destroy(); });
+      },
+      stopBackend: () => pythonProcessManager.stop(),
+      cleanup: () => fileSession?.cleanup() ?? true,
+      afterDrain: () => commitUpdate?.(),
       logger,
     });
 
