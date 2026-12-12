@@ -116,9 +116,8 @@ const config: ForgeConfig = {
   plugins: [
     new WebpackPlugin({
       mainConfig,
-      // Keep in sync with index.html. Only development source maps need eval;
-      // the preview handler still authorizes each pdf-safe file separately.
-      devContentSecurityPolicy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' pdf-safe: ws://localhost:* ws://127.0.0.1:*; worker-src 'self' blob:; frame-src pdf-safe:; object-src 'none'; base-uri 'none'; form-action 'none';",
+      // Keep in sync with index.html. Only development source maps need eval.
+      devContentSecurityPolicy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';",
       renderer: {
         config: rendererConfig,
         entryPoints: [
