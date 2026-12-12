@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-13
+
+### 简体中文
+
+#### 更新与安装
+
+- 从 2.1.2 升级到 2.2.0 时，请手动下载安装包。若 Windows 安装向导提示需要迁移，请先用原安装账户运行 2.1.2 安装向导。
+- 从 2.2.0 起，页隐默认在启动时自动检查更新。你可以在设置中关闭自动检查，也可以随时手动检查。检查和下载更新时可以继续处理文档。
+- 发现适用于当前系统的新版本后，你可以选择稍后处理或在应用内下载。页隐会验证更新信息的签名和安装包的完整性。
+- Windows 用户可以在应用内确认退出并安装更新。请先导出需要保留的结果。升级时可以选择创建桌面快捷方式。
+- macOS 用户可通过“显示安装文件”找到已验证的安装包，再手动完成安装。
+
+#### 修复
+
+- 修复了 Windows 升级写入失败时旧版程序可能被移除的问题。
+
+### English
+
+#### Updates and installation
+
+- To upgrade from 2.1.2 to 2.2.0, download and run the installer manually. If Windows Setup asks you to migrate, run the 2.1.2 installer first using the original Windows account.
+- Starting with 2.2.0, Redactera checks for updates at startup by default. You can turn this off in Settings or check manually at any time. You can keep working while Redactera checks for or downloads updates.
+- When a compatible update is available, you can defer it or download it in the app. Redactera verifies the signed update information and checks the installer’s integrity.
+- On Windows, you can confirm in the app to quit and install an update. Export any results you want to keep first. You can also choose to create a desktop shortcut during an upgrade.
+- On macOS, reveal the verified disk image in Finder and complete the installation manually.
+
+#### Fixed
+
+- Fixed a Windows upgrade issue that could remove the previous version if writing the new files failed.
+
 ## [2.1.2] - 2026-12-05
 
 ### 简体中文
