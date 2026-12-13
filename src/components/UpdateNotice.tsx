@@ -35,6 +35,5 @@ export function UpdateNotice({ release, busy, onView, onDismiss }: {
     <label><input type="checkbox" checked={ignore} onChange={event => setIgnore(event.target.checked)}/>不再提示此版本</label>
     <button type="button" className="btn-drawer-cancel" onClick={() => onDismiss(ignore)}>稍后处理</button>
     <button type="button" className="btn-drawer-save" onClick={onView} disabled={busy}>查看更新</button>
-    <button type="button" className="drawer-close" aria-label="关闭新版本提醒" onClick={() => onDismiss(ignore)}>×</button>
   </section>;
 }

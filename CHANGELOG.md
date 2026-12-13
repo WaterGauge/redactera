@@ -2,36 +2,6 @@
 
 ## [Unreleased]
 
-### 简体中文
-
-复核长文档时，点击关键词即可跳转到对应的打码位置，无需逐页翻找。
-
-#### 在新工作台中核对打码结果
-
-- 在“原件”和“打码结果”之间切换，对照检查遮盖范围。编辑关键词时，原件保持在当前页。
-- 同一关键词有多处匹配时，可逐处查看，也可输入序号直接跳转。
-- 原件已有的遮盖与本次打码结果分开列出，便于在导出前确认将被移除的内容。
-
-#### 选择何时查看更新
-
-- 新版本的主要变化会显示在工作台顶部，不打断当前操作。可稍后查看，也可关闭该版本的后续提醒。
-- 升级后首次打开页隐时，自动显示本次更新的完整日志。
-
-### English
-
-Click a keyword to jump to its redactions in a long document without searching page by page.
-
-#### Review redactions in the new workspace
-
-- Switch between the original and the redacted PDF to check the areas covered. The original stays on the current page while you edit keywords.
-- When a keyword has multiple matches, step through them or enter a match number to jump directly to it.
-- Review redactions already marked in the original separately from the new matches to confirm what will be removed on export.
-
-#### Choose when to review updates
-
-- A notice at the top of the workspace highlights key changes without interrupting your work. Review the update later or turn off reminders for that version.
-- The full release notes appear the first time you open Redactera after an upgrade.
-
 ## [2.2.0] - 2026-12-13
 
 ### 简体中文

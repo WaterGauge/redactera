@@ -674,18 +674,19 @@ describe('CR-004 result lifecycle through the real App', () => {
     expect(api.checkForUpdates).not.toHaveBeenCalled();
   });
 
-  it.each([['稍后处理', false], ['稍后处理', true], ['关闭新版本提醒', false], ['关闭新版本提醒', true]] as const)(
-    'commits the final checkbox only on %s (ignore: %s)', async (action, ignore) => {
-      api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0' });
-      await mount();
-      const checkbox = screen.getByLabelText('不再提示此版本');
-      fireEvent.click(checkbox);
-      expect(api.ignoreStartupUpdate).not.toHaveBeenCalled();
-      if (!ignore) fireEvent.click(checkbox);
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })); });
-      expect(api.ignoreStartupUpdate).toHaveBeenCalledTimes(ignore ? 1 : 0);
-      expect(screen.queryByText('查看更新')).toBeNull();
-    });
+  it.each([false, true])('commits the final checkbox only on 稍后处理 (ignore: %s)', async ignore => {
+    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0' });
+    await mount();
+    const notice = within(screen.getByRole('region', { name: '新版本提醒' }));
+    expect(notice.getAllByRole('button').map(button => button.textContent)).toEqual(['稍后处理', '查看更新']);
+    const checkbox = notice.getByLabelText('不再提示此版本');
+    fireEvent.click(checkbox);
+    expect(api.ignoreStartupUpdate).not.toHaveBeenCalled();
+    if (!ignore) fireEvent.click(checkbox);
+    await act(async () => { fireEvent.click(notice.getByRole('button', { name: '稍后处理' })); });
+    expect(api.ignoreStartupUpdate).toHaveBeenCalledTimes(ignore ? 1 : 0);
+    expect(screen.queryByText('查看更新')).toBeNull();
+  });
 
   it('withdraws the startup notice when a manual check finds no safe target', async () => {
     api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
