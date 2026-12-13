@@ -1286,20 +1286,6 @@ class PDFProcessor:
 
         return rects, warnings
 
-    def extract_text(self, file_path: str) -> dict[str, list[dict[str, Any]]]:
-        """Extract text for every page of a PDF."""
-
-        normalized_path = os.path.normpath(file_path)
-        with fitz.open(normalized_path) as document:
-            if document.needs_pass:
-                raise UserFacingError("PDF password required")
-            pages: list[dict[str, Any]] = []
-            for page_num in range(len(document)):
-                check_deadline()
-                page = document[page_num]
-                pages.append({"page_num": page_num + 1, "text": page.get_text()})
-        return {"pages": pages}
-
     @staticmethod
     def _page_has_inline_images(page: fitz.Page) -> bool:
         """Inspect content tokens, not image digests, on the pinned MuPDF."""

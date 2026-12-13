@@ -58,7 +58,7 @@ function createHarness() {
     pythonProcessManager: {
       start: vi.fn(),
       stop: vi.fn(),
-      send: vi.fn().mockResolvedValue({ output_path: '/tmp/out.pdf' }),
+      send: vi.fn().mockResolvedValue({ review: { version: 1, pageCount: 1, regions: [] }, output_path: '/tmp/out.pdf' }),
     },
     logger: {
       log: vi.fn(),
@@ -132,11 +132,11 @@ describe('registerCoreHandlers', () => {
 
   it('processes an authorized PDF and grants its result', async () => {
     const { handlers, dependencies } = createHarness();
-    dependencies.pythonProcessManager.send.mockResolvedValueOnce({ output_path: '/tmp/report.pdf' });
+    dependencies.pythonProcessManager.send.mockResolvedValueOnce({ review: { version: 1, pageCount: 1, regions: [] }, output_path: '/tmp/report.pdf' });
 
-    const processResult = await handlers.get('pdf:process')?.({}, { action: 'desensitize', payload: { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'] } });
-    expect(processResult).toEqual({ output_path: '/tmp/report.pdf' });
-    expect(dependencies.pythonProcessManager.send).toHaveBeenCalledWith('desensitize', { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'], settings: expect.objectContaining({ ocr_mode: 'local' }) });
+    const processResult = await handlers.get('pdf:process')?.({}, { operationId: 'ui-1', action: 'desensitize', payload: { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'] } });
+    expect(processResult).toEqual({ review: { version: 1, pageCount: 1, regions: [] }, output_path: '/tmp/report.pdf' });
+    expect(dependencies.pythonProcessManager.send).toHaveBeenCalledWith('desensitize', { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'], settings: expect.objectContaining({ ocr_mode: 'local' }) }, expect.any(Object));
     expect(dependencies.pathValidator.addAllowedPath).toHaveBeenCalledWith('/tmp/report.pdf');
   });
 
@@ -253,10 +253,10 @@ describe('registerCoreHandlers', () => {
       fs.writeFileSync(selected, bytes);
       dependencies.pathValidator.addAllowedPath(selected);
       dependencies.app.getPath.mockReturnValue(directory);
-      dependencies.pythonProcessManager.send.mockResolvedValueOnce({ output_path: processed });
+      dependencies.pythonProcessManager.send.mockResolvedValueOnce({ review: { version: 1, pageCount: 1, regions: [] }, output_path: processed });
       const processPDF = handlers.get('pdf:process'), save = handlers.get('dialog:saveFile'), copy = handlers.get('file:copy');
       if (!processPDF || !save || !copy) throw new Error('Export handlers were not registered');
-      await processPDF({}, { action: 'desensitize', payload: { file_path: selected, keywords: ['TARGET'] } });
+      await processPDF({}, { operationId: 'ui-1', action: 'desensitize', payload: { file_path: selected, keywords: ['TARGET'] } });
       dependencies.dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: exported });
       expect(await save({}, {})).toBe(exported);
       await expect(copy({}, processed, exported)).resolves.toEqual({ success: true });

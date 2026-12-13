@@ -385,10 +385,10 @@ describe('approved direct-export and optional-preview workflow', () => {
     expect(api.saveFile.mock.calls[0][0].defaultPath).toBe('A_副本.pdf');
     expect(api.copyFile).toHaveBeenCalledOnce();
   });
-  it.each([undefined, { version: 2 }, { version: 1, pageCount: 0, regions: [] }])('refuses a missing or invalid position report: %s', async review => {
-    api.processAction.mockResolvedValueOnce({ ...output, review });
+  it('blocks export when Main rejects the position report', async () => {
+    api.processAction.mockRejectedValueOnce(new Error('无法读取遮盖位置，请重新处理'));
     await ready(); await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
-    noResult(); expect(api.saveFile).not.toHaveBeenCalled(); expect(status()).toContain('错误');
+    noResult(); expect(api.saveFile).not.toHaveBeenCalled(); expect(status()).toContain('无法读取遮盖位置');
   });
   it('permits saving a backend-validated result when only its display failed', async () => {
     await processed(); await act(async () => { previewEvents.error?.(); });

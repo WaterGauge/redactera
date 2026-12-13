@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SettingsPage } from './components/SettingsModal';
 import type { ExportOptions } from './components/ExportDialog';
-import { parseReviewReport, type ReviewReport, type ProcessingProgress } from './types/processing';
+import type { ReviewReport, ProcessingProgress } from './types/processing';
 import type { AppSettings, DesensitizationWarning, SanitizationSummary } from './types/settings';
 import { DEFAULT_SETTINGS, effectiveOcrMode } from './types/settings';
 import { userError } from './utils/userError';
@@ -346,11 +346,10 @@ export function useDocumentSession(initialStatus: string) {
           ocr_language, export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope };
         const response = await runBackend(operation, 'desensitize', {
           file_path: operation.input.filePath, keywords: [...operation.input.keywords], settings,
-        }) as { output_path: string; warnings?: DesensitizationWarning[]; sanitization?: SanitizationSummary; review?: unknown };
+        }) as { output_path: string; warnings?: DesensitizationWarning[]; sanitization?: SanitizationSummary; review: ReviewReport };
         if (!isCurrentOperation(operation)) return;
         if (!response.output_path) throw new Error('没有生成处理结果，请重试');
-        const review = parseReviewReport(response.review);
-        if (!review) throw new Error('无法读取遮盖位置，请重新处理');
+        const { review } = response;
         if (response.warnings !== undefined && (!Array.isArray(response.warnings) || response.warnings.some(warning => !warning || typeof warning !== 'object'))) {
           throw new Error('没有生成有效处理结果，请重试');
         }

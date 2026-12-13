@@ -11,7 +11,7 @@ declare global {
     electronAPI: {
       openFile(): Promise<string[]>;
       saveFile(options: {defaultPath?: string, filters?: Array<{name: string, extensions: string[]}>}): Promise<string | undefined>;
-      processAction(action: string, payload: Record<string, unknown>, operationId?: string): Promise<unknown>;
+      processAction(action: string, payload: Record<string, unknown>, operationId: string): Promise<unknown>;
       cancelAction(operationId: string): Promise<{ confirmed: boolean }>;
       onProcessingProgress(callback: (data: OperationProgress) => void): () => void;
       readPdfPreview(filePath: string): Promise<Uint8Array>;
@@ -52,8 +52,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('dialog:saveFile', options);
   },
 
-  processAction(action: string, payload: Record<string, unknown>, operationId?: string): Promise<unknown> {
-    return ipcRenderer.invoke('pdf:process', { action, payload, ...(operationId === undefined ? {} : { operationId }) });
+  processAction(action: string, payload: Record<string, unknown>, operationId: string): Promise<unknown> {
+    return ipcRenderer.invoke('pdf:process', { action, payload, operationId });
   },
 
   cancelAction(operationId: string): Promise<{ confirmed: boolean }> {

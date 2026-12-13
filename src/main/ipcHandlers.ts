@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { parseReviewReport } from '../types/processing';
 import path from 'path';
 import type { App, BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent, Shell, WebContents } from 'electron';
 import { compare } from 'semver';
@@ -73,7 +74,7 @@ function downloadPage({ source, tag }: UpdateDownload): string {
   return tag ? `${releases}/tag/${tag}` : releases;
 }
 
-type PdfAction = 'upload' | 'desensitize' | 'export';
+type PdfAction = 'desensitize' | 'export';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -92,21 +93,20 @@ function owningPage(event: IpcMainInvokeEvent, window: BrowserWindow | null, pag
 }
 
 function validateProcessingRequest(request: unknown, validator: PathValidator): {
-  action: PdfAction; payload: Record<string, unknown> & { file_path: string }; operationId?: string;
+  action: PdfAction; payload: Record<string, unknown> & { file_path: string }; operationId: string;
 } {
   if (!isRecord(request) || !isRecord(request.payload) ||
       Object.keys(request).some(key => !['action', 'payload', 'operationId'].includes(key))) {
     throw new Error('Invalid PDF request');
   }
   const { action, payload } = request;
-  if ('operationId' in request && (typeof request.operationId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(request.operationId))) {
+  if (typeof request.operationId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(request.operationId)) {
     throw new Error('Invalid operation identity');
   }
-  if (action !== 'upload' && action !== 'desensitize' && action !== 'export') {
+  if (action !== 'desensitize' && action !== 'export') {
     throw new Error('Unsupported PDF action');
   }
-  const fields = action === 'upload' ? ['file_path']
-    : action === 'desensitize' ? ['file_path', 'keywords', 'settings'] : ['file_path', 'format', 'dpi'];
+  const fields = action === 'desensitize' ? ['file_path', 'keywords', 'settings'] : ['file_path', 'format', 'dpi'];
   // Renderer-chosen output paths never reach Python. Final copies use the
   // separate Main file:copy operation and its save-dialog authorization.
   if (Object.keys(payload).some(key => !fields.includes(key))) {
@@ -127,7 +127,7 @@ function validateProcessingRequest(request: unknown, validator: PathValidator): 
     }
     forwarded.keywords = [...payload.keywords];
     forwarded.settings = payload.settings ?? {};
-  } else if (action === 'export') {
+  } else {
     if (payload.format !== 'png_zip') {
       throw new Error('Unsupported export format');
     }
@@ -139,7 +139,7 @@ function validateProcessingRequest(request: unknown, validator: PathValidator): 
       forwarded.dpi = payload.dpi;
     }
   }
-  return { action, payload: forwarded, operationId: request.operationId as string | undefined };
+  return { action, payload: forwarded, operationId: request.operationId };
 }
 
 export function registerCoreHandlers({
@@ -212,7 +212,7 @@ export function registerCoreHandlers({
     return selectedPath;
   });
 
-  type OwnedOperation = { id?: string; sender: WebContents; cloudRecipient?: string; cancelled: boolean; done: Promise<void>; settled: () => void };
+  type OwnedOperation = { id: string; sender: WebContents; cloudRecipient?: string; cancelled: boolean; done: Promise<void>; settled: () => void };
   let processing: OwnedOperation | null = null;
   let completed: OwnedOperation | null = null;
   ipcMain.handle('pdf:cancel', async (event, operationId: unknown) => {
@@ -248,16 +248,15 @@ export function registerCoreHandlers({
     try {
       logger.log(`Processing PDF action: ${action}`);
       logger.log(`PDF request accepted; keywords=${Array.isArray(payload.keywords) ? payload.keywords.length : 0}`, 'DEBUG');
-      const result = await (operationId === undefined ? pythonProcessManager.send(action, payload)
-        : pythonProcessManager.send(action, payload, { onProgress: progress => {
-          if (processing === work && !work.cancelled && !work.sender.isDestroyed()) {
-            work.sender.send('pdf:progress', { ...progress, operationId });
-          }
-        } }));
+      const result = await pythonProcessManager.send(action, payload, { onProgress: progress => {
+        if (processing === work && !work.cancelled && !work.sender.isDestroyed()) {
+          work.sender.send('pdf:progress', { ...progress, operationId });
+        }
+      } });
       if (work.cancelled) throw new Error('Request cancelled');
       if (!isRecord(result)) throw new Error('Invalid PDF response');
 
-      if (action === 'upload') return result;
+      if (action === 'desensitize') result.review = parseReviewReport(result.review);
       const field = action === 'desensitize' ? 'output_path' : 'zip_path';
       const output = result[field];
       if (typeof output !== 'string' || !path.isAbsolute(output) || output.includes('\0')) {

@@ -112,10 +112,6 @@ def benchmark(args):
                 record["sourceOcr"] = worker.source_ocr
             if expected_source is not None and record["contract"] != expected_source:
                 raise RuntimeError("Source backend changed during benchmark")
-            uploaded, upload_ms = worker.request("upload", {"file_path": str((fixtures / (kind + ".pdf")).resolve())}, timeout=600)
-            assert len(uploaded["pages"]) == contract["pageCount"]
-            record["uploadMs"] = upload_ms
-            record["uploadPayloadBytes"] = len(json.dumps(uploaded).encode("utf-8"))
             # MuPDF CPU raster diagnostic; not a PDF.js/Electron preview measurement.
             with fitz.open(fixtures / (kind + ".pdf")) as document:
                 preview = []
@@ -127,6 +123,8 @@ def benchmark(args):
                 record["mupdfRasterProbe"] = preview
             result, elapsed = worker.request("desensitize", {"file_path": str((fixtures / (kind + ".pdf")).resolve()),
                 "keywords": contract["keywords"], "settings": {"ocr_mode": "local", "export_dpi": 150, "fuzzy_match_enabled": False}}, timeout=600)
+            assert result["review"]["pageCount"] == contract["pageCount"]
+            record["processPayloadBytes"] = len(json.dumps(result).encode("utf-8"))
             pdf = args.output_directory / (kind + ".pdf")
             shutil.copyfile(result["output_path"], pdf)
             record.update(processMs=elapsed, regions=len(result["review"]["regions"]), outputBytes=pdf.stat().st_size,

@@ -83,16 +83,6 @@ class ResponseBudget:
         self.remaining -= size + self.line_end
 
 
-def send_progress(message: str, request_id: object = None, generation: object = None, *, budget: ResponseBudget | None = None, **details: Any) -> None:
-    """发送进度通知到前端"""
-    progress: dict[str, Any] = {"type": "progress", "message": message}
-    if request_id is not None:
-        progress.update(requestId=request_id, generation=generation, **details)
-    if budget is None:
-        budget = ResponseBudget()
-    budget.emit(progress)
-
-
 def request_error(error: Exception) -> str:
     if isinstance(error, UserFacingError):
         return str(error)
@@ -114,30 +104,18 @@ def handle_message(message: Mapping[str, Any]) -> None:
     action = message.get('action')
     payload = message.get('payload', {})
     request_id = message.get('requestId')
+    generation = message.get('generation')
     budget = ResponseBudget()
 
     log_event('request.received', action)
 
-    # Validate required fields
-    if not action or not request_id:
-        log_event('request.invalid', action)
-        budget.emit({
-            'success': False,
-            'error': 'Missing required fields: action or requestId',
-            'requestId': request_id or 'unknown'
-        }, terminal=True)
-        return
-
     def execute() -> Any:
-        result: Any
-        if action == 'upload':
-            if not isinstance(payload, Mapping) or 'file_path' not in payload:
-                raise UserFacingError('Missing required field: file_path')
-            result = processor.extract_text(str(payload['file_path']))
-        elif action == 'desensitize':
+        if not action or not request_id or not generation:
+            raise UserFacingError('Missing required fields: action, requestId or generation')
+        if action == 'desensitize':
             if not isinstance(payload, Mapping) or 'file_path' not in payload or 'keywords' not in payload:
                 raise UserFacingError('Missing required fields: file_path or keywords')
-            result = processor.desensitize(
+            return processor.desensitize(
                 str(payload['file_path']),
                 payload['keywords'],
                 settings=payload.get('settings', {}),
@@ -146,19 +124,16 @@ def handle_message(message: Mapping[str, Any]) -> None:
         elif action == 'export':
             if not isinstance(payload, Mapping) or 'file_path' not in payload or 'format' not in payload:
                 raise UserFacingError('Missing required fields: file_path or format')
-            result = processor.export(
+            return processor.export(
                 str(payload['file_path']),
                 str(payload['format']),
                 dpi=payload.get('dpi', 150),
             )
-        else:
-            result = {'error': 'Unknown action'}
-        return result
+        raise UserFacingError('Unknown action')
 
     try:
         def progress(event: dict[str, Any]) -> None:
-            send_progress(event['message'], request_id=request_id, generation=message.get('generation'), budget=budget,
-                          **{key: value for key, value in event.items() if key != 'message'})
+            budget.emit({**event, 'type': 'progress', 'requestId': request_id, 'generation': generation})
         with request_scope(message.get('deadlineMs'), progress):
             result = execute()
             check_deadline()
@@ -175,7 +150,7 @@ def handle_message(message: Mapping[str, Any]) -> None:
             'requestId': request_id
         }
 
-    response.update(type='result', generation=message.get('generation'))
+    response.update(type='result', generation=generation)
     try:
         budget.emit(response, terminal=True)
         if response['success']:
@@ -185,7 +160,7 @@ def handle_message(message: Mapping[str, Any]) -> None:
         # A failure terminal never carries the result or document content.
         log_event('request.failed', action, error)
         budget.emit({'type': 'result', 'success': False, 'requestId': request_id,
-                     'generation': message.get('generation'),
+                     'generation': generation,
                      'error': RESPONSE_LIMIT_ERROR if isinstance(error, ResponseLimitError) else RESPONSE_JSON_ERROR}, terminal=True)
 
 def _record_worker_state(state: str) -> bool:

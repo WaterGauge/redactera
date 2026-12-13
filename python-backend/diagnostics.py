@@ -6,7 +6,7 @@ import sys
 from typing import Optional
 
 _LOGGER = 'pdf_desensitization'
-_ACTIONS = {'upload', 'desensitize', 'export'}
+_ACTIONS = {'desensitize', 'export'}
 _ERRORS = {'TimeoutError', 'PermissionError', 'FileNotFoundError', 'OSError', 'ValueError',
            'TypeError', 'KeyError', 'RuntimeError', 'JSONDecodeError', 'Error'}
 _ERRNOS = {errno.EACCES: 'EACCES', errno.EPERM: 'EPERM', errno.ENOENT: 'ENOENT', errno.ENOSPC: 'ENOSPC',

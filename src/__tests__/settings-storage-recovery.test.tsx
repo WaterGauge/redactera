@@ -169,9 +169,9 @@ it('binds document processing to the native approval for the saved recipient', a
   const output = path.join(h.root, 'result.pdf');
   fs.writeFileSync(output, 'synthetic result');
   h.pathValidator.addAllowedPath(input);
-  h.send.mockResolvedValue({ output_path: output });
+  h.send.mockResolvedValue({ review: { version: 1, pageCount: 1, regions: [] }, output_path: output });
   const processDocument = async (address: string) => {
-    await h.call('pdf:process', { action: 'desensitize', payload: { file_path: input, keywords: ['target'],
+    await h.call('pdf:process', { operationId: 'ui-1', action: 'desensitize', payload: { file_path: input, keywords: ['target'],
       settings: { ocr_mode: 'paddle', paddle_api_url: address, paddle_token: 'renderer-token', cloud_ocr_authorized: true } } });
     return h.send.mock.lastCall?.[1].settings;
   };

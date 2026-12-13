@@ -34,12 +34,12 @@ def test_progress_has_request_and_generation_without_ending_the_request(monkeypa
 def test_invalid_or_expired_deadline_never_invokes_processor(deadline, monkeypatch, capsys):
     processor = Mock()
     monkeypatch.setattr(main, 'processor', processor)
-    main.handle_message({'action': 'upload', 'requestId': 'req-A', 'generation': 'gen-A',
-                         'deadlineMs': deadline, 'payload': {'file_path': '/tmp/source.pdf'}})
+    main.handle_message({'action': 'desensitize', 'requestId': 'req-A', 'generation': 'gen-A',
+                         'deadlineMs': deadline, 'payload': {'file_path': '/tmp/source.pdf', 'keywords': ['SECRET']}})
     result, = messages(capsys)
     assert result['success'] is False
     assert result['type'] == 'result'
-    processor.extract_text.assert_not_called()
+    processor.desensitize.assert_not_called()
 
 
 def test_absolute_deadline_caps_network_wait_and_uses_monotonic_time(monkeypatch):
@@ -88,13 +88,14 @@ def test_progress_does_not_refresh_deadline_and_scope_is_restored(monkeypatch):
     assert len(events) == 1
 
 
-def test_legacy_cli_request_without_deadline_still_returns_a_terminal(monkeypatch, capsys):
+def test_rejects_request_without_generation(monkeypatch, capsys):
     processor = Mock()
-    processor.extract_text.return_value = {'pages': []}
     monkeypatch.setattr(main, 'processor', processor)
-    main.handle_message({'action': 'upload', 'requestId': 'legacy', 'payload': {'file_path': '/tmp/a.pdf'}})
+    main.handle_message({'action': 'desensitize', 'requestId': 'req-A',
+                         'payload': {'file_path': '/tmp/a.pdf', 'keywords': ['SECRET']}})
     result, = messages(capsys)
-    assert result['success'] is True and result['data'] == {'pages': []}
+    assert result['type'] == 'result' and result['success'] is False
+    processor.desensitize.assert_not_called()
 
 
 def clock(monkeypatch):
@@ -159,13 +160,13 @@ def test_local_tesseract_receives_the_remaining_budget(monkeypatch):
 def test_processor_finishing_after_deadline_cannot_return_success(monkeypatch, capsys):
     _, tick = clock(monkeypatch)
     processor = Mock()
-    def late(*args):
+    def late(*args, **kwargs):
         tick[0] += 2
         return {'pages': []}
-    processor.extract_text.side_effect = late
+    processor.desensitize.side_effect = late
     monkeypatch.setattr(main, 'processor', processor)
-    main.handle_message({'action': 'upload', 'requestId': 'late', 'deadlineMs': 1001000,
-                         'payload': {'file_path': '/tmp/a.pdf'}})
+    main.handle_message({'action': 'desensitize', 'requestId': 'late', 'generation': 'one', 'deadlineMs': 1001000,
+                         'payload': {'file_path': '/tmp/a.pdf', 'keywords': ['SECRET']}})
     result, = messages(capsys)
     assert result['success'] is False and 'deadline' in result['error']
     assert 'data' not in result

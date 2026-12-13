@@ -494,20 +494,6 @@ class TestPDFProcessor:
             assert len(output_page.search_for(keyword)) == 0
             assert not processor._search_text_stream(output_page, keyword)
 
-    def test_extract_text_returns_page_text(self, tmp_path):
-        processor = PDFProcessor()
-        input_path = tmp_path / "extract.pdf"
-
-        doc = fitz.open()
-        page = doc.new_page()
-        page.insert_text((72, 72), "Hello")
-        doc.save(input_path)
-        doc.close()
-
-        result = processor.extract_text(str(input_path))
-
-        assert result["pages"] == [{"page_num": 1, "text": "Hello\n"}]
-
     def test_export_creates_png_zip(self, tmp_path):
         processor = PDFProcessor()
         input_path = tmp_path / "pages.pdf"

@@ -22,10 +22,9 @@ function harness() {
   const validator = createPathValidator();
   validator.addAllowedPath(source);
   const handlers = new Map<string, Handler>();
-  const send = vi.fn(async (action: string) => {
-    if (action === 'upload') return { pages: [{ page_num: 1, text: 'PUBLIC' }] };
+  const send = vi.fn(async (action: string): Promise<Record<string, unknown>> => {
     if (action === 'export') return { zip_path: zip };
-    return { output_path: output };
+    return { output_path: output, review: { version: 1, pageCount: 1, regions: [] } };
   });
   const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: undefined as string | undefined }));
   const cancel = vi.fn(async () => ({ confirmed: true }));
@@ -48,7 +47,7 @@ function harness() {
     return handler({ sender }, ...args);
   };
   const request = (action = 'desensitize', extra: Record<string, unknown> = {}) => ({
-    action, payload: { file_path: source, ...(action === 'desensitize' ? { keywords: ['TARGET'], settings: DEFAULT_SETTINGS } : {}),
+    operationId: 'ui-1', action, payload: { file_path: source, ...(action === 'desensitize' ? { keywords: ['TARGET'], settings: DEFAULT_SETTINGS } : {}),
       ...(action === 'export' ? { format: 'png_zip' } : {}), ...extra },
   });
   return { root, temp, source, secret, output, zip, validator, send, cancel, sender, handlers, call, request, showSaveDialog, log };
@@ -65,7 +64,7 @@ it('retains useful action logs without OCR credentials, keywords, URLs or comple
 });
 
 describe('CR-016 IPC operation ownership', () => {
-  it.each([null, '', 1, 'a/b', 'a'.repeat(129)])('rejects an invalid operation identity: %j', async operationId => {
+  it.each([undefined, null, '', 1, 'a/b', 'a'.repeat(129)])('rejects an invalid operation identity: %j', async operationId => {
     const h = harness();
     await expect(h.call('pdf:process', { ...h.request(), operationId })).rejects.toThrow();
     expect(h.send).not.toHaveBeenCalled();
@@ -95,7 +94,7 @@ describe('processing authorization through real Main handlers and filesystem', (
   it.each([150, 200, 300])('forwards supported PNG ZIP DPI %s', async dpi => {
     const h = harness();
     await h.call('pdf:process', h.request('export', { dpi }));
-    expect(h.send).toHaveBeenCalledWith('export', { file_path: h.source, format: 'png_zip', dpi });
+    expect(h.send).toHaveBeenCalledWith('export', { file_path: h.source, format: 'png_zip', dpi }, expect.any(Object));
   });
 
   it.each([0, 149, 600, true, '300', null, NaN, Infinity])('rejects invalid DPI before dispatch: %j', async dpi => {
@@ -104,16 +103,16 @@ describe('processing authorization through real Main handlers and filesystem', (
     expect(h.send).not.toHaveBeenCalled();
   });
 
-  it.each(['upload', 'desensitize', 'export'])('rejects an unselected source for %s before dispatch or new grants', async action => {
+  it.each(['desensitize', 'export'])('rejects an unselected source for %s before dispatch or new grants', async action => {
     const h = harness();
     await expect(h.call('pdf:process', h.request(action, { file_path: h.secret }))).rejects.toThrow();
     expect(h.send).not.toHaveBeenCalled();
     expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
   });
 
-  it.each([null, [], {}, { action: 'scan', payload: {} }, { action: 1, payload: {} },
-    { action: 'upload', payload: [] }, { action: 'upload', payload: null },
-    { action: 'upload', payload: { file_path: { path: '/private.pdf' } } },
+  it.each([null, [], {}, { operationId: 'ui-1', action: 'scan', payload: {} }, { operationId: 'ui-1', action: 1, payload: {} },
+    { operationId: 'ui-1', action: 'export', payload: [] }, { operationId: 'ui-1', action: 'export', payload: null },
+    { operationId: 'ui-1', action: 'desensitize', payload: { file_path: { path: '/private.pdf' } } },
   ].map(value => [value]))('rejects malformed requests without backend dispatch: %j', async request => {
     const h = harness();
     await expect(h.call('pdf:process', request)).rejects.toThrow();
@@ -130,7 +129,7 @@ describe('processing authorization through real Main handlers and filesystem', (
 
   it.each(['output_path', 'filePath', 'nested'])('rejects unexpected payload path forms: %s', async key => {
     const h = harness();
-    await expect(h.call('pdf:process', h.request('upload', { [key]: h.secret }))).rejects.toThrow();
+    await expect(h.call('pdf:process', h.request('export', { [key]: h.secret }))).rejects.toThrow();
     expect(h.send).not.toHaveBeenCalled();
   });
 
@@ -143,24 +142,24 @@ describe('processing authorization through real Main handlers and filesystem', (
   it('forwards the authorized normalized source instead of the unnormalized caller value', async () => {
     const h = harness();
     const alias = path.join(h.root, 'sub') + '/../selected.pdf';
-    await h.call('pdf:process', h.request('upload', { file_path: alias }));
-    expect(h.send).toHaveBeenCalledWith('upload', { file_path: h.source });
+    await h.call('pdf:process', h.request('export', { file_path: alias }));
+    expect(h.send).toHaveBeenCalledWith('export', { file_path: h.source, format: 'png_zip' }, expect.any(Object));
   });
 
   it('preserves a legitimate filename ending in a space in both grant and use', async () => {
     const h = harness(), spaced = h.source + ' ';
     fs.writeFileSync(spaced, 'separate selected file');
     h.validator.addAllowedPath(spaced);
-    await h.call('pdf:process', h.request('upload', { file_path: spaced }));
-    expect(h.send).toHaveBeenCalledWith('upload', { file_path: spaced });
+    await h.call('pdf:process', h.request('export', { file_path: spaced }));
+    expect(h.send).toHaveBeenCalledWith('export', { file_path: spaced, format: 'png_zip' }, expect.any(Object));
     expect(h.validator.isResolvedPathAllowed(spaced)).toBe(true);
   });
 
-  it('does not grant arbitrary nested response paths from upload', async () => {
+  it.each([undefined, { version: 2 }, { version: 1, pageCount: 0, regions: [] }])('rejects an invalid review before granting output: %j', async review => {
     const h = harness();
-    h.send.mockResolvedValueOnce({ pages: [], nested: { reportPath: h.secret } } as never);
-    await h.call('pdf:process', h.request('upload'));
-    expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
+    h.send.mockResolvedValueOnce({ output_path: h.output, review });
+    await expect(h.call('pdf:process', h.request())).rejects.toThrow('无法读取遮盖位置');
+    expect(h.validator.isResolvedPathAllowed(h.output)).toBe(false);
   });
 
   it('forwards mask review metadata without authorizing paths inside it', async () => {
@@ -168,7 +167,7 @@ describe('processing authorization through real Main handlers and filesystem', (
     const review = { version: 1, pageCount: 1, regions: [], nested: { output_path: h.secret } };
     h.send.mockResolvedValueOnce({ output_path: h.output, review } as never);
     const result = await h.call('pdf:process', h.request()) as { review: unknown };
-    expect(result.review).toEqual(review);
+    expect(result.review).toEqual({ version: 1, pageCount: 1, regions: [] });
     expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
   });
 
@@ -195,7 +194,7 @@ describe('processing authorization through real Main handlers and filesystem', (
         }
       }
       if (kind === 'directory') candidate = h.temp;
-      h.send.mockResolvedValueOnce({ output_path: candidate });
+      h.send.mockResolvedValueOnce({ output_path: candidate, review: { version: 1, pageCount: 1, regions: [] } });
       await expect(h.call('pdf:process', h.request())).rejects.toThrow();
       expect(h.validator.isResolvedPathAllowed(candidate)).toBe(false);
       expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
@@ -239,17 +238,17 @@ describe('processing authorization through real Main handlers and filesystem', (
 
   it('grants only the designated output of a successful processing response', async () => {
     const h = harness();
-    h.send.mockResolvedValueOnce({ output_path: h.output, nested: { otherPath: h.secret } } as never);
+    h.send.mockResolvedValueOnce({ output_path: h.output, review: { version: 1, pageCount: 1, regions: [] }, nested: { otherPath: h.secret } } as never);
     await h.call('pdf:process', h.request());
     expect(h.validator.isResolvedPathAllowed(h.output)).toBe(true);
     expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
   });
 
-  it.each(['upload', 'desensitize', 'export'])('keeps authorized %s processing and exact result access working', async action => {
+  it.each(['desensitize', 'export'])('keeps authorized %s processing and exact result access working', async action => {
     const h = harness();
     await h.call('pdf:process', h.request(action));
     expect(h.send).toHaveBeenCalledTimes(1);
-    const file = action === 'desensitize' ? h.output : action === 'export' ? h.zip : h.source;
+    const file = action === 'desensitize' ? h.output : h.zip;
     expect(h.validator.isResolvedPathAllowed(file)).toBe(true);
     expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
   });

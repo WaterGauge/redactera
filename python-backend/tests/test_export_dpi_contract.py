@@ -70,7 +70,7 @@ def test_json_protocol_forwards_dpi(monkeypatch, capsys, dpi):
     fake = Mock()
     fake.export.return_value = {"zip_path": "/synthetic.zip"}
     monkeypatch.setattr(main, "processor", fake)
-    main.handle_message({"requestId": "dpi-control", "action": "export",
+    main.handle_message({"requestId": "dpi-control", "generation": "one", "action": "export",
                          "payload": {"file_path": "/synthetic.pdf", "format": "png_zip", "dpi": dpi}})
     assert json.loads(capsys.readouterr().out)["success"]
     fake.export.assert_called_once_with("/synthetic.pdf", "png_zip", dpi=dpi)
