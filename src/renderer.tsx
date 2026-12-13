@@ -6,6 +6,7 @@ import pkg from '../package.json';
 import { SettingsModal } from './components/SettingsModal';
 import { ProcessingWarnings } from './components/ProcessingWarnings';
 import { ReviewRegions } from './components/ReviewRegions';
+import { Icon } from './components/Icon';
 import { PdfPreview } from './components/PdfPreview';
 import { ExportDialog } from './components/ExportDialog';
 import { effectiveOcrMode } from './types/settings';
@@ -20,23 +21,7 @@ const OCR_MODE_LABELS: Record<string, string> = {
   paddle: 'PaddleOCR 服务',
 };
 
-function SettingsIcon() {
-  return (
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="3"/>
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-    </svg>
-  );
-}
-
-function FileIcon() {
-  return (
-    <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-      <polyline points="14 2 14 8 20 8"/>
-    </svg>
-  );
-}
+const mac = navigator.platform.startsWith('Mac');
 
 function App({ initialStatus = '' }: { initialStatus?: string }) {
   const [showUpdateNotice, setShowUpdateNotice] = useState(false);
@@ -57,9 +42,27 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
   } = useDocumentSession(initialStatus);
   const [motion, setMotion] = useState<MotionPreference>(readMotionPreference);
   const [isDragOver, setIsDragOver] = useState(false);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.isComposing || document.querySelector('dialog[open]')) return;
+      const menu = exportMenuRef.current;
+      if (event.key === 'Escape' && menu?.open) {
+        menu.open = false;
+        menu.querySelector('summary')?.focus();
+        return;
+      }
+      if (!event.shiftKey || event.altKey || !(mac ? event.metaKey : event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      const button = key === 'p' ? previewButton.current : key === 'e' ? exportButtonRef.current : null;
+      if (button && !button.disabled) { event.preventDefault(); button.click(); }
+    };
+    document.addEventListener('keydown', shortcut);
+    return () => document.removeEventListener('keydown', shortcut);
+  }, [exportButtonRef, exportMenuRef]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const clearKeywords = () => { editKeywords(''); inputRef.current?.focus(); };
-  const handleDrop = (event: React.DragEvent<HTMLButtonElement>) => {
+  const handleDrop = (event: React.DragEvent<HTMLElement>) => {
     event.preventDefault();
     setIsDragOver(false);
     void importFiles(event.dataTransfer.files);
@@ -90,27 +93,34 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
     (progress.total ?? 0) > 0 && (progress.completed ?? -1) >= 0 && (progress.completed ?? 0) <= (progress.total ?? 0);
   const setMotionPreference = (value: MotionPreference) => { writeMotionPreference(value); setMotion(value); };
   return (
-    <div className="app" data-motion={motion}>
+    <div className="app" data-motion={motion} data-platform={mac ? 'mac' : 'win'}>
       <a className="skip-link" href="#document-panel">跳到文档预览</a>
       <header className="topbar">
-        <div className="topbar-left"><h1 className="app-title">{pkg.branding.nameZh}</h1>
-          <span className="ocr-badge">{OCR_MODE_LABELS[ocrMode]}</span>
+        <div className="brand">
+          <svg aria-hidden="true" viewBox="0 0 28 28" width="28" height="28">
+            <rect width="28" height="28" rx="8" fill="#14243b"/>
+            <path fill="#fff" d="M8 5h9l5 5v13H8z"/><path fill="#bccbe0" d="M17 5v5h5z"/>
+            <path stroke="#df535b" strokeWidth="5" strokeLinecap="round" d="M5 19 23 13"/>
+          </svg>
+          <h1 className="app-title">{pkg.branding.nameZh}</h1>
         </div>
+        <div className="file-title">{fileName && <><Icon name="file"/><strong title={fileName}>{fileName}</strong></>}</div>
         <div className="topbar-actions">
+          <span className="ocr-badge">{ocrMode === 'local' && <Icon name="shield"/>}{OCR_MODE_LABELS[ocrMode]}</span>
           {showUpdateNotice && updates.updateFeedback.release && <div className="validate-row" role="status">
             <button type="button" className="btn-link-inline" onClick={openSettings} disabled={inputsLocked}>
               查看更新 {updates.updateFeedback.release.latestVersion}
             </button>
             <button type="button" className="btn-link-inline" onClick={() => setShowUpdateNotice(false)}>稍后</button>
           </div>}
-          <button className="settings-btn" onClick={openSettings} disabled={inputsLocked}><SettingsIcon />设置</button>
+          <button className="settings-btn" onClick={openSettings} disabled={inputsLocked}><Icon name="settings"/>设置</button>
           <div className="export-actions">
             <button ref={exportButtonRef} data-testid="open-export-button" className="btn-primary" disabled={!canRun}
               onClick={() => { void runTask({ format: 'pdf' }); }}>
-              {isProcessing ? '正在处理…' : noMatches ? '另存为副本' : '导出 PDF'}
+              <Icon name="export"/>{noMatches ? '另存为副本' : '导出 PDF'}
             </button>
             <details className="export-menu" ref={exportMenuRef}>
-              <summary aria-label="其他导出格式" aria-disabled={!canRun} onClick={event => { if (!canRun) event.preventDefault(); }}>⌄</summary>
+              <summary aria-label="其他导出格式" aria-disabled={!canRun} onClick={event => { if (!canRun) event.preventDefault(); }}><Icon name="down"/></summary>
               <div className="export-menu-content"><button data-testid="open-image-export-button" disabled={!canRun} onClick={openExportDialog}>导出为图片…</button></div>
             </details>
           </div>
@@ -120,39 +130,41 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
         <aside className="sidebar" aria-label="文件与打码内容">
           <div className="sidebar-scroll">
             <section className="sidebar-section file-section">
+              <h2 className="section-label">当前文档</h2>
               <button type="button" data-testid="upload-zone" disabled={inputsLocked}
                 aria-label={fileName ? '更换 PDF 文件' : '选择 PDF 文件'}
                 className={`upload-zone${isDragOver ? ' drag-over' : ''}${fileName ? ' has-file' : ''}`}
                 onClick={handleSelectFile} onDrop={handleDrop}
                 onDragOver={event => { event.preventDefault(); if (!inputsLocked) setIsDragOver(true); }}
                 onDragLeave={() => setIsDragOver(false)}>
-                <FileIcon />
-                {fileName ? <span className="upload-file"><span data-testid="file-name">{fileName}</span><span className="upload-hint">更换 PDF</span></span>
-                  : <span>选择 PDF<span className="upload-hint">或拖到这里</span></span>}
+                <span className="file-icon"><Icon name="file"/></span>
+                <span className="upload-file">
+                  {fileName ? <strong data-testid="file-name" title={fileName}>{fileName}</strong> : '选择 PDF'}
+                  <span className="upload-hint">{fileName ? '更换 PDF' : '或拖到这里'}</span>
+                </span>
+                <Icon name="right"/>
               </button>
             </section>
             <section className="sidebar-section">
               <div className="section-heading"><label htmlFor="keyword-input" className="section-label">要打码的文字</label><span className="item-count">{keywords.length} 项</span></div>
               <textarea id="keyword-input" ref={inputRef} data-testid="keyword-input" className="keyword-input" rows={6}
-                value={keywordText} disabled={inputsLocked} onChange={event => editKeywords(event.target.value)}
+                spellCheck={false} value={keywordText} disabled={inputsLocked} onChange={event => editKeywords(event.target.value)}
                 aria-describedby="keyword-help" placeholder={'张三\n13900000000'} />
-              <p id="keyword-help" className="muted-text">每行一项</p>
-              <div className="keyword-actions">{!!keywords.length && <button className="clear-all-btn" onClick={clearKeywords} disabled={inputsLocked}>清空全部</button>}</div>
-              <button data-testid="desensitize-button" className="btn-secondary" onClick={() => { void runTask(null); }} disabled={!canRun}>
-                {currentResult ? '查看打码效果' : '预览打码效果'}
-              </button>
-            </section>
-            <details className="sidebar-section rule-details">
-              <summary>识别与打码设置</summary>
-              <dl className="rule-summary">
-                <div><dt>识别方式</dt><dd>{OCR_MODE_LABELS[ocrMode]}</dd></div>
-                <div><dt>匹配方式</dt><dd>{currentSettings.fuzzy_match_enabled ? '精确及近似匹配' : '精确匹配'}</dd></div>
-                <div><dt>打码范围</dt><dd>{scopeLabels[currentSettings.redaction_scope]}</dd></div>
-              </dl>
-              <p className="muted-text">{ocrMode === 'local' ? '文档在本机处理。' : ocrMode === 'paddle' ? '需要识别时，含打码前原文的 PDF 副本将发送至配置的服务。' : '打码前需要识别的页面图像将发送至百度 OCR。'}</p>
+              <div className="keyword-actions">
+                <span id="keyword-help">每行一项</span>
+                {!!keywords.length && <button className="clear-all-btn" onClick={clearKeywords} disabled={inputsLocked}>清空全部</button>}
+              </div>
+              {!currentResult && <button ref={previewButton} data-testid="desensitize-button" className="btn-secondary preview-action"
+                onClick={() => { void runTask(null); }} disabled={!canRun}>
+                <Icon name="eye"/>预览打码
+              </button>}
+              <div className="rule-row">
+                <span>{currentSettings.fuzzy_match_enabled ? '精确及近似匹配' : '精确匹配'} · {scopeLabels[currentSettings.redaction_scope]}范围</span>
+                <button className="btn-link-inline" onClick={openSettings} disabled={inputsLocked}>调整<Icon name="right"/></button>
+              </div>
+              {ocrMode !== 'local' && <p className="muted-text">{ocrMode === 'paddle' ? '需要识别时，含打码前原文的 PDF 副本将发送至配置的服务。' : '打码前需要识别的页面图像将发送至百度 OCR。'}</p>}
               {ocrMode !== currentSettings.ocr_mode && <p className="muted-text">云识别尚未授权。可在设置中启用。</p>}
-              <button className="btn-link-inline" onClick={openSettings} disabled={inputsLocked}>修改设置</button>
-            </details>
+            </section>
             {currentResult && <ReviewRegions key={currentResult.path} report={currentResult.review} keywords={keywords}
               selected={activeLocation?.regionId} disabled={inputsLocked || !inputsReady} onLocate={previewPage} />}
             <details className="sidebar-section output-details" data-testid={currentResult?.sanitization?.policy === 'visible-page-content' ? 'sanitization-summary' : undefined}>
@@ -164,43 +176,55 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
           </div>
         </aside>
         <main id="document-panel" className="preview" tabIndex={-1} aria-label="文档预览">
-          <div className="preview-toolbar">
+          {visiblePath && <div className="preview-toolbar">
             <h2 className="sr-only">{desensitizedPath && !showingOriginal ? '打码结果' : '原件'}</h2>
             <div className="preview-switch" aria-label="预览文件">
               <button type="button" aria-pressed={!currentResult || showingOriginal} disabled={!filePath || inputsLocked} onClick={() => selectPreview(true)}>原件</button>
               <button type="button" aria-pressed={!!currentResult && !showingOriginal} disabled={!currentResult || inputsLocked} onClick={() => selectPreview(false)}>打码结果</button>
             </div>
-          </div>
-          <div data-testid="status-bar" className={`status-bar ${statusClass}${status ? '' : ' empty-status'}`} role="status" aria-live="polite" aria-atomic="true">
-            {status && <span>{status}</span>}
-            {isProcessing && <div className="progress-track" role="progressbar" aria-label="处理进度" aria-valuemin={0}
-              aria-valuemax={measured ? progress?.total : undefined} aria-valuenow={measured ? progress?.completed : undefined}>
-              <span className={measured ? 'progress-measured' : 'progress-indeterminate'}
-                style={measured ? { transform: `scaleX(${(progress?.completed ?? 0) / (progress?.total ?? 1)})` } : undefined} />
-            </div>}
-            {session.backend && !inputsLocked && <button data-testid="cancel-processing-button" className="btn-inline"
-              onClick={() => { void cancelBackend(); }} disabled={session.backend.cancelling}>{session.backend.cancelling ? '正在取消…' : '取消处理'}</button>}
-            {session.retryExport && session.retryExport.result === currentResult && <button className="btn-inline" disabled={!canRun}
-              onClick={retrySave}>重新保存</button>}
-            {session.saved && session.saved.result === currentResult && <span className="saved-file">{session.saved.path.split(/[\\/]/).pop()}</span>}
-            {session.saved && session.saved.result === currentResult && <button className="btn-inline" disabled={isProcessing || inputsLocked}
-              onClick={() => { void revealSaved(); }}>打开文件位置</button>}
-          </div>
-          {currentResult && <ProcessingWarnings warnings={warnings} onPreviewPage={previewPage} disabled={inputsLocked || !inputsReady} />}
-          {pending?.options && <div className="pending-export" role="alert">
-            {noMatches && <p>没有找到这些文字，原文仍会保留。</p>}
-            <button className="btn-secondary" disabled={!canRun} onClick={() => continueExport(pending)}>
-              {noMatches ? '另存为副本' : pending.options.format === 'pdf' ? '仍然导出 PDF' : '仍然导出图片'}
-            </button>
           </div>}
-          {session.previewError && !showingOriginal && <p className="preview-notice">文件已生成，可先导出查看。</p>}
+          <div className="preview-messages">
+            {currentResult && <ProcessingWarnings warnings={warnings} onPreviewPage={previewPage} disabled={inputsLocked || !inputsReady} />}
+            {pending?.options && <div className="pending-export" role="alert">
+              {noMatches && <p>没有找到这些文字，原文仍会保留。</p>}
+              <button className="btn-secondary" disabled={!canRun} onClick={() => continueExport(pending)}>
+                {noMatches ? '另存为副本' : pending.options.format === 'pdf' ? '仍然导出 PDF' : '仍然导出图片'}
+              </button>
+            </div>}
+            {session.previewError && !showingOriginal && <p className="preview-notice">文件已生成，可先导出查看。</p>}
+          </div>
           {visiblePath ? <PdfPreview key={`${visiblePath}:${session.input.version}`} filePath={visiblePath} location={activeLocation}
             disabled={inputsLocked} region={showingOriginal ? null : selectedRegion}
             onPageRendered={!showingOriginal && currentResult ? (page, count) => pageRendered(currentResult, page, count) : undefined}
             onPreviewError={!showingOriginal && currentResult ? () => previewFailed(currentResult) : undefined} />
-            : <div className="preview-empty"><FileIcon /><h2>选择要打码的 PDF</h2></div>}
+            : <div className={`preview-empty${isDragOver ? ' drag-over' : ''}`} onDrop={handleDrop}
+                onDragOver={event => { event.preventDefault(); setIsDragOver(true); }} onDragLeave={() => setIsDragOver(false)}>
+                <Icon name="file"/><h2>拖入 PDF 文件</h2>
+                <button type="button" className="btn-primary" onClick={handleSelectFile}>选择文件</button>
+              </div>}
         </main>
       </div>
+      <footer className="bottom">
+        <div data-testid="status-bar" className={`status-bar ${statusClass}`} role="status" aria-live="polite" aria-atomic="true">
+          <span>{status || (currentResult ? '已生成结果' : fileName ? '已导入文档' : '就绪')}</span>
+          {isProcessing && <div className="progress-track" role="progressbar" aria-label="处理进度" aria-valuemin={0}
+            aria-valuemax={measured ? progress?.total : undefined} aria-valuenow={measured ? progress?.completed : undefined}>
+            <span className={measured ? 'progress-measured' : 'progress-indeterminate'}
+              style={measured ? { transform: `scaleX(${(progress?.completed ?? 0) / (progress?.total ?? 1)})` } : undefined} />
+          </div>}
+          {session.backend && !inputsLocked && <button data-testid="cancel-processing-button" className="btn-inline"
+            onClick={() => { void cancelBackend(); }} disabled={session.backend.cancelling}>{session.backend.cancelling ? '正在取消…' : '取消处理'}</button>}
+          {session.retryExport && session.retryExport.result === currentResult && <button className="btn-inline" disabled={!canRun}
+            onClick={retrySave}>重新保存</button>}
+          {session.saved && session.saved.result === currentResult && <span className="saved-file">{session.saved.path.split(/[\\/]/).pop()}</span>}
+          {session.saved && session.saved.result === currentResult && <button className="btn-inline" disabled={isProcessing || inputsLocked}
+            onClick={() => { void revealSaved(); }}>打开文件位置</button>}
+        </div>
+        {canRun && !showSettings && <span className="shortcuts">
+          {!currentResult && <kbd>{mac ? '⌘ ⇧ P' : 'Ctrl Shift P'} 预览</kbd>}
+          <kbd>{mac ? '⌘ ⇧ E' : 'Ctrl Shift E'} 导出</kbd>
+        </span>}
+      </footer>
       {showSettings && <SettingsModal updates={updates} motionPreference={motion} onMotionPreferenceChange={setMotionPreference}
         onInstallUpdate={() => { void updates.handleInstallUpdate(installWork()); }}
         onClose={credentialsEdited => { void refreshSettings(credentialsEdited); }} />}

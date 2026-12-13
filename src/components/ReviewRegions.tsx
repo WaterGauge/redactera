@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Icon } from './Icon';
 import type { ReviewRegion, ReviewReport } from '../types/processing';
 
 function kindForWord(region: ReviewRegion, word: string) {
@@ -35,7 +36,7 @@ export function ReviewRegions({ report, keywords, selected, disabled, onLocate }
     if (region) onLocate(region.page, region.id);
   };
   return <section className="result-summary" aria-label="打码结果">
-    <div aria-live="polite"><h2>{masks ? `已打码 ${masks} 处` : '未找到要打码的文字'}</h2>
+    <div aria-live="polite"><h2>{!!masks && <Icon name="check"/>}{masks ? `已打码 ${masks} 处` : '未找到匹配'}</h2>
       <p className="muted-text">已处理 {report.pageCount} 页</p></div>
     <ul className="result-words">
       {keywords.map(word => {

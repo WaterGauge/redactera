@@ -81,7 +81,8 @@ describe('Native startup and preview observations', () => {
         expect(unselectedReadBlocked).toBe(true);
       }
       for (const zoom of ['1', 'fit']) {
-        await $('select[aria-label="预览缩放"]').selectByAttribute('value', zoom);
+        if (zoom === 'fit') await $('button[aria-label="适合宽度"]').click();
+        else await $('select[aria-label="预览缩放"]').selectByAttribute('value', zoom);
         await browser.waitUntil(async () => browser.execute((expectedZoom) => {
           const canvas = document.querySelector<HTMLCanvasElement>('.pdf-page-frame canvas');
           const viewport = document.querySelector<HTMLElement>('.pdf-viewport');

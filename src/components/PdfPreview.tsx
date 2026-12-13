@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { getDocument, PDFWorker, type PDFPageProxy, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { Icon } from './Icon';
 import type { ReviewRegion } from '../types/processing';
 
 const assets = new URL('./pdf-assets/', document.baseURI).href;
@@ -9,7 +10,7 @@ function loadWorkerSource(): Promise<string> {
     .then(response => { if (!response.ok) throw new Error('Worker read rejected'); return response.text(); })
     .catch(error => { workerSource = undefined; throw error; });
 }
-const ZOOMS = ['page', 'fit', '0.5', '0.75', '1', '1.25', '1.5', '2'] as const;
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const MAX_PAGE_TEXT_UNITS = 1024 * 1024; // optional auxiliary text, not a PDF processing limit
 const PAGE_TEXT_LIMIT = '本页文字量超过辅助阅读容量，页面图像仍可查看。';
 const PREVIEW_ERROR = '无法预览 PDF。请重新加载；若仍失败，请检查文件是否过大、损坏、加密或无权读取。';
@@ -38,7 +39,7 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
   const [error, setError] = useState('');
   const [pageNotice, setPageNotice] = useState('');
   const [rendering, setRendering] = useState(true);
-  const [painted, setPainted] = useState<{ source: PDFPageProxy; pdf: PDFDocumentProxy; page: number; zoom: string; width: number; height: number; attempt: number; viewWidth: number; viewHeight: number } | null>(null);
+  const [painted, setPainted] = useState<{ source: PDFPageProxy; pdf: PDFDocumentProxy; page: number; zoom: string; width: number; height: number; attempt: number; scale: number; viewWidth: number; viewHeight: number } | null>(null);
   const callbacks = useRef({ onPageRendered, onPreviewError });
   callbacks.current = { onPageRendered, onPreviewError };
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -131,7 +132,7 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
       renderTask = source.render({ canvas: target, viewport: view, transform: [ratio, 0, 0, ratio, 0, 0] });
       await renderTask.promise;
       if (stopped) return;
-      setPainted({ source, pdf, page, zoom, width, height, attempt, viewWidth: view.width, viewHeight: view.height });
+      setPainted({ source, pdf, page, zoom, width, height, attempt, scale, viewWidth: view.width, viewHeight: view.height });
       setRendering(false);
     })().catch(() => { if (!stopped) { setError(PREVIEW_ERROR); setRendering(false); } });
     return () => { stopped = true; renderTask?.cancel(); };
@@ -160,19 +161,29 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
     if (!pdf || disabled || !Number.isSafeInteger(next) || next < 1 || next > pdf.numPages) return;
     setPage(next); setPageNotice(''); viewport.current?.scrollTo({ top: 0, left: 0 });
   };
+  const scale = painted?.scale ?? 1;
+  const smaller = ZOOMS.filter(step => step < scale).pop();
+  const larger = ZOOMS.find(step => step > scale);
   return <section className="pdf-viewer" aria-label="PDF 预览" aria-busy={rendering}>
     <div className="pdf-controls">
-      <button type="button" aria-label="上一页" disabled={disabled || !pdf || page <= 1} onClick={() => changePage(page - 1)}>上一页</button>
-      <label>页码 <input aria-label="预览页码" type="number" min={1} max={pdf?.numPages ?? 1} value={page}
-        disabled={disabled || !pdf} onChange={event => changePage(Number(event.target.value))} /></label>
+      <button type="button" aria-label="上一页" disabled={disabled || !pdf || page <= 1} onClick={() => changePage(page - 1)}><Icon name="left"/></button>
+      <input aria-label="预览页码" type="number" min={1} max={pdf?.numPages ?? 1} value={page}
+        disabled={disabled || !pdf} onChange={event => changePage(Number(event.target.value))} />
       <span> / {pdf?.numPages ?? '—'}</span>
-      <button type="button" aria-label="下一页" disabled={disabled || !pdf || page >= pdf.numPages} onClick={() => changePage(page + 1)}>下一页</button>
-      <label>缩放 <select aria-label="预览缩放" disabled={disabled || !pdf} value={zoom} onChange={event => setZoom(event.target.value)}>
-        {ZOOMS.map(value => <option key={value} value={value}>{value === 'page' ? '适合整页' : value === 'fit' ? '适合宽度' : `${Number(value) * 100}%`}</option>)}
-      </select></label>
+      <button type="button" aria-label="下一页" disabled={disabled || !pdf || page >= pdf.numPages} onClick={() => changePage(page + 1)}><Icon name="right"/></button>
+      <button type="button" aria-label="缩小" disabled={disabled || !ready || !smaller} onClick={() => setZoom(String(smaller))}><Icon name="minus"/></button>
+      <select aria-label="预览缩放" disabled={disabled || !pdf} value={zoom} onChange={event => setZoom(event.target.value)}>
+        {(zoom === 'page' || zoom === 'fit') && <option value={zoom} hidden>{painted ? `${Math.round(scale * 100)}%` : '—'}</option>}
+        {ZOOMS.map(value => <option key={value} value={value}>{value * 100}%</option>)}
+      </select>
+      <button type="button" aria-label="放大" disabled={disabled || !ready || !larger} onClick={() => setZoom(String(larger))}><Icon name="plus"/></button>
+      <button type="button" aria-label="适合整页" aria-pressed={zoom === 'page'} disabled={disabled || !pdf} onClick={() => setZoom('page')}><Icon name="fit"/>整页</button>
+      <button type="button" aria-label="适合宽度" aria-pressed={zoom === 'fit'} disabled={disabled || !pdf} onClick={() => setZoom('fit')}>宽度</button>
     </div>
-    <div className="pdf-status" role="status" aria-live="polite">{error || pageNotice || (!ready ? '正在加载页面…' : `第 ${page} 页，共 ${pdf?.numPages} 页${visibleRegion ? '，已标出所选遮盖区域' : ''}`)}</div>
-    {error && <button type="button" className="btn-secondary" disabled={disabled} onClick={() => setAttempt(value => value + 1)}>重新加载</button>}
+    <div className="pdf-feedback">
+      <div className="pdf-status" role="status" aria-live="polite">{error || pageNotice || (!ready ? '正在加载页面…' : `第 ${page} 页，共 ${pdf?.numPages} 页${visibleRegion ? '，已标出所选遮盖区域' : ''}`)}</div>
+      {error && <button type="button" className="btn-secondary" disabled={disabled} onClick={() => setAttempt(value => value + 1)}>重新加载</button>}
+    </div>
     <div ref={viewport} className="pdf-viewport" tabIndex={0} aria-label="PDF 页面滚动区">
       <div className="pdf-page-frame" style={{ width: ready ? painted.viewWidth : undefined, height: ready ? painted.viewHeight : undefined }}>
         <canvas key={`${page}:${zoom}:${width}:${height}:${attempt}`} ref={canvas} role="img" aria-label={`PDF 第 ${page} 页`} hidden={!ready} />

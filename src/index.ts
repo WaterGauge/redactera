@@ -103,6 +103,7 @@ const pythonProcessManager = createPythonProcessManager({
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     title: pkg.branding.nameZh,
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 25 } } : {}),
     width: 1440,
     height: 900,
     minWidth: 1024,
@@ -121,7 +122,7 @@ if (shouldBootstrapApp && distribution && profile) {
   app.whenReady().then(() => {
     if (process.platform === 'darwin') {
       if (!app.isPackaged) app.dock?.setIcon(path.join(app.getAppPath(), 'assets', 'redactera-macos.png'));
-      Menu.setApplicationMenu(Menu.buildFromTemplate(macApplicationMenu(app.getPreferredSystemLanguages())));
+      Menu.setApplicationMenu(Menu.buildFromTemplate(macApplicationMenu(app.getPreferredSystemLanguages(), !app.isPackaged)));
     } else if (process.platform === 'win32') {
       Menu.setApplicationMenu(null);
     }

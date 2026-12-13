@@ -250,7 +250,7 @@ describe('CR-016 progress and cancellation through the real App', () => {
     await prepareExport('pdf');
     await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
     expect(screen.queryByTestId('cancel-processing-button')).not.toBeInTheDocument();
-    expect(start()).toBeDisabled(); await act(async () => { copy.resolve({ success: true }); });
+    expect(screen.queryByTestId('desensitize-button')).not.toBeInTheDocument(); await act(async () => { copy.resolve({ success: true }); });
     expect(status()).toContain('PDF 导出成功');
   });
   it('unsubscribes progress on unmount and ignores callbacks after unmount', async () => {
@@ -380,7 +380,7 @@ describe('approved direct-export and optional-preview workflow', () => {
     ] }, warnings: [{ ...warning, type: 'no_match', page: null }] });
     await ready(); await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
     expect(api.saveFile).not.toHaveBeenCalled();
-    expect(screen.getByRole('heading', { name: '未找到要打码的文字' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '未找到匹配' })).toBeInTheDocument();
     await act(async () => { fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '另存为副本' })); });
     expect(api.saveFile.mock.calls[0][0].defaultPath).toBe('A_副本.pdf');
     expect(api.copyFile).toHaveBeenCalledOnce();
@@ -493,7 +493,7 @@ describe('workbench keyboard semantics and visible input identity', () => {
     await mount();
     expect(screen.getByRole('button', { name: '选择 PDF 文件' })).toBe(screen.getByTestId('upload-zone'));
     expect(screen.getByLabelText('要打码的文字')).toBe(screen.getByTestId('keyword-input'));
-    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.getByRole('status')).toHaveTextContent('就绪');
   });
 
   it('bulk-adds one keyword per line, deduplicates without splitting punctuation, and invalidates a result', async () => {
@@ -714,8 +714,13 @@ describe('CR-004 result lifecycle through the real App', () => {
   });
 
   it('revokes results and late responses when Python crashes', async () => {
-    await processed(); const a = deferred<unknown>(); api.processAction.mockReturnValueOnce(a.promise);
+    await processed();
+    expect(screen.queryByTestId('desensitize-button')).not.toBeInTheDocument();
+    act(() => { api.onPythonCrashed.mock.calls[0][0]({ code: 1 }); });
+    noResult();
+    const a = deferred<unknown>(); api.processAction.mockReturnValueOnce(a.promise);
     fireEvent.click(start());
+    expect(api.processAction).toHaveBeenCalledTimes(2);
     act(() => { api.onPythonCrashed.mock.calls[0][0]({ code: 1 }); });
     await act(async () => { a.resolve(output); }); noResult();
     expect(status()).not.toContain('处理完成');

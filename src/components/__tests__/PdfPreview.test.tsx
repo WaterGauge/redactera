@@ -164,7 +164,7 @@ it('paints without waiting for text and keeps one stream across zoom changes unt
   expect(canvas.style.width).toBe('300px');
   act(() => { viewportHeight = 632; resize(); });
   await waitFor(() => expect(screen.getByRole('img').style.width).toBe('450px'));
-  fireEvent.change(screen.getByLabelText('预览缩放'), { target: { value: 'fit' } });
+  fireEvent.click(screen.getByRole('button', { name: '适合宽度' }));
   await waitFor(() => expect(screen.getByRole('img').style.width).toBe('568px'));
   expect(source.streamTextContent).toHaveBeenCalledOnce();
   expect(cancel).not.toHaveBeenCalled();

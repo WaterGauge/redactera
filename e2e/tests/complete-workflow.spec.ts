@@ -157,7 +157,7 @@ describe('Complete PDF Desensitization Workflow', () => {
     await $('.pending-export').waitForDisplayed();
     await $('[data-testid=open-export-button]').waitForEnabled();
     expect((await observations()).saveDialogs.started).toBe(saves);
-    expect(await $('.result-summary h2').getText()).toBe('未找到要打码的文字');
+    expect(await $('.result-summary h2').getText()).toBe('未找到匹配');
     await browser.electron.execute((_electron, name) => {
       (globalThis as typeof globalThis & { __pdfE2E: { save(name: string): void } }).__pdfE2E.save(name);
     }, 'no-match-copy.pdf');
