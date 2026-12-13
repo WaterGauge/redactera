@@ -4,8 +4,9 @@ import type { ExportOptions } from './components/ExportDialog';
 import type { ReviewReport, ProcessingProgress } from './types/processing';
 import type { AppSettings, DesensitizationWarning, SanitizationSummary } from './types/settings';
 import { DEFAULT_SETTINGS, effectiveOcrMode } from './types/settings';
-import { userError } from './utils/userError';
-import { backendStartupFailure } from './utils/backendStartupFailure';
+import { actionErrors, type ErrorCode } from './data/errors.zh-CN';
+import { errorCode } from './utils/userError';
+import { backendStartupCode } from './utils/backendStartupFailure';
 import { readKeywords, keywordMaskCount, needsExportDecision, exportName } from './workflow';
 
 interface InputSnapshot {
@@ -40,7 +41,7 @@ interface Session {
   input: InputSnapshot;
   result: ProcessedResult | null;
   operation: Operation | null;
-  status: string;
+  status: string | { error: ErrorCode };
   progress: ProcessingProgress | null;
   fileLoading: boolean;
   settingsReady: boolean;
@@ -122,7 +123,7 @@ export function useDocumentSession(initialStatus: string) {
     } catch (error) {
       if (!mounted.current || request !== settingsSequence.current) return;
       commit({ ...discardResult(sessionRef.current),
-        status: '错误：' + userError(error, 'settings-read') });
+        status: { error: errorCode(error, 'settings-read') } });
     }
   }, [commit]);
 
@@ -134,7 +135,7 @@ export function useDocumentSession(initialStatus: string) {
       const current = sessionRef.current;
       commit({ ...discardResult(current), input: { ...current.input },
         operation: current.operation?.writing ? current.operation : null,
-        status: '错误：' + (backendStartupFailure(code) ?? '处理服务意外停止，请重启应用') });
+        status: { error: backendStartupCode(code) ?? 'crash' } });
     });
     const unsubscribeProgress = window.electronAPI.onProcessingProgress(progress => {
       if (!mounted.current) return;
@@ -174,7 +175,7 @@ export function useDocumentSession(initialStatus: string) {
     if (!isCurrentFileLoad(request)) return;
     const current = sessionRef.current;
     commit({ ...current, fileLoading: false,
-      status: error ? '错误：' + userError(error, 'open') : current.status });
+      status: error ? { error: errorCode(error, 'open') } : current.status });
   };
   const handleSelectFile = async () => {
     const request = beginFileLoad();
@@ -182,7 +183,7 @@ export function useDocumentSession(initialStatus: string) {
     try {
       const paths = await window.electronAPI.openFile();
       if (!isCurrentFileLoad(request)) return;
-      if (paths?.length > 1) throw new Error('请一次选择一个 PDF 文件。');
+      if (paths?.length > 1) throw new Error(actionErrors.onePdf);
       if (paths?.length) changeInput({ filePath: paths[0], fileName: paths[0].split(/[\\/]/).pop() ?? paths[0] }, '', true);
       else finishFileLoad(request);
     } catch (error) { finishFileLoad(request, error); }
@@ -190,11 +191,11 @@ export function useDocumentSession(initialStatus: string) {
   const importFiles = async (files: FileList) => {
     if (sessionRef.current.operation?.writing) return;
     if (files.length > 1) {
-      commit({ ...sessionRef.current, status: '请一次选择一个 PDF 文件。' }); return;
+      commit({ ...sessionRef.current, status: { error: 'onePdf' } }); return;
     }
     const file = files[0];
     if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
-      commit({ ...sessionRef.current, status: '错误：请拖入 PDF 文件' }); return;
+      commit({ ...sessionRef.current, status: { error: 'wrongFileType' } }); return;
     }
     const request = beginFileLoad();
     if (request === null) return;
@@ -268,7 +269,7 @@ export function useDocumentSession(initialStatus: string) {
     const current = sessionRef.current;
     const options = current.operation?.options;
     const retryExport = options && current.result && resultReady(current) ? { result: current.result, options } : null;
-    commit({ ...current, status: '错误：' + userError(error, retryExport ? 'export' : 'process'), retryExport });
+    commit({ ...current, status: { error: errorCode(error, retryExport ? 'export' : 'process') }, retryExport });
   };
 
   const runBackend = async (operation: Operation, action: string, payload: Record<string, unknown>) => {
@@ -304,7 +305,7 @@ export function useDocumentSession(initialStatus: string) {
     const stillOwnsStatus = latest.operation?.id === operation.id && latest.input === operation.input;
     commit({ ...latest, backend: null, backendUnavailable: !confirmed, progress: null,
       operation: latest.operation?.id === operation.id ? null : latest.operation,
-      status: !confirmed ? '错误：尚未确认处理已停止，请重启应用后再试'
+      status: !confirmed ? { error: 'termination' }
         : stillOwnsStatus ? '已取消，可以重新处理' : latest.status });
   };
 
@@ -315,7 +316,7 @@ export function useDocumentSession(initialStatus: string) {
         file_path: result.path, format: 'png_zip', dpi: options.dpi,
       }) as { zip_path?: string };
       if (!checkExport(operation, result)) return;
-      if (!generated.zip_path) throw new Error('没有生成导出文件，请重试');
+      if (!generated.zip_path) throw new Error(actionErrors.missingExport);
       source = generated.zip_path;
     }
     if (!checkExport(operation, result)) return;
@@ -349,7 +350,7 @@ export function useDocumentSession(initialStatus: string) {
           file_path: operation.input.filePath, keywords: [...operation.input.keywords], settings,
         }) as { output_path: string; warnings?: DesensitizationWarning[]; sanitization?: SanitizationSummary; review: ReviewReport };
         if (!isCurrentOperation(operation)) return;
-        if (!response.output_path) throw new Error('没有生成处理结果，请重试');
+        if (!response.output_path) throw new Error(actionErrors.missingOutput);
         const { review } = response;
         if (response.warnings !== undefined && (!Array.isArray(response.warnings) || response.warnings.some(warning => !warning || typeof warning !== 'object'))) {
           throw new Error('没有生成有效处理结果，请重试');
@@ -411,7 +412,7 @@ export function useDocumentSession(initialStatus: string) {
         current.fileLoading || !current.settingsReady || current.settingsOpen ||
         current.showingOriginal) return;
     if (!Number.isSafeInteger(pageCount) || result.review.pageCount !== pageCount) {
-      commit({ ...discardResult(current), status: '错误：预览页数与处理报告不一致，请重新处理' });
+      commit({ ...discardResult(current), status: { error: 'pageCount' } });
     } else if (current.previewError) commit({ ...current, previewError: false });
   };
   const previewFailed = (result: ProcessedResult) => {

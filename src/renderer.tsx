@@ -11,6 +11,7 @@ import { ReviewRegions } from './components/ReviewRegions';
 import { Icon } from './components/Icon';
 import { PdfPreview } from './components/PdfPreview';
 import { ExportDialog } from './components/ExportDialog';
+import { errorMessages } from './data/errors.zh-CN';
 import { effectiveOcrMode } from './types/settings';
 import { keywordMaskCount } from './workflow';
 import { useDocumentSession } from './useDocumentSession';
@@ -83,7 +84,7 @@ function App({ initialStatus = '', upgrade }: { initialStatus?: string; upgrade?
   const selectedRegion = session.result?.review.regions.find(region => region.id === activeLocation?.regionId) ?? null;
   const inputsLoaded = session.settingsReady && !session.fileLoading && !showSettings;
   const inputsReady = inputsLoaded && !session.exportDialog;
-  const isError = status.startsWith('错误');
+  const isError = typeof status !== 'string';
   const statusClass = isError ? 'status-error' : session.saved ? 'status-success' : 'status-info';
   const scopeLabels = { strict: '严格', normal: '常规', loose: '常规', line: '整行', paragraph: '整段 / 文本块' };
   const exportTarget = session.exportDialog;
@@ -218,7 +219,7 @@ function App({ initialStatus = '', upgrade }: { initialStatus?: string; upgrade?
       <footer className="bottom">
         {noticeError && <span role="alert">{noticeError}<button className="btn-inline" onClick={() => setNoticeError('')}>关闭</button></span>}
         <div data-testid="status-bar" className={`status-bar ${statusClass}`} role="status" aria-live="polite" aria-atomic="true">
-          <span>{status || (currentResult ? '已生成结果' : fileName ? '已导入文档' : '就绪')}</span>
+          <span>{isError ? '错误：' + errorMessages[status.error] : status || (currentResult ? '已生成结果' : fileName ? '已导入文档' : '就绪')}</span>
           {isProcessing && <div className="progress-track" role="progressbar" aria-label="处理进度" aria-valuemin={0}
             aria-valuemax={measured ? progress?.total : undefined} aria-valuenow={measured ? progress?.completed : undefined}>
             <span className={measured ? 'progress-measured' : 'progress-indeterminate'}

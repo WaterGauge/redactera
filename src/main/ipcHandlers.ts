@@ -1,3 +1,4 @@
+import { actionErrors } from '../data/errors.zh-CN';
 import fs from 'fs';
 import { parseReviewReport } from '../types/processing';
 import path from 'path';
@@ -176,7 +177,7 @@ export function registerCoreHandlers({
       filters: [{ name: 'PDF 文件', extensions: ['pdf'] }],
     });
 
-    if (!result.canceled && result.filePaths.length > 1) throw new Error('请一次选择一个 PDF 文件。');
+    if (!result.canceled && result.filePaths.length > 1) throw new Error(actionErrors.onePdf);
     if (!result.canceled && result.filePaths.length === 1) {
       pathValidator.addAllowedPath(result.filePaths[0]);
     }
@@ -295,7 +296,7 @@ export function registerCoreHandlers({
   ipcMain.handle('settings:save', async (event, settings: unknown, includeCredentials?: boolean, requestCloudConsent?: boolean) => {
     if (!validateSettings(settings)) throw new Error('Invalid settings format');
     requirePersistentLogFolder(settings.log_folder_path);
-    if (confirmingCloud) throw new Error('设置已变更，请重新读取后再保存。');
+    if (confirmingCloud) throw new Error(actionErrors.staleSettings);
     const recipient = cloudOcrRecipient(settings);
     let approvedRecipient: string | undefined;
     if (requestCloudConsent === true && recipient) {
@@ -305,7 +306,7 @@ export function registerCoreHandlers({
         const address = isPaddle ? settings.paddle_api_url.trim() : BAIDU_OCR_ORIGIN;
         const parsed = URL.parse(address);
         if (!address.startsWith('https://') || /[\s\\?#]/u.test(address) || !parsed || parsed.username || parsed.password) {
-          throw new Error('文字识别服务地址不可用，请在设置中填写有效的 HTTPS 地址。');
+          throw new Error(actionErrors.ocrAddress);
         }
         const window = mainWindowProvider();
         if (!window || window.isDestroyed() || event.sender !== window.webContents ||
@@ -325,7 +326,7 @@ export function registerCoreHandlers({
       }
     }
     if (processing?.cloudRecipient && processing.cloudRecipient !== recipient) {
-      throw new Error('请先取消正在进行的云识别，再更改识别服务。');
+      throw new Error(actionErrors.cloudBusy);
     }
     if (includeCredentials === false) settingsManager.writePreferences(settings, approvedRecipient);
     else settingsManager.writeSettings(settings, approvedRecipient);

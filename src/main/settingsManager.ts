@@ -1,3 +1,4 @@
+import { actionErrors } from '../data/errors.zh-CN';
 import fs from 'fs';
 import { gt, valid } from 'semver';
 import https from 'https';
@@ -236,7 +237,7 @@ export function createSettingsManager({
       fsImpl.renameSync(temporary, getSettingsPath());
       published = true;
     } catch {
-      throw new Error('设置保存失败，原设置已保留。请检查目录权限和磁盘空间后重试。');
+      throw new Error(actionErrors.settingsWrite);
     } finally {
       if (descriptor !== undefined) { try { fsImpl.closeSync(descriptor); } catch { /* Keep the original file. */ } }
       if (created && !published) { try { fsImpl.unlinkSync(temporary); } catch { /* Leave the original settings in place. */ } }
@@ -294,7 +295,7 @@ export function createSettingsManager({
     if (credentialStorageBlocked(settings.credential_storage_status) ||
         (settings.credential_read_id !== undefined && (!receipt || credentialStorageBlocked(receipt.status) || receipt.revision !== current.revision)) ||
         (current.hasCredentials && !receipt?.credentialsLoaded) || (approvedRecipient && !receipt)) {
-      throw new Error('设置已变更或凭证未成功载入，请重新读取设置后再保存。');
+      throw new Error(actionErrors.staleCredentials);
     }
 
     const toSave = persistentSettings(settings, disk);
@@ -304,7 +305,7 @@ export function createSettingsManager({
       try {
         for (const key of CREDENTIAL_KEYS) toSave[key] = encryptCredential(safeStorage, settings[key]);
       } catch {
-        throw new Error('凭证加密失败，设置未保存。请解锁系统安全存储后重试。');
+        throw new Error(actionErrors.encryptCredentials);
       }
       toSave._encrypted = true;
     }
@@ -318,7 +319,7 @@ export function createSettingsManager({
     if (current.readError) throw new Error(CREDENTIAL_STORAGE_MESSAGES['read-error']);
     const receipt = settings.credential_read_id ? reads.get(settings.credential_read_id) : undefined;
     if (!receipt || receipt.status === 'read-error' || receipt.revision !== current.revision) {
-      throw new Error('设置已变更，请重新读取后再保存。');
+      throw new Error(actionErrors.staleSettings);
     }
     const toSave = persistentSettings(settings, current);
     preserveCloudConsent(toSave, current, approvedRecipient);

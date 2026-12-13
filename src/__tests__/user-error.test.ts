@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { userError } from '../utils/userError';
+import { errorCode, userError } from '../utils/userError';
 
 describe('actionable error messages', () => {
   it('explains an actual Electron file permission rejection without its path or channel', () => {
     const error = new Error("Error invoking remote method 'pdf:process': Error: EPERM: operation not permitted, open '/private/customer.pdf'");
+    expect(errorCode(error, 'open')).toBe('openDenied');
+    expect(errorCode(error, 'export')).toBe('exportDenied');
     expect(userError(error, 'open')).toBe('无法读取文件，请检查文件权限，或将文件移到可访问的文件夹后重新选择。');
     expect(userError(error, 'export')).toBe('无法保存文件，请检查保存位置的权限，或换一个文件夹后重试。');
   });
