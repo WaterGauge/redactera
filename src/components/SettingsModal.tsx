@@ -388,7 +388,7 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
                   />
                   开发者模式
                 </label>
-                <p className="form-help-text">日志设置在保存后应用；处理服务的日志需重启应用后切换。</p>
+                <p className="form-help-text">开启后，页隐会记录运行日志，方便排查问题。更改日志设置后，请保存并重启页隐，让新设置完全生效。</p>
               </div>
               {settings.developer_mode && (
                 <div className="form-field">
