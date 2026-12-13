@@ -73,10 +73,12 @@ describe('CR-016 request ownership, progress and confirmed cancellation', () => 
   });
   it.each([
     { type: 'progress', stage: 'ocr', message: 'wrong generation', generation: 'old' },
+    { type: 'result', generation: undefined, success: true },
+    { success: true },
     { type: 'future', success: true, data: 'not a terminal' },
     { type: 'progress', stage: 'ocr', message: 42 },
     { type: 'result', success: 'yes', data: 'not boolean' },
-  ])('ignores malformed or foreign nonterminal messages: %j', async extra => {
+  ])('ignores malformed or foreign messages: %j', async extra => {
     const h = harness(), progress = vi.fn(), settled = vi.fn();
     const work = h.manager.send('desensitize', {}, { onProgress: progress }); work.then(settled, settled);
     const wire = h.message(); h.emit({ ...wire, ...extra }); await Promise.resolve();
@@ -84,17 +86,12 @@ describe('CR-016 request ownership, progress and confirmed cancellation', () => 
     h.emit({ ...wire, type: 'result', success: true, data: 'correct' });
     await expect(work).resolves.toBe('correct');
   });
-  it('retains compatibility with an untyped boolean terminal from the current worker', async () => {
-    const h = harness(), work = h.send();
-    h.emit({ requestId: h.message().requestId, success: true, data: 'legacy' });
-    await expect(work).resolves.toBe('legacy');
-  });
   it('does not resolve a cancellation or accept new work before actual process closure', async () => {
     const h = harness(), work = h.send(), settled = vi.fn(); work.then(settled, settled);
     const cancel = h.manager.cancel();
     expect(h.manager.cancel()).toBe(cancel);
     await Promise.resolve(); expect(settled).not.toHaveBeenCalled();
-    await expect(h.manager.send('upload', {})).rejects.toThrow(/stopping/i);
+    await expect(h.manager.send('desensitize', {})).rejects.toThrow(/stopping/i);
     expect(h.spawn).toHaveBeenCalledOnce();
     h.emit({ ...h.message(), type: 'result', success: true, data: 'late' });
     h.close(); await expect(cancel).resolves.toEqual({ confirmed: true });
@@ -116,7 +113,7 @@ describe('CR-016 request ownership, progress and confirmed cancellation', () => 
     await vi.advanceTimersByTimeAsync(7000);
     await expect(cancel).resolves.toEqual({ confirmed: false });
     await expect(work).rejects.toThrow(/confirm/i);
-    await expect(h.manager.send('upload', {})).rejects.toThrow(/unavailable|stopping/i);
+    await expect(h.manager.send('desensitize', {})).rejects.toThrow(/unavailable|stopping/i);
     h.manager.start(); expect(h.spawn).toHaveBeenCalledOnce();
   });
   it('ignores forged data and late close from an old generation after recovery', async () => {
@@ -167,7 +164,7 @@ describe('backend IPC byte limits and recovery', () => {
     expect(h.children[0].stdin.end).toHaveBeenCalledOnce();
     await Promise.resolve(); expect(settled).not.toHaveBeenCalled();
     h.children[0].stdout.emit('data', terminal);
-    await expect(h.manager.send('upload', {})).rejects.toThrow(/stopping/i);
+    await expect(h.manager.send('desensitize', {})).rejects.toThrow(/stopping/i);
     h.close(); await expect(work).rejects.toThrow(kind === 'invalid UTF-8' ? /invalid UTF-8/ : kind === 'invalid JSON' ? /invalid JSON/ : /IPC byte limit/);
     expect(h.spawn).toHaveBeenCalledTimes(2);
     const next = h.send(); h.emit({ ...h.message(1), type: 'result', success: true, data: 'recovered' }, 1);
@@ -178,6 +175,6 @@ describe('backend IPC byte limits and recovery', () => {
     const work = h.send(); h.children[0].stdout.emit('data', Buffer.alloc(513, 97));
     await vi.advanceTimersByTimeAsync(7000);
     await expect(work).rejects.toThrow(/confirm/i); expect(h.spawn).toHaveBeenCalledOnce();
-    await expect(h.manager.send('upload', {})).rejects.toThrow(/unavailable|stopping/i);
+    await expect(h.manager.send('desensitize', {})).rejects.toThrow(/unavailable|stopping/i);
   });
 });

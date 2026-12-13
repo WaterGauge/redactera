@@ -93,11 +93,6 @@ const pythonProcessManager = createPythonProcessManager({
       mainWindow.webContents.send('python:crashed', { code });
     }
   },
-  onFailedToStart: ({ error }) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('python:failed-to-start', { error });
-    }
-  },
 });
 
 function createWindow(): void {

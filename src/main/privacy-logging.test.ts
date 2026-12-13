@@ -38,7 +38,7 @@ it('does not read error messages/stacks and handles throwing metadata accessors 
 
 it('keeps the full result and progress on the protocol without copying them to logs', async () => {
   const h = harness(), progress = vi.fn();
-  const work = h.manager.send('upload', { file_path: privatePath, token: secret }, { onProgress: progress });
+  const work = h.manager.send('desensitize', { file_path: privatePath, token: secret }, { onProgress: progress });
   h.emit({ ...h.wire(), type: 'progress', stage: 'ocr', message: secret, elapsedMs: 1 });
   const data = { pages: [{ text: secret }], output_path: privatePath };
   const text = JSON.stringify({ ...h.wire(), type: 'result', success: true, data }) + '\n';

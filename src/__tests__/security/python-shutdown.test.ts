@@ -87,7 +87,7 @@ it('does not target an old PID after exit while inherited stdio is still open', 
 
 it('rejects new requests after shutdown has begun', async () => {
   const h = harness(), stopping = h.manager.stop();
-  await expect(h.manager.send('upload', {})).rejects.toThrow('stopped');
+  await expect(h.manager.send('desensitize', {})).rejects.toThrow('stopped');
   h.close(); await stopping;
 });
 
@@ -116,7 +116,7 @@ it('uses only the owned PID and local taskkill tree flags after Windows grace', 
     return {};
   }) as never);
   const kill = vi.spyOn(process, 'kill').mockImplementation(() => { throw Object.assign(new Error('gone'), { code: 'ESRCH' }); });
-  const request = h.manager.send('upload', {}); request.catch(() => undefined);
+  const request = h.manager.send('desensitize', {}); request.catch(() => undefined);
   expect(Buffer.isBuffer(h.child.stdin.write.mock.calls[0][0])).toBe(true);
   const stopping = h.manager.stop();
   await expect(request).rejects.toThrow('stopped');

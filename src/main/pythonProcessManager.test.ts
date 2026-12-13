@@ -139,10 +139,10 @@ describe('pythonProcessManager', () => {
     const sentSuccessMessage = decodeWrittenMessage(
       fakeProcess.stdin.write.mock.calls[0]?.[0] as string | Buffer
     );
-    const { requestId: successRequestId } = JSON.parse(sentSuccessMessage.trim()) as { requestId: string };
+    const successRequest = JSON.parse(sentSuccessMessage.trim());
     fakeProcess.stdout.emit(
       'data',
-      Buffer.from(`${JSON.stringify({ requestId: successRequestId, success: true, data: { ok: true } })}\n`)
+      Buffer.from(`${JSON.stringify({ ...successRequest, type: 'result', success: true, data: { ok: true } })}\n`)
     );
 
     await expect(successPromise).resolves.toEqual({ ok: true });
@@ -151,12 +151,10 @@ describe('pythonProcessManager', () => {
     const sentFailureMessage = decodeWrittenMessage(
       fakeProcess.stdin.write.mock.calls[1]?.[0] as string | Buffer
     );
-    const { requestId: failureRequestId } = JSON.parse(sentFailureMessage.trim()) as {
-      requestId: string;
-    };
+    const failureRequest = JSON.parse(sentFailureMessage.trim());
     fakeProcess.stdout.emit(
       'data',
-      Buffer.from(`${JSON.stringify({ requestId: failureRequestId, success: false, error: 'bad payload' })}\n`)
+      Buffer.from(`${JSON.stringify({ ...failureRequest, type: 'result', success: false, error: 'bad payload' })}\n`)
     );
 
     await expect(failurePromise).rejects.toThrow('bad payload');
@@ -229,7 +227,6 @@ describe('pythonProcessManager', () => {
       .mockImplementationOnce(() => firstProcess)
       .mockImplementationOnce(() => secondProcess);
     const onProcessCrashed = vi.fn();
-    const onFailedToStart = vi.fn();
 
     const manager = createPythonProcessManager({
       app: {
@@ -241,7 +238,6 @@ describe('pythonProcessManager', () => {
       readSettings: vi.fn(() => createValidSettings()),
       childProcessImpl: { spawn } as any,
       onProcessCrashed,
-      onFailedToStart,
     });
 
     manager.start();
@@ -253,8 +249,9 @@ describe('pythonProcessManager', () => {
     expect(spawn).toHaveBeenCalledTimes(2);
 
     secondProcess.pid = undefined;
+    const pending = manager.send('desensitize', {});
     secondProcess.emit('error', new Error('spawn fail'));
-    expect(onFailedToStart).toHaveBeenCalledWith({ error: 'spawn fail' });
+    await expect(pending).rejects.toThrow('spawn fail');
   });
   it.each([0xc0000135, -1073741515, 0xc000007b, -1073741701, 0xc000012f, -1073741521])(
     'reports loader failure %s before readiness without retrying or sending input', async code => {
