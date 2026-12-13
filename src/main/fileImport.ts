@@ -98,34 +98,21 @@ export function createDroppedPdfImporter(options: {
       if (!options.pathValidator.isPathInsideDirectory(realParent, root)) throw new Error('Invalid import directory');
       directory = await fsImpl.promises.mkdtemp(path.join(realParent, 'import-'));
       const destination = path.join(directory, 'input.pdf');
-      const target = await fsImpl.promises.open(destination, 'wx', 0o600);
-      output = target;
-      const write = async (bytes: Buffer, length: number, position: number) => {
-        let offset = 0;
-        while (offset < length) {
-          check();
-          const { bytesWritten } = await target.write(bytes, offset, length - offset, position + offset);
-          if (!bytesWritten) throw new Error('Failed to write imported PDF');
-          offset += bytesWritten;
-        }
-      };
+      output = await fsImpl.promises.open(destination, 'wx', 0o600);
+      check();
       if (source) {
-        const buffer = Buffer.allocUnsafe(128 * 1024);
-        let position = 0;
-        while (position < size) {
+        // Keep the same handle open for the final identity check. The end offset is inclusive.
+        const input = source.createReadStream({ start: 0, end: size - 1, autoClose: false });
+        for await (const chunk of input) {
           check();
-          const { bytesRead } = await source.read(buffer, 0, Math.min(buffer.length, size - position), position);
-          if (!bytesRead) throw new Error('Dropped source changed');
-          check();
-          await write(buffer, bytesRead, position);
-          position += bytesRead;
+          await output.writeFile(chunk);
         }
-        const tail = await source.read(buffer, 0, 1, size);
-        if (tail.bytesRead || !initial || !sameFile(initial, await source.stat())) throw new Error('Dropped source changed');
+        if (input.bytesRead !== size || !initial || !sameFile(initial, await source.stat())) {
+          throw new Error('Dropped source changed');
+        }
         await source.close(); source = undefined;
       } else if (request.kind === 'bytes') {
-        const bytes = Buffer.from(request.bytes.buffer, request.bytes.byteOffset, size);
-        await write(bytes, bytes.length, 0);
+        await output.writeFile(request.bytes);
       }
       check();
       await output.sync();

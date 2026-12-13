@@ -142,7 +142,7 @@ describe('save dialog grants one exact destination',()=>{
     const h=harness(); await h.select();
     h.open.mockImplementation(async(file,flags,mode)=>{
       const handle=await fs.promises.open(file,flags,mode);
-      if(flags==='wx') vi.spyOn(handle,'write').mockRejectedValueOnce(new Error('write failed'));
+      if(flags==='wx') vi.spyOn(handle,'writeFile').mockRejectedValueOnce(new Error('write failed'));
       return handle;
     });
     await expect(h.copy()).rejects.toThrow('write failed');

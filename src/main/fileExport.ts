@@ -53,19 +53,7 @@ export async function writeExportFile(
     const stagedFile = path.join(staging, 'output');
     output = await fsImpl.promises.open(stagedFile, 'wx', 0o600);
     source = await fsImpl.promises.open(sourcePath, 'r');
-    const buffer = Buffer.allocUnsafe(128 * 1024);
-    let position = 0;
-    for (;;) {
-      const { bytesRead } = await source.read(buffer, 0, buffer.length, position);
-      if (!bytesRead) break;
-      let offset = 0;
-      while (offset < bytesRead) {
-        const { bytesWritten } = await output.write(buffer, offset, bytesRead - offset, position + offset);
-        if (!bytesWritten) throw new Error('Failed to write export data');
-        offset += bytesWritten;
-      }
-      position += bytesRead;
-    }
+    await output.writeFile(source.createReadStream({ autoClose: false }));
     await output.sync();
     await output.close();
     output = undefined;

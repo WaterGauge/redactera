@@ -32,19 +32,13 @@ function savedPath(value: unknown): string {
 const withOpen = (open: typeof fs.promises.open) => ({ promises: { ...fs.promises, open } });
 
 describe('Bounded private PDF copies', () => {
-  it('handles partial writes without losing or duplicating bytes', async () => {
-    const h = harness({ fsImpl: withOpen(async (...args) => {
-      const handle = await fs.promises.open(...args);
-      if (args[1] === 'wx') {
-        const write = handle.write.bind(handle);
-        handle.write = ((buffer: Buffer, offset: number, length: number, position: number) =>
-          write(buffer, offset, Math.min(length, 7), position)) as typeof handle.write;
-      }
-      return handle;
-    }) });
-    const saved = await h.importer(h.disk());
-    expect(fs.readFileSync(savedPath(saved))).toEqual(PDF);
-    expect(fs.readFileSync(h.source)).toEqual(PDF);
+  it('copies a multi-chunk source and its final short chunk byte for byte', async () => {
+    const h = harness();
+    const bytes = Buffer.concat([PDF, Buffer.alloc(131072, 65), Buffer.from('END')]);
+    fs.writeFileSync(h.source, bytes);
+    const saved = await h.importer({ ...h.disk(), size: bytes.length });
+    expect(fs.readFileSync(savedPath(saved))).toEqual(bytes);
+    expect(fs.readFileSync(h.source)).toEqual(bytes);
   });
 
   it('does not replace a newer same-name import when the first write finishes late', async () => {
@@ -75,18 +69,17 @@ describe('Bounded private PDF copies', () => {
       const handle = await fs.promises.open(...args);
       if (args[1] === 'wx') {
         fs.appendFileSync(source, Buffer.alloc(1024 * 1024, 65));
-        const write = handle.write.bind(handle);
-        handle.write = (async (buffer: Buffer, offset: number, length: number, position: number) => {
-          const result = await write(buffer, offset, length, position);
-          written += result.bytesWritten;
-          return result;
-        }) as typeof handle.write;
+        const write = handle.writeFile.bind(handle);
+        handle.writeFile = async chunk => {
+          await write(chunk);
+          written = (await handle.stat()).size;
+        };
       }
       return handle;
     }) });
     source = h.source;
     await expect(h.importer(h.disk())).resolves.toBeNull();
-    expect(written).toBeLessThanOrEqual(PDF.length);
+    expect(written).toBe(PDF.length);
     expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
     expect(h.leftovers()).toEqual([]);
     expect(fs.statSync(source).size).toBe(PDF.length + 1024 * 1024);
@@ -105,7 +98,7 @@ describe('Bounded private PDF copies', () => {
       const handle = await fs.promises.open(...args);
       if (args[1] === 'wx' && fail) {
         fail = false;
-        handle.write = (async () => { throw new Error('synthetic disk failure'); }) as typeof handle.write;
+        handle.writeFile = async () => { throw new Error('synthetic disk failure'); };
       }
       return handle;
     }) });
@@ -120,7 +113,7 @@ describe('Bounded private PDF copies', () => {
       fsImpl: { promises: { ...fs.promises,
         open: async (...args) => {
           const handle = await fs.promises.open(...args);
-          if (args[1] === 'wx') handle.write = (async () => { throw new Error('synthetic disk failure'); }) as typeof handle.write;
+          if (args[1] === 'wx') handle.writeFile = async () => { throw new Error('synthetic disk failure'); };
           return handle;
         },
         rm: async () => { throw new Error('synthetic cleanup failure'); },
@@ -146,7 +139,7 @@ describe('Bounded private PDF copies', () => {
       fsImpl: { promises: { ...fs.promises,
         open: async (...args) => {
           const handle = await fs.promises.open(...args);
-          if (args[1] === 'wx') handle.write = (async () => { throw new Error('synthetic write failure'); }) as typeof handle.write;
+          if (args[1] === 'wx') handle.writeFile = async () => { throw new Error('synthetic write failure'); };
           return handle;
         },
         rm: async () => { throw new Error('synthetic retained output'); },
