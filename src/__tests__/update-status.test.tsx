@@ -71,8 +71,8 @@ it('offers both official downloads when trusted configuration is unavailable', a
   expect(screen.queryByText(/已是.*最新版本|发现新版本/)).not.toBeInTheDocument();
   expect(refresh).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
-  await h.click(screen.getByRole('button', { name: '打开下载页面' }));
-  await h.click(screen.getByRole('button', { name: /打开 (腾讯源|Tencent Mirror) 下载页面/ }));
+  await h.click(screen.getByRole('button', { name: '下载页面（GitHub）' }));
+  await h.click(screen.getByRole('button', { name: '下载页面（国内腾讯源）' }));
   expect(h.openExternal.mock.calls).toEqual([
     ['https://github.com/WaterGauge/redactera/releases'],
     ['https://cnb.cool/redactera/mirror/-/releases'],
@@ -87,7 +87,7 @@ it('shows the selected compatible version and its shared signed release notes', 
   expect(screen.getByText('Compatible release')).toBeInTheDocument();
   expect(screen.queryByText('Requires a newer system')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '下载更新' })).toBeInTheDocument();
-  await h.click(screen.getByRole('button', { name: '在浏览器中下载' }));
+  await h.click(screen.getByRole('button', { name: '下载页面（国内腾讯源）' }));
   expect(h.openExternal).toHaveBeenCalledExactlyOnceWith('https://cnb.cool/redactera/mirror/-/releases/tag/v2.0.1');
 });
 

@@ -177,7 +177,7 @@ describe('SettingsModal', () => {
     expect(await screen.findByText('暂无法确认更新。请重试或打开官方下载页面。')).toBeInTheDocument();
     expect(screen.getByText(/^v1\.0\.0/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('打开下载页面'));
+    fireEvent.click(screen.getByText('下载页面（GitHub）'));
     await vi.waitFor(() => {
       expect(mockElectronAPI.openReleasePage).toHaveBeenCalled();
     });

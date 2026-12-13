@@ -1,12 +1,8 @@
 import { useCallback, useState } from 'react';
-import { systemLegalLanguage } from '../types/legal';
 import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload,
   type UpdateDownloadResult, type UpdateInstallResult, type UpdateInstallWork } from '../types/updates';
 
-const UPDATE_SOURCE_NAMES = {
-  'zh-Hans': { github: 'GitHub 源', tencent: '腾讯源' },
-  en: { github: 'GitHub', tencent: 'Tencent Mirror' },
-} as const;
+const sourceNames = { github: 'GitHub', tencent: '国内腾讯源' } as const;
 
 const UPDATE_DOWNLOAD_MESSAGES: Record<UpdateDownloadResult, string> = {
   downloaded: '更新已下载并通过校验。',
@@ -38,7 +34,6 @@ export function useDesktopUpdates() {
     setUpdateFeedback(current => current.release || current.message ? current : { release });
   }, []);
 
-  const sourceNames = UPDATE_SOURCE_NAMES[systemLegalLanguage(navigator.languages)];
 
   const handleOpenReleases = async (download?: UpdateDownload) => {
     try {

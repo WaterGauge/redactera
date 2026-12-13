@@ -53,12 +53,14 @@ export function UpdateSettings({ updates, versionInfo, onInstallUpdate, busy }: 
       <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates || downloadingUpdate || installingUpdate}>
         {checkingUpdates ? '检查中…' : '检查更新'}
       </button>
-      <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(release?.download)}>
-        {release?.download ? '在浏览器中下载' : '打开下载页面'}
-      </button>
-      <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(alternative)}>
-        打开 {sourceNames[alternative.source]} 下载页面
-      </button>
+      <div className="download-pages">
+        <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(release?.download)}>
+          下载页面（{sourceNames[release?.download?.source ?? 'github']}）
+        </button>
+        <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(alternative)}>
+          下载页面（{sourceNames[alternative.source]}）
+        </button>
+      </div>
     </div>
     {message && <p role="status" className="form-help-text">{message}</p>}
     {manualDownload && <p className="form-help-text">下载页面：{manualDownload}</p>}
