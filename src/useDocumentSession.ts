@@ -4,6 +4,7 @@ import type { ExportOptions } from './components/ExportDialog';
 import type { ReviewReport, ProcessingProgress } from './types/processing';
 import type { AppSettings, DesensitizationWarning, SanitizationSummary } from './types/settings';
 import { DEFAULT_SETTINGS, effectiveOcrMode } from './types/settings';
+import { workbench as copy } from './data/workbench.zh-CN';
 import { actionErrors, type ErrorCode } from './data/errors.zh-CN';
 import { errorCode } from './utils/userError';
 import { backendStartupCode } from './utils/backendStartupFailure';
@@ -248,7 +249,7 @@ export function useDocumentSession(initialStatus: string) {
   const checkExport = (operation: Operation, result: ProcessedResult) => {
     if (isCurrentResult(operation, result)) return true;
     if (isCurrentOperation(operation)) {
-      commit({ ...sessionRef.current, status: '已取消导出' });
+      commit({ ...sessionRef.current, status: copy.exportCancelled });
     }
     return false;
   };
@@ -296,7 +297,7 @@ export function useDocumentSession(initialStatus: string) {
     const ownsStatus = current.operation?.id === operation.id && current.input === operation.input;
     commit({ ...current, backend: { ...backend, cancelling: true },
       operation: current.operation?.id === operation.id ? { ...current.operation, cancelling: true } : current.operation,
-      status: ownsStatus ? '正在取消，请稍候…' : current.status });
+      status: ownsStatus ? copy.stopping : current.status });
     let confirmed = false;
     try { confirmed = (await window.electronAPI.cancelAction(operation.backendId)).confirmed === true; }
     catch { /* Keep the backend unavailable when cancellation cannot be confirmed. */ }
@@ -306,7 +307,7 @@ export function useDocumentSession(initialStatus: string) {
     commit({ ...latest, backend: null, backendUnavailable: !confirmed, progress: null,
       operation: latest.operation?.id === operation.id ? null : latest.operation,
       status: !confirmed ? { error: 'termination' }
-        : stillOwnsStatus ? '已取消，可以重新处理' : latest.status });
+        : stillOwnsStatus ? copy.cancelled : latest.status });
   };
 
   const exportResult = async (operation: Operation, result: ProcessedResult, options: ExportOptions) => {
@@ -322,7 +323,7 @@ export function useDocumentSession(initialStatus: string) {
     if (!checkExport(operation, result)) return;
     const defaultName = exportName(result.input.fileName, options.format, keywordMaskCount(result.review) > 0);
     const savePath = await window.electronAPI.saveFile({ defaultPath: defaultName,
-      filters: [{ name: options.format === 'pdf' ? 'PDF 文件' : 'ZIP 文件', extensions: [options.format === 'pdf' ? 'pdf' : 'zip'] }] });
+      filters: [{ name: options.format === 'pdf' ? copy.pdf : copy.zip, extensions: [options.format === 'pdf' ? 'pdf' : 'zip'] }] });
     if (!checkExport(operation, result)) return;
     if (!savePath) { commit({ ...sessionRef.current, status: '' }); return; }
     // Only the final copy locks input; the native chooser and ZIP generation
@@ -331,12 +332,12 @@ export function useDocumentSession(initialStatus: string) {
     const copied = await window.electronAPI.copyFile(source, savePath);
     if (!copied.success) throw new Error('无法保存文件，请检查保存位置的权限和可用空间后重试');
     if (isCurrentResult(operation, result)) commit({ ...sessionRef.current,
-      status: options.format === 'pdf' ? 'PDF 导出成功' : 'PNG ZIP 导出成功', saved: { path: savePath, result } });
+      status: options.format === 'pdf' ? copy.pdfSuccess : copy.zipSuccess, saved: { path: savePath, result } });
   };
   const runTask = async (options: ExportOptions | null, confirmed: ExportDecision | null = null) => {
     const current = sessionRef.current;
     if (!options && resultReady(current)) { selectPreview(false); return; }
-    const operation = beginOperation(options ? '正在准备文件…' : '正在处理…', options, confirmed);
+    const operation = beginOperation(options ? copy.preparing : copy.processing, options, confirmed);
     if (!operation) return;
     try {
       let result = current.result;
@@ -427,7 +428,7 @@ export function useDocumentSession(initialStatus: string) {
     try {
       if (!(await window.electronAPI.revealLastExport()).success) throw new Error('Cannot reveal export');
     } catch {
-      if (sessionRef.current.saved === saved) commit({ ...sessionRef.current, status: '文件已保存，但无法打开文件位置。' });
+      if (sessionRef.current.saved === saved) commit({ ...sessionRef.current, status: copy.revealFailed });
     }
   };
   const retrySave = () => {

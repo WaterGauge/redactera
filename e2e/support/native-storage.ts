@@ -46,7 +46,7 @@ void app.whenReady().then(() => {
       manager.writeSettings({ ...DEFAULT_SETTINGS, ...dummy });
       const before = JSON.parse(checkCipher());
       assert.equal(manager.readLegalStatus().acknowledged, false);
-      assert.equal(manager.acknowledgeLegalDocuments('en'), true);
+      assert.equal(manager.acknowledgeLegalDocuments('en', app.getVersion()), true);
       const after = JSON.parse(checkCipher());
       for (const key of fields) assert.equal(after[key], before[key]);
       assert.equal(after.ui_language, 'en');

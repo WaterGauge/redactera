@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
+import { workbench } from '../data/workbench.zh-CN';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
 import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
 import type { VersionInfo } from '../types/updates';
@@ -20,9 +21,9 @@ export type SettingsPage = keyof typeof pages;
 interface Props { initialPage?: SettingsPage; onClose: (credentialsEdited?: boolean) => void; onInstallUpdate?: () => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; updates: ReturnType<typeof useDesktopUpdates>; }
 
 const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
-  { value: 'local', label: '本地识别', desc: '在本机识别，不上传文档' },
-  { value: 'paddle', label: 'PaddleOCR 服务', desc: '将含打码前原文的 PDF 副本上传至配置的服务' },
-  { value: 'baidu', label: '百度 OCR', desc: '将打码前的页面图像上传至百度 OCR' },
+  { value: 'local', label: workbench.ocr.local, desc: '在本机识别，不上传文档' },
+  { value: 'paddle', label: workbench.ocr.paddle, desc: '将含打码前原文的 PDF 副本上传至配置的服务' },
+  { value: 'baidu', label: workbench.ocr.baidu, desc: '将打码前的页面图像上传至百度 OCR' },
 ];
 
 const REDACTION_SCOPE_OPTIONS: { value: RedactionScope; label: string; desc: string }[] = [
