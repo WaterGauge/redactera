@@ -255,6 +255,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .keyword-input { display: block; resize: vertical; min-height: 105px; height: 115px; max-height: 230px; width: 100%; line-height: 1.8; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 11px; }
 .preview-action { justify-content: center; min-height: 35px; margin-top: 10px; border-color: var(--border); }
 .rule-row { padding: 8px 0; border-block: 1px solid var(--border); margin: 13px 0 8px; }
+.item-count, .rule-row button { flex-shrink: 0; white-space: nowrap; }
 .rule-row button, .clear-all-btn { text-decoration: none; gap: 2px; }
 .rule-row .icon { width: 12px; }
 .result-summary { margin-bottom: 22px; }

@@ -4,7 +4,7 @@ import { parseReviewReport } from '../types/processing';
 import path from 'path';
 import type { App, BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent, Shell, WebContents } from 'electron';
 import { compare } from 'semver';
-import { changelogEntries } from '../data/changelog';
+import { changelogEntries, chineseReleaseNotes } from '../data/changelog';
 import type { PathValidator, WriteTarget } from './pathValidator';
 import { type FileExportResult, captureWriteTarget, writeExportFile } from './fileExport';
 import type { FileSession } from './sessionFiles';
@@ -454,7 +454,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         currentVersion, timeoutMs: UPDATE_TIMEOUT_MS, region: dependencies.getUpdateRegion?.(),
       }).then(checked => {
         checkedInstaller = checked.installer;
-        return checked.result;
+        const { releaseNotes } = checked.result;
+        return releaseNotes ? { ...checked.result, releaseNotes: chineseReleaseNotes(releaseNotes) } : checked.result;
       }).finally(() => { trustedCheck = undefined; });
     }
     return trustedCheck;

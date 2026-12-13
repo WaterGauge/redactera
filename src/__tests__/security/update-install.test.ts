@@ -26,7 +26,9 @@ const bytes = 'fixture';
 function publication(version: number, payload?: string) {
   const describe = (data: string) => ({ length: Buffer.byteLength(data), hashes: { sha256: hash(data) } });
   const targets = signed('targets', version, {
-    redactera: { latestVersion: '2.3.0' },
+    redactera: { latestVersion: '2.3.0', releaseNotes: {
+      '2.3.0': "## 2.3.0 更新日志 / What's New\n\n### 简体中文\n\n- 新版工作台\n\n### English\n\n- New workspace",
+    } },
     targets: payload ? { [name]: { ...describe(payload), custom: {
       version: '2.3.0', channel: 'stable', platform: 'win32', arch: 'x64', minimumSystemVersion: '10.0.22000',
     } } } : {},
@@ -86,12 +88,12 @@ async function downloadedUpdate() {
 
 it('only ignores the offered signed version and leaves manual checks and downloads available', async () => {
   const first = updateHost('2.2.1');
-  expect(await first.invoke('checkOnStartup')).toMatchObject({ latestVersion: '2.3.0' });
+  expect(await first.invoke('checkOnStartup')).toMatchObject({ latestVersion: '2.3.0', releaseNotes: '- 新版工作台' });
   expect(await first.invoke('ignore')).toBe(true);
   expect(first.saveUpdateNotice).toHaveBeenCalledWith('_ignored_update', '2.3.0');
   const next = updateHost('2.3.0');
   expect(await next.invoke('checkOnStartup')).toBeUndefined();
-  expect(await next.invoke('check')).toMatchObject({ latestVersion: '2.3.0' });
+  expect(await next.invoke('check')).toMatchObject({ latestVersion: '2.3.0', releaseNotes: '- 新版工作台' });
   expect(await next.invoke('download')).toBe('downloaded');
 });
 
