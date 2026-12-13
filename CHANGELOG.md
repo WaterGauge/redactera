@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+### 简体中文
+
+全新工作台登场！点一下关键词，直达打码位置，长文档也能逐处核对。
+
+#### 打码前后，随时对照
+
+- 在“原件”和“打码结果”之间切换，看看哪些文字被遮住了。输入关键词时，原件会留在当前页。
+- 同一个名字出现了几十次？点击结果里的名字，用上一处、下一处逐个检查，也可以输入序号直接跳转。
+- 原件已有的遮盖会单独列出，方便你在导出前确认哪些内容会被移除。
+
+#### 更新提醒由你掌握
+
+- 有新版本时，工作台顶部会显示亮点。你可以继续处理文档，稍后再看，也可以选择不再提示这个版本。
+- 升级后首次打开页隐，即可阅读这个版本的完整更新日志。
+
+### English
+
+Meet the new workspace! Click a keyword to jump straight to its redactions and review even long documents one match at a time.
+
+#### Compare the original and the result
+
+- Switch between the original and the redacted PDF to see what changed. The original stays on the current page while you type.
+- Does the same name appear dozens of times? Click it in the results to step through each match or jump to a specific match by number.
+- Redactions already marked in the original appear separately so you can review what will be removed on export.
+
+#### Updates on your terms
+
+- See what's new at the top of the workspace. Keep working, check back later or skip reminders for this version.
+- Read the full release notes the first time you open Redactera after an upgrade.
+
 ## [2.2.0] - 2026-12-13
 
 ### 简体中文

@@ -650,37 +650,42 @@ describe('CR-004 result lifecycle through the real App', () => {
 
   it('orders legal acknowledgement, the installed log and the newer signed offer without another check', async () => {
     api.getLegalState.mockResolvedValueOnce({ acknowledged: false, languagePreference: 'system', systemLanguage: 'zh-Hans',
-      upgrade: { version: '2.3.0', markdown: '新版工作台' } });
-    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0', releaseNotes: '- 新增多语言' });
+      upgrade: { version: '2.3.0', markdown: '新版工作台\n\n#### 预览\n\n- 逐处核对' } });
+    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0',
+      releaseNotes: '新增多语言\n\n#### 语言\n\n- 切换界面语言' });
     await mount();
     expect(screen.queryByText('新版工作台')).toBeNull();
     expect(api.checkForUpdatesOnStartup).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('legal-acknowledgement'));
     await act(async () => { fireEvent.click(screen.getByTestId('legal-continue')); });
     expect(screen.getByText('新版工作台')).toBeInTheDocument();
+    expect(screen.getByText('逐处核对')).toBeInTheDocument();
     expect(screen.queryByText('查看更新')).toBeNull();
     fireEvent.click(screen.getByText('知道了'));
     expect(api.acknowledgeUpgrade).toHaveBeenCalledOnce();
     expect(screen.getByText('新增多语言')).toBeInTheDocument();
+    expect(screen.queryByText('切换界面语言')).toBeNull();
     fireEvent.click(screen.getByLabelText('不再提示此版本'));
     await act(async () => { fireEvent.click(screen.getByText('查看更新')); });
     expect(api.ignoreStartupUpdate).not.toHaveBeenCalled();
+    expect(screen.getByText('切换界面语言')).toBeInTheDocument();
     expect(screen.getByText('下载更新')).toBeEnabled();
     expect(api.checkForUpdatesOnStartup).toHaveBeenCalledOnce();
     expect(api.checkForUpdates).not.toHaveBeenCalled();
   });
 
-  it.each([['稍后处理', false], ['关闭新版本提醒', true]] as const)('commits the final checkbox only on %s', async (action, ignore) => {
-    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0' });
-    await mount();
-    const checkbox = screen.getByLabelText('不再提示此版本');
-    fireEvent.click(checkbox);
-    expect(api.ignoreStartupUpdate).not.toHaveBeenCalled();
-    if (!ignore) fireEvent.click(checkbox);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })); });
-    expect(api.ignoreStartupUpdate).toHaveBeenCalledTimes(ignore ? 1 : 0);
-    expect(screen.queryByText('查看更新')).toBeNull();
-  });
+  it.each([['稍后处理', false], ['稍后处理', true], ['关闭新版本提醒', false], ['关闭新版本提醒', true]] as const)(
+    'commits the final checkbox only on %s (ignore: %s)', async (action, ignore) => {
+      api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0' });
+      await mount();
+      const checkbox = screen.getByLabelText('不再提示此版本');
+      fireEvent.click(checkbox);
+      expect(api.ignoreStartupUpdate).not.toHaveBeenCalled();
+      if (!ignore) fireEvent.click(checkbox);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })); });
+      expect(api.ignoreStartupUpdate).toHaveBeenCalledTimes(ignore ? 1 : 0);
+      expect(screen.queryByText('查看更新')).toBeNull();
+    });
 
   it('withdraws the startup notice when a manual check finds no safe target', async () => {
     api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
