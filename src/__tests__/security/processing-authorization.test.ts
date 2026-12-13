@@ -224,10 +224,10 @@ describe('processing authorization through real Main handlers and filesystem', (
 
   it.each([null, [], 'invalid', {}, { output_path: 42 }, { output_path: 'relative.pdf' }].map(value => [value]))(
     'rejects invalid generated responses without any new grant: %j', async value => {
-      const h = harness(), before = new Set(h.validator.allowedPaths);
+      const h = harness(), grant = vi.spyOn(h.validator, 'addAllowedPath');
       h.send.mockResolvedValueOnce(value as never);
       await expect(h.call('pdf:process', h.request())).rejects.toThrow();
-      expect(h.validator.allowedPaths).toEqual(before);
+      expect(grant).not.toHaveBeenCalled();
     });
 
   it('rejects unexpected request-level fields', async () => {

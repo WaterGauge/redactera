@@ -6,7 +6,6 @@ export interface WriteTarget {
 }
 
 export interface PathValidator {
-  allowedPaths: Set<string>;
   resolveUserPath(filePath: string): string | null;
   addAllowedPath(filePath: string): string | null;
   setWriteTarget(target: WriteTarget): void;
@@ -52,7 +51,6 @@ export function createPathValidator(): PathValidator {
 
 
   return {
-    allowedPaths,
     resolveUserPath,
     addAllowedPath,
     setWriteTarget(target: WriteTarget): void {

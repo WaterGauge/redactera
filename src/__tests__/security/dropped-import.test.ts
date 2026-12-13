@@ -16,6 +16,7 @@ function harness() {
   roots.push(root);
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const validators = createPathValidator();
+  vi.spyOn(validators, 'addAllowedPath');
   const frame = { url: 'file:///synthetic/index.html' };
   const sender = { mainFrame: frame, isDestroyed: () => false };
   const event = { sender, senderFrame: frame };
@@ -59,19 +60,19 @@ describe('Dropped PDF import boundary', () => {
   it.each([undefined, null, [], 'not-a-payload'])('rejects malformed payloads consistently: %s', async payload => {
     const h = harness();
     await expect(h.call(payload)).resolves.toBeNull();
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
   });
 
   it('rejects legacy numeric arrays instead of coercing their elements', async () => {
     const h = harness();
     await expect(h.call({ fileName: 'coerced.pdf', buffer: [...PDF, -1, 256, 0.5, null, '1'] })).resolves.toBeNull();
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
   });
 
   it('rejects an overlong name', async () => {
     const h = harness();
     await expect(h.call({ kind: 'bytes', fileName: 'x'.repeat(1025) + '.pdf', bytes: new Uint8Array(PDF) })).resolves.toBeNull();
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
   });
 
   it.each(['query', 'fragment', 'subframe'])('rejects the wrong trusted-document representation: %s', async variant => {
@@ -80,7 +81,7 @@ describe('Dropped PDF import boundary', () => {
     if (variant === 'fragment') h.event.senderFrame.url += '#other';
     if (variant === 'subframe') h.event.senderFrame = { url: 'file:///synthetic/index.html' };
     await expect(h.call({ kind: 'bytes', fileName: 'valid.pdf', bytes: new Uint8Array(PDF) })).resolves.toBeNull();
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
   });
 
   it('rejects another sender even with an otherwise valid legacy PDF payload', async () => {
@@ -88,6 +89,6 @@ describe('Dropped PDF import boundary', () => {
     await expect(h.call({ fileName: 'spoof.pdf', buffer: [...PDF] }, {
       sender: { mainFrame: h.event.senderFrame }, senderFrame: h.event.senderFrame,
     })).resolves.toBeNull();
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
   });
 });

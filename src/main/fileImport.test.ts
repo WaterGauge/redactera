@@ -15,6 +15,7 @@ function harness(options: Partial<Parameters<typeof createDroppedPdfImporter>[0]
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'import-copy-'));
   roots.push(root);
   const validators = createPathValidator();
+  vi.spyOn(validators, 'addAllowedPath');
   const importer = createDroppedPdfImporter({ temporaryRoot: () => root, pathValidator: validators, ...options });
   const bytes = (content = PDF) => ({ kind: 'bytes', fileName: 'same.pdf', bytes: new Uint8Array(content) });
   const source = path.join(root, 'source.pdf');
@@ -86,7 +87,7 @@ describe('Bounded private PDF copies', () => {
     source = h.source;
     await expect(h.importer(h.disk())).resolves.toBeNull();
     expect(written).toBeLessThanOrEqual(PDF.length);
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
     expect(h.leftovers()).toEqual([]);
     expect(fs.statSync(source).size).toBe(PDF.length + 1024 * 1024);
   });
@@ -95,7 +96,7 @@ describe('Bounded private PDF copies', () => {
     const h = harness();
     await expect(h.importer({ ...h.disk(), size: PDF.length + 1 })).resolves.toBeNull();
     expect(h.leftovers()).toEqual([]);
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
   });
 
   it('cleans failed private output and releases its storage reservation', async () => {
@@ -110,7 +111,7 @@ describe('Bounded private PDF copies', () => {
     }) });
     await expect(h.importer(h.bytes())).resolves.toBeNull();
     expect(h.leftovers()).toEqual([]);
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
     expect(typeof await h.importer(h.bytes())).toBe('string');
   });
 
@@ -127,16 +128,17 @@ describe('Bounded private PDF copies', () => {
     });
     await expect(h.importer(h.bytes())).resolves.toBeNull();
     expect(h.leftovers()).toHaveLength(1);
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
     await expect(h.importer(h.bytes())).rejects.toThrow(PDF_IMPORT_ERRORS.sessionSize);
   });
 
   it('bounds retained entries even when each accepted file contains only a PDF header', async () => {
     const h = harness();
     const tiny = h.bytes(Buffer.from('%PDF-'));
-    for (let count = 0; count < 128; count += 1) expect(typeof await h.importer(tiny)).toBe('string');
+    for (let count = 0; count < 128; count += 1) {
+      expect(h.validators.isResolvedPathAllowed(savedPath(await h.importer(tiny)))).toBe(true);
+    }
     await expect(h.importer(tiny)).rejects.toThrow(PDF_IMPORT_ERRORS.sessionSize);
-    expect(h.validators.allowedPaths.size).toBe(128);
   });
 
   it('counts failed output whose cleanup fails toward the retained-entry cap', async () => {
@@ -160,7 +162,7 @@ describe('Bounded private PDF copies', () => {
     const bytes = new Uint8Array(new ArrayBuffer(1025), 0, PDF.length);
     bytes.set(PDF);
     await expect(h.importer({ kind: 'bytes', fileName: 'view.pdf', bytes })).resolves.toBeNull();
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
   });
 
   it('accepts a normal PDF when reads return fewer bytes than requested', async () => {
@@ -188,16 +190,15 @@ describe('Bounded private PDF copies', () => {
     await expect(h.importer(h.bytes())).rejects.toThrow(PDF_IMPORT_ERRORS.busy);
     releases.forEach(resolve => resolve());
     const saved = await Promise.all([first, second]);
-    expect(saved.every(value => typeof value === 'string')).toBe(true);
-    expect(h.validators.allowedPaths.size).toBe(2);
+    for (const file of saved) expect(h.validators.isResolvedPathAllowed(savedPath(file))).toBe(true);
   });
 
   it('counts completed copies toward the session budget and accepts the exact boundary', async () => {
     const h = harness({ limits: { sessionBytes: PDF.length * 2, virtualBytes: PDF.length } });
-    expect(typeof await h.importer(h.bytes())).toBe('string');
-    expect(typeof await h.importer(h.bytes())).toBe('string');
+    for (let count = 0; count < 2; count += 1) {
+      expect(h.validators.isResolvedPathAllowed(savedPath(await h.importer(h.bytes())))).toBe(true);
+    }
     await expect(h.importer(h.bytes())).rejects.toThrow(PDF_IMPORT_ERRORS.sessionSize);
-    expect(h.validators.allowedPaths.size).toBe(2);
   });
 
   it('enforces native and virtual size caps before reading or allocating output', async () => {
@@ -217,7 +218,7 @@ describe('Bounded private PDF copies', () => {
       { ...h.bytes(), extra: 'not allowed' },
       { ...h.bytes(), bytes: new Uint8Array(new SharedArrayBuffer(8)) },
     ]) await expect(h.importer(payload)).resolves.toBeNull();
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
   });
 
   it('resolves an explicitly selected filesystem alias but grants neither alias nor target', async () => {
@@ -243,7 +244,7 @@ describe('Bounded private PDF copies', () => {
       return handle;
     }) });
     await expect(h.importer(h.bytes(), () => valid)).resolves.toBeNull();
-    expect(h.validators.allowedPaths.size).toBe(0);
+    expect(h.validators.addAllowedPath).not.toHaveBeenCalled();
     expect(h.leftovers()).toEqual([]);
   });
 });
