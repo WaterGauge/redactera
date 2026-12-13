@@ -589,6 +589,16 @@ describe('CR-004 result lifecycle through the real App', () => {
     noResult(); expect(preview()).toBe('/fixtures/A.pdf');
   });
 
+  it('keeps the original preview mounted while composing and editing keywords', async () => {
+    await ready();
+    const preview = screen.getByTitle('PDF 预览');
+    const field = screen.getByTestId('keyword-input');
+    for (const value of ['w', 'wen', '文', '文档', '文', '']) {
+      fireEvent.change(field, { target: { value } });
+      expect(screen.getByTitle('PDF 预览')).toBe(preview);
+    }
+  });
+
   it('invalidates even when keywords are changed and then restored', async () => {
     await processed(); add('NEW'); fireEvent.change(screen.getByTestId('keyword-input'), { target: { value: 'SECRET' } });
     noResult();
@@ -706,9 +716,10 @@ describe('CR-004 result lifecycle through the real App', () => {
   });
 
   it('treats selecting the same path again as a new file version', async () => {
-    await ready(); const a = deferred<unknown>(); api.processAction.mockReturnValueOnce(a.promise);
+    await ready(); const original = screen.getByTitle('PDF 预览'); const a = deferred<unknown>(); api.processAction.mockReturnValueOnce(a.promise);
     fireEvent.click(start()); await select();
     await act(async () => { a.resolve(output); }); noResult();
+    expect(screen.getByTitle('PDF 预览')).not.toBe(original);
     expect(preview()).toBe('/fixtures/A.pdf');
   });
 

@@ -9,7 +9,7 @@ import { backendStartupFailure } from './utils/backendStartupFailure';
 import { readKeywords, keywordMaskCount, needsExportDecision, exportName } from './workflow';
 
 interface InputSnapshot {
-  readonly version: number;
+  readonly fileVersion: number;
   readonly filePath: string | null;
   readonly fileName: string | null;
   readonly keywords: readonly string[];
@@ -74,7 +74,7 @@ function canRun(current: Session) {
 
 export function useDocumentSession(initialStatus: string) {
   const [session, setSession] = useState<Session>(() => ({
-    input: { version: 0, filePath: null, fileName: null, keywords: [], settings: { ...DEFAULT_SETTINGS } },
+    input: { fileVersion: 0, filePath: null, fileName: null, keywords: [], settings: { ...DEFAULT_SETTINGS } },
     result: null, operation: null, status: initialStatus, fileLoading: false, settingsReady: false, settingsOpen: null,
     backend: null, backendUnavailable: false, exportDialog: null, pendingExport: null, retryExport: null,
     previewError: false, showingOriginal: false, location: null, progress: null, saved: null,
@@ -97,10 +97,11 @@ export function useDocumentSession(initialStatus: string) {
     setSession(next);
   }, []);
 
-  const changeInput = (patch: Partial<Omit<InputSnapshot, 'version'>>, status: string, fileLoaded = false) => {
+  const changeInput = (patch: Partial<Omit<InputSnapshot, 'fileVersion'>>, status: string, fileLoaded = false) => {
     const current = sessionRef.current;
     if (current.operation?.writing) return;
-    commit({ ...discardResult(current), input: { ...current.input, ...patch, version: current.input.version + 1 },
+    const fileVersion = fileLoaded ? current.input.fileVersion + 1 : current.input.fileVersion;
+    commit({ ...discardResult(current), input: { ...current.input, ...patch, fileVersion },
       status, fileLoading: fileLoaded ? false : current.fileLoading });
   };
 
@@ -115,7 +116,7 @@ export function useDocumentSession(initialStatus: string) {
       const changed = credentialsEdited || current.input.settings.cloud_ocr_authorized !== settings.cloud_ocr_authorized || (Object.keys(DEFAULT_SETTINGS) as (keyof AppSettings)[])
         .some(key => current.input.settings[key] !== settings[key]);
       commit(changed ? {
-        ...discardResult(current), input: { ...current.input, settings, version: current.input.version + 1 }, settingsReady: true,
+        ...discardResult(current), input: { ...current.input, settings }, settingsReady: true,
         status: request === 1 ? current.status : '',
       } : { ...current, settingsReady: true });
     } catch (error) {
@@ -131,7 +132,7 @@ export function useDocumentSession(initialStatus: string) {
     const unsubscribeCrash = window.electronAPI.onPythonCrashed(({ code }) => {
       if (!mounted.current) return;
       const current = sessionRef.current;
-      commit({ ...discardResult(current), input: { ...current.input, version: current.input.version + 1 },
+      commit({ ...discardResult(current), input: { ...current.input },
         operation: current.operation?.writing ? current.operation : null,
         status: '错误：' + (backendStartupFailure(code) ?? '处理服务意外停止，请重启应用') });
     });

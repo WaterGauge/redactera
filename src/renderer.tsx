@@ -193,7 +193,7 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
             </div>}
             {session.previewError && !showingOriginal && <p className="preview-notice">文件已生成，可先导出查看。</p>}
           </div>
-          {visiblePath ? <PdfPreview key={`${visiblePath}:${session.input.version}`} filePath={visiblePath} location={activeLocation}
+          {visiblePath ? <PdfPreview key={`${visiblePath}:${session.input.fileVersion}`} filePath={visiblePath} location={activeLocation}
             disabled={inputsLocked} region={showingOriginal ? null : selectedRegion}
             onPageRendered={!showingOriginal && currentResult ? (page, count) => pageRendered(currentResult, page, count) : undefined}
             onPreviewError={!showingOriginal && currentResult ? () => previewFailed(currentResult) : undefined} />
