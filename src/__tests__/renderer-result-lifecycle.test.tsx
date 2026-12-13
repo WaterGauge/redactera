@@ -147,6 +147,9 @@ function makeAPI() {
     selectLogFolder: vi.fn().mockResolvedValue({ success: false }),
     validateBaidu: vi.fn().mockResolvedValue({ valid: true }),
     checkForUpdates: vi.fn().mockResolvedValue({ updateAvailable: false }),
+    acknowledgeLegalDocuments: vi.fn().mockResolvedValue(true),
+    acknowledgeUpgrade: vi.fn().mockResolvedValue(true),
+    ignoreStartupUpdate: vi.fn().mockResolvedValue(true),
     checkForUpdatesOnStartup: vi.fn().mockResolvedValue(undefined),
     downloadUpdate: vi.fn<Window['electronAPI']['downloadUpdate']>(),
     installUpdate: vi.fn<Window['electronAPI']['installUpdate']>(),
@@ -645,15 +648,49 @@ describe('CR-004 result lifecycle through the real App', () => {
     expect(screen.getByRole('button', { name: '显示安装文件' })).toBeEnabled();
   });
 
+  it('orders legal acknowledgement, the installed log and the newer signed offer without another check', async () => {
+    api.getLegalState.mockResolvedValueOnce({ acknowledged: false, languagePreference: 'system', systemLanguage: 'zh-Hans',
+      upgrade: { version: '2.3.0', markdown: '新版工作台' } });
+    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0', releaseNotes: '- 新增多语言' });
+    await mount();
+    expect(screen.queryByText('新版工作台')).toBeNull();
+    expect(api.checkForUpdatesOnStartup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('legal-acknowledgement'));
+    await act(async () => { fireEvent.click(screen.getByTestId('legal-continue')); });
+    expect(screen.getByText('新版工作台')).toBeInTheDocument();
+    expect(screen.queryByText('查看更新')).toBeNull();
+    fireEvent.click(screen.getByText('知道了'));
+    expect(api.acknowledgeUpgrade).toHaveBeenCalledOnce();
+    expect(screen.getByText('新增多语言')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('不再提示此版本'));
+    await act(async () => { fireEvent.click(screen.getByText('查看更新')); });
+    expect(api.ignoreStartupUpdate).not.toHaveBeenCalled();
+    expect(screen.getByText('下载更新')).toBeEnabled();
+    expect(api.checkForUpdatesOnStartup).toHaveBeenCalledOnce();
+    expect(api.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it.each([['稍后处理', false], ['关闭新版本提醒', true]] as const)('commits the final checkbox only on %s', async (action, ignore) => {
+    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0' });
+    await mount();
+    const checkbox = screen.getByLabelText('不再提示此版本');
+    fireEvent.click(checkbox);
+    expect(api.ignoreStartupUpdate).not.toHaveBeenCalled();
+    if (!ignore) fireEvent.click(checkbox);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })); });
+    expect(api.ignoreStartupUpdate).toHaveBeenCalledTimes(ignore ? 1 : 0);
+    expect(screen.queryByText('查看更新')).toBeNull();
+  });
+
   it('withdraws the startup notice when a manual check finds no safe target', async () => {
     api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
     api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: false, currentVersion: '2.2.0',
       latestVersion: '2.2.0', targetStatus: 'no-safe-target' });
     await mount();
-    await act(async () => { fireEvent.click(screen.getByText('查看更新 2.3.0')); });
+    await act(async () => { fireEvent.click(screen.getByText('查看更新')); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
     expect(screen.getByText('暂时没有适用于当前设备的安全更新。')).toBeInTheDocument();
-    expect(screen.queryByText('查看更新 2.3.0')).not.toBeInTheDocument();
+    expect(screen.queryByText('查看更新')).not.toBeInTheDocument();
   });
 
   it('reports active OCR and retains a newly completed result if installation is cancelled', async () => {

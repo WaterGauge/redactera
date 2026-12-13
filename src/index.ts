@@ -8,6 +8,7 @@ import { createPathValidator } from './main/pathValidator';
 import { createPythonProcessManager } from './main/pythonProcessManager';
 import { createFileSession, type FileSession } from './main/sessionFiles';
 import { createFileLifecycle, installFileShutdown } from './main/fileLifecycle';
+import { changelogEntries } from './data/changelog';
 import { createSettingsManager } from './main/settingsManager';
 import { registerPdfPreviewReader } from './main/pdfPreview';
 import { diagnosticErrorKind } from './main/diagnostics';
@@ -149,14 +150,17 @@ if (shouldBootstrapApp && distribution && profile) {
 
     let acknowledgedThisLaunch = false;
     const systemLanguage = systemLegalLanguage(app.getPreferredSystemLanguages());
+    const version = app.getVersion();
+    const installedEntry = changelogEntries.find(entry => entry.version === version);
     applicationIpc.handle('legal:state', () => {
       const state = settingsManager.readLegalStatus();
-      return { ...state, acknowledged: acknowledgedThisLaunch || state.acknowledged, systemLanguage };
+      const upgrade = installedEntry && settingsManager.shouldShowChangelog(version) ? installedEntry : undefined;
+      return { ...state, upgrade, acknowledged: acknowledgedThisLaunch || state.acknowledged, systemLanguage };
     });
     applicationIpc.handle('legal:acknowledge', (_event, preference: unknown) => {
       if (preference !== 'system' && !isLegalLanguage(preference)) throw new Error('Invalid language preference');
       acknowledgedThisLaunch = true;
-      return settingsManager.acknowledgeLegalDocuments(preference);
+      return settingsManager.acknowledgeLegalDocuments(preference, version);
     });
     applicationIpc.handle('legal:saveLanguage', (_event, preference: unknown) => {
       if (preference !== 'system' && !isLegalLanguage(preference)) throw new Error('Invalid language preference');

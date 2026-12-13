@@ -405,11 +405,12 @@ export function registerCoreHandlers({
 }
 
 export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencies): () => void {
-  const { ipcMain, app, shell, updateAuthority } = dependencies;
+  const { ipcMain, app, shell, updateAuthority, settingsManager } = dependencies;
 
   const currentVersion = app.getVersion();
   const trustedUpdates = updateAuthority === 'desktop' ? dependencies.trustedUpdates : undefined;
   let checkedOnStartup = false;
+  let offeredVersion: string | undefined;
   let trustedCheck: Promise<UpdateCheckResult> | undefined;
   let checkedInstaller: TrustedInstaller | undefined;
   let updateDownload: AbortController | undefined;
@@ -459,19 +460,27 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
   }
 
   ipcMain.handle('updates:checkOnStartup', async (event): Promise<UpdateCheckResult | undefined> => {
-    if (!trustedUpdates || checkedOnStartup || !updateOwner(event) || !dependencies.settingsManager.readLegalStatus().acknowledged) {
+    if (!trustedUpdates || checkedOnStartup || !updateOwner(event) || !settingsManager.readLegalStatus().acknowledged) {
       return;
     }
-    const preferences = dependencies.settingsManager.readPreferences();
+    const preferences = settingsManager.readPreferences();
     if (!preferences.automatic_update_checks || preferences.credential_storage_status === 'read-error') return;
     checkedOnStartup = true;
     try {
       const result = await checkTrusted(trustedUpdates);
-      if (result.updateAvailable) return result;
+      if (result.updateAvailable && !settingsManager.isUpdateIgnored(result.latestVersion)) {
+        offeredVersion = result.latestVersion;
+        return result;
+      }
     } catch {
       // Manual checks can show failures. Startup stays usable offline.
     }
   });
+
+  ipcMain.handle('updates:ignore', event => !!offeredVersion && updateOwner(event) &&
+    settingsManager.saveUpdateNotice('_ignored_update', offeredVersion));
+  ipcMain.handle('updates:seen', event => updateOwner(event) &&
+    settingsManager.saveUpdateNotice('_seen_changelog', currentVersion));
 
   ipcMain.handle('updates:check', async (): Promise<UpdateCheckResult> => {
     if (updateAuthority !== 'desktop') {

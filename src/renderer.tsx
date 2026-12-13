@@ -1,6 +1,8 @@
 import './index.css';
 import React, { useState, useRef, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
+import { UpgradeLog, UpdateNotice } from './components/UpdateNotice';
+import type { ChangelogEntry } from './types/updates';
 import { LegalStartup } from './components/LegalStartup';
 import pkg from '../package.json';
 import { SettingsModal } from './components/SettingsModal';
@@ -23,14 +25,14 @@ const OCR_MODE_LABELS: Record<string, string> = {
 
 const mac = navigator.platform.startsWith('Mac');
 
-function App({ initialStatus = '' }: { initialStatus?: string }) {
-  const [showUpdateNotice, setShowUpdateNotice] = useState(false);
+function App({ initialStatus = '', upgrade }: { initialStatus?: string; upgrade?: ChangelogEntry }) {
+  const [showLog, setShowLog] = useState(!!upgrade);
+  const [noticeError, setNoticeError] = useState('');
   const updates = useDesktopUpdates();
   const { offerStartupUpdate } = updates;
   useEffect(() => {
     void window.electronAPI.checkForUpdatesOnStartup().then(update => {
       if (!update) return;
-      setShowUpdateNotice(true);
       offerStartupUpdate(update);
     }, () => undefined);
   }, [offerStartupUpdate]);
@@ -107,12 +109,6 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
         <div className="file-title">{fileName && <><Icon name="file"/><strong title={fileName}>{fileName}</strong></>}</div>
         <div className="topbar-actions">
           <span className="ocr-badge">{ocrMode === 'local' && <Icon name="shield"/>}{OCR_MODE_LABELS[ocrMode]}</span>
-          {showUpdateNotice && updates.updateFeedback.release && <div className="validate-row" role="status">
-            <button type="button" className="btn-link-inline" onClick={() => openSettings('update')} disabled={inputsLocked}>
-              查看更新 {updates.updateFeedback.release.latestVersion}
-            </button>
-            <button type="button" className="btn-link-inline" onClick={() => setShowUpdateNotice(false)}>稍后</button>
-          </div>}
           <button className="settings-btn" onClick={() => openSettings('ocr')} disabled={inputsLocked}><Icon name="settings"/>设置</button>
           <div className="export-actions">
             <button ref={exportButtonRef} data-testid="open-export-button" className="btn-primary" disabled={!canRun}
@@ -126,6 +122,21 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
           </div>
         </div>
       </header>
+      {showLog && upgrade && <UpgradeLog entry={upgrade} onClose={() => {
+        setShowLog(false);
+        void window.electronAPI.acknowledgeUpgrade().catch(() => false).then(saved => {
+          if (!saved) setNoticeError('无法保存阅读记录，下次启动时可能再次显示更新日志。');
+        });
+      }}/>}
+      {!showLog && updates.updateFeedback.notice && updates.updateFeedback.release &&
+        <UpdateNotice release={updates.updateFeedback.release} busy={inputsLocked}
+          onView={() => { updates.dismissNotice(); openSettings('update'); }}
+          onDismiss={ignore => {
+            updates.dismissNotice();
+            if (ignore) void window.electronAPI.ignoreStartupUpdate().catch(() => false).then(saved => {
+              if (!saved) setNoticeError('无法保存设置，下次启动时可能再次提示此版本。');
+            });
+          }}/>}
       <div className="main">
         <aside className="sidebar" aria-label="文件与打码内容">
           <div className="sidebar-scroll">
@@ -205,6 +216,7 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
         </main>
       </div>
       <footer className="bottom">
+        {noticeError && <span role="alert">{noticeError}<button className="btn-inline" onClick={() => setNoticeError('')}>关闭</button></span>}
         <div data-testid="status-bar" className={`status-bar ${statusClass}`} role="status" aria-live="polite" aria-atomic="true">
           <span>{status || (currentResult ? '已生成结果' : fileName ? '已导入文档' : '就绪')}</span>
           {isProcessing && <div className="progress-track" role="progressbar" aria-label="处理进度" aria-valuemin={0}
@@ -237,4 +249,4 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
 
 applyTheme(readThemePreference());
 const root = createRoot(document.getElementById('root')!);
-root.render(<LegalStartup>{initialStatus => <App initialStatus={initialStatus} />}</LegalStartup>);
+root.render(<LegalStartup>{(initialStatus, upgrade) => <App initialStatus={initialStatus} upgrade={upgrade} />}</LegalStartup>);

@@ -30,7 +30,7 @@ const copy = {
   },
 };
 
-export function LegalStartup({ children }: { children: (startupStatus?: string) => React.ReactNode }) {
+export function LegalStartup({ children }: { children: (startupStatus?: string, upgrade?: LegalStartupState['upgrade']) => React.ReactNode }) {
   const [startup, setStartup] = useState<LegalStartupState>();
   const [startupStatus, setStartupStatus] = useState<string>();
   const [document, setDocument] = useState<LegalDocument | null>(null);
@@ -43,7 +43,7 @@ export function LegalStartup({ children }: { children: (startupStatus?: string) 
   }, []);
 
   if (!startup) return null;
-  if (startup.acknowledged) return children(startupStatus);
+  if (startup.acknowledged) return children(startupStatus, startup.upgrade);
   const preference = startup.languagePreference;
   const language = preference === 'system' ? startup.systemLanguage : preference;
   const text = copy[language];

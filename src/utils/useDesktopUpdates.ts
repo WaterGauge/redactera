@@ -27,13 +27,15 @@ export function useDesktopUpdates() {
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<{
-    message?: string; release?: UpdateCheckResult; manualDownload?: string; downloaded?: boolean;
+    notice?: boolean; message?: string; release?: UpdateCheckResult; manualDownload?: string; downloaded?: boolean;
   }>({});
 
   const offerStartupUpdate = useCallback((release: UpdateCheckResult) => {
-    setUpdateFeedback(current => current.release || current.message ? current : { release });
+    setUpdateFeedback(current => current.release || current.message ? current : { release, notice: true });
   }, []);
 
+
+  const dismissNotice = () => setUpdateFeedback(current => ({ ...current, notice: false }));
 
   const handleOpenReleases = async (download?: UpdateDownload) => {
     try {
@@ -105,6 +107,6 @@ export function useDesktopUpdates() {
 
   return {
     updateFeedback, checkingUpdates, downloadingUpdate, installingUpdate, sourceNames,
-    offerStartupUpdate, handleOpenReleases, handleCheckUpdates, handleDownloadUpdate, handleInstallUpdate,
+    offerStartupUpdate, dismissNotice, handleOpenReleases, handleCheckUpdates, handleDownloadUpdate, handleInstallUpdate,
   };
 }

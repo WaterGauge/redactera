@@ -26,6 +26,8 @@ declare global {
       getVersionInfo(): Promise<VersionInfo>;
       checkForUpdates(): Promise<UpdateCheckResult>;
       checkForUpdatesOnStartup(): Promise<UpdateCheckResult | undefined>;
+      ignoreStartupUpdate(): Promise<boolean>;
+      acknowledgeUpgrade(): Promise<boolean>;
       downloadUpdate(): Promise<UpdateDownloadResult>;
       cancelUpdateDownload(): Promise<void>;
       revealUpdateDownload(): Promise<void>;
@@ -136,6 +138,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   checkForUpdatesOnStartup(): Promise<UpdateCheckResult | undefined> {
     return ipcRenderer.invoke('updates:checkOnStartup');
   },
+
+  ignoreStartupUpdate: () => ipcRenderer.invoke('updates:ignore'),
+  acknowledgeUpgrade: () => ipcRenderer.invoke('updates:seen'),
 
   downloadUpdate(): Promise<UpdateDownloadResult> {
     return ipcRenderer.invoke('updates:download');

@@ -348,3 +348,16 @@ button:active:not(:disabled) { transform: translateY(1px); }
   button[aria-pressed=true], .settings-nav button[aria-current] { outline: 2px solid Highlight; }
   .pdf-page-frame { forced-color-adjust: none; }
 }
+
+.app:has(> .startup-notice) { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.startup-notice {
+  margin: 8px 12px; padding: 10px 14px; flex-direction: row; align-items: center; flex-wrap: wrap;
+  border: 1px solid var(--border);
+}
+.startup-notice > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.startup-notice p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.startup-notice label { display: flex; align-items: center; gap: 4px; }
+.app .upgrade-log {
+  inset: 0; margin: auto; width: min(580px, calc(100vw - 32px)); height: fit-content;
+  max-height: calc(100dvh - 64px); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
