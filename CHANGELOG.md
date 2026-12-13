@@ -4,33 +4,33 @@
 
 ### 简体中文
 
-全新工作台登场！点一下关键词，直达打码位置，长文档也能逐处核对。
+复核长文档时，点击关键词即可跳转到对应的打码位置，无需逐页翻找。
 
-#### 打码前后，随时对照
+#### 在新工作台中核对打码结果
 
-- 在“原件”和“打码结果”之间切换，看看哪些文字被遮住了。输入关键词时，原件会留在当前页。
-- 同一个名字出现了几十次？点击结果里的名字，用上一处、下一处逐个检查，也可以输入序号直接跳转。
-- 原件已有的遮盖会单独列出，方便你在导出前确认哪些内容会被移除。
+- 在“原件”和“打码结果”之间切换，对照检查遮盖范围。编辑关键词时，原件保持在当前页。
+- 同一关键词有多处匹配时，可逐处查看，也可输入序号直接跳转。
+- 原件已有的遮盖与本次打码结果分开列出，便于在导出前确认将被移除的内容。
 
-#### 更新提醒由你掌握
+#### 选择何时查看更新
 
-- 有新版本时，工作台顶部会显示亮点。你可以继续处理文档，稍后再看，也可以选择不再提示这个版本。
-- 升级后首次打开页隐，即可阅读这个版本的完整更新日志。
+- 新版本的主要变化会显示在工作台顶部，不打断当前操作。可稍后查看，也可关闭该版本的后续提醒。
+- 升级后首次打开页隐时，自动显示本次更新的完整日志。
 
 ### English
 
-Meet the new workspace! Click a keyword to jump straight to its redactions and review even long documents one match at a time.
+Click a keyword to jump to its redactions in a long document without searching page by page.
 
-#### Compare the original and the result
+#### Review redactions in the new workspace
 
-- Switch between the original and the redacted PDF to see what changed. The original stays on the current page while you type.
-- Does the same name appear dozens of times? Click it in the results to step through each match or jump to a specific match by number.
-- Redactions already marked in the original appear separately so you can review what will be removed on export.
+- Switch between the original and the redacted PDF to check the areas covered. The original stays on the current page while you edit keywords.
+- When a keyword has multiple matches, step through them or enter a match number to jump directly to it.
+- Review redactions already marked in the original separately from the new matches to confirm what will be removed on export.
 
-#### Updates on your terms
+#### Choose when to review updates
 
-- See what's new at the top of the workspace. Keep working, check back later or skip reminders for this version.
-- Read the full release notes the first time you open Redactera after an upgrade.
+- A notice at the top of the workspace highlights key changes without interrupting your work. Review the update later or turn off reminders for that version.
+- The full release notes appear the first time you open Redactera after an upgrade.
 
 ## [2.2.0] - 2026-12-13
 
