@@ -25,14 +25,22 @@ it('keeps every mask reachable by keyword without rendering or confirming a hund
 });
 it('counts actual merged masks once and separates existing redactions from keyword results', () => {
   const geometry = { page: 1, polygon: [[.1, .1], [.2, .1], [.2, .2], [.1, .2]] as Array<readonly [number, number]> };
-  const report: ReviewReport = { version: 1, pageCount: 1, regions: [
+  const report: ReviewReport = { version: 1, pageCount: 2, regions: [
     { ...geometry, id: 'new', origin: 'keyword', keywords: ['张三', '张', '张三'] },
     { ...geometry, id: 'existing', origin: 'existing', keywords: [] },
+    { ...geometry, id: 'second', page: 2, origin: 'existing', keywords: [] },
   ] };
-  render(<ReviewRegions report={report} keywords={['张三', '张']} disabled={false} onLocate={vi.fn()} />);
+  const props = { report, keywords: ['张三', '张'], disabled: false, onLocate: vi.fn() };
+  const view = render(<ReviewRegions {...props} />);
   expect(screen.getByRole('heading')).toHaveTextContent('已打码 1 处');
-  expect(screen.getByText('原件已有 1 处遮盖')).toBeInTheDocument();
+  expect(screen.getByText('原件已有 2 处遮盖')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '查看“张三”的遮盖位置' })).toHaveTextContent('1 处');
+  fireEvent.click(screen.getByRole('button', { name: '查看“张三”的遮盖位置' }));
+  fireEvent.click(screen.getByRole('button', { name: '查看原件已有的遮盖位置' }));
+  expect(props.onLocate).toHaveBeenLastCalledWith(1, 'existing');
+  view.rerender(<ReviewRegions {...props} selected="existing" />);
+  fireEvent.click(screen.getByRole('button', { name: '下一处遮盖' }));
+  expect(props.onLocate).toHaveBeenLastCalledWith(2, 'second');
 });
 
 it('distinguishes the selected keyword method even when two keywords share one mask', () => {
