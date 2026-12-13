@@ -1,3 +1,5 @@
+import { createFileSession } from '../../main/sessionFiles';
+import { createFileLifecycle } from '../../main/fileLifecycle';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -14,8 +16,8 @@ function harness() {
   // Match Main's asynchronous realpath, including Windows short names and macOS aliases.
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(process.env.CR006_TEST_TMPDIR ?? os.tmpdir(), 'cr006-')));
   roots.push(root);
-  const temp = path.join(root, 'temp');
-  fs.mkdirSync(temp);
+  const session = createFileSession({ baseDirectory: path.join(root, 'private') });
+  const temp = session.directory;
   const source = path.join(root, 'selected.pdf'), secret = path.join(root, 'unselected.pdf');
   const output = path.join(temp, 'result.pdf'), zip = path.join(temp, 'pages.zip');
   [source, secret, output, zip].forEach(file => fs.writeFileSync(file, 'synthetic:' + path.basename(file)));
@@ -32,7 +34,7 @@ function harness() {
   const log = vi.fn();
   registerCoreHandlers({
     ipcMain: { handle: (channel: string, listener: Handler) => { handlers.set(channel, listener); } },
-    app: { getPath: () => temp },
+    session, trackWrite: createFileLifecycle().trackWrite,
     dialog: { showOpenDialog: vi.fn(), showSaveDialog },
     mainWindowProvider: () => ({ isDestroyed: () => false }),
     pathValidator: validator,
@@ -239,26 +241,27 @@ describe('processing authorization through real Main handlers and filesystem', (
   it('grants only the designated output of a successful processing response', async () => {
     const h = harness();
     h.send.mockResolvedValueOnce({ output_path: h.output, review: { version: 1, pageCount: 1, regions: [] }, nested: { otherPath: h.secret } } as never);
-    await h.call('pdf:process', h.request());
-    expect(h.validator.isResolvedPathAllowed(h.output)).toBe(true);
+    const result = await h.call('pdf:process', h.request()) as { output_path: string };
+    expect(h.validator.isResolvedPathAllowed(result.output_path)).toBe(true);
+    expect(h.validator.isResolvedPathAllowed(h.output)).toBe(false);
     expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
   });
 
   it.each(['desensitize', 'export'])('keeps authorized %s processing and exact result access working', async action => {
     const h = harness();
-    await h.call('pdf:process', h.request(action));
+    const result = await h.call('pdf:process', h.request(action)) as Record<string, string>;
     expect(h.send).toHaveBeenCalledTimes(1);
-    const file = action === 'desensitize' ? h.output : h.zip;
+    const file = action === 'desensitize' ? result.output_path : result.zip_path;
     expect(h.validator.isResolvedPathAllowed(file)).toBe(true);
     expect(h.validator.isResolvedPathAllowed(h.secret)).toBe(false);
   });
 
   it('keeps Main copying byte-identical generated output and awaits physical completion', async () => {
     const h = harness(), destination = path.join(h.root, 'chosen.pdf');
-    await h.call('pdf:process', h.request());
+    const result = await h.call('pdf:process', h.request()) as { output_path: string };
     h.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: destination });
     await h.call('dialog:saveFile', {});
-    await expect(h.call('file:copy', h.output, destination)).resolves.toEqual({ success: true });
+    await expect(h.call('file:copy', result.output_path, destination)).resolves.toEqual({ success: true });
     expect(fs.readFileSync(destination)).toEqual(fs.readFileSync(h.output));
   });
 });

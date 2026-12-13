@@ -36,9 +36,8 @@ function createHarness() {
   const sender = { mainFrame: {} };
   const dependencies = {
     ipcMain,
-    app: {
-      getPath: vi.fn((name: string): string => (name === 'temp' ? '/tmp' : '/other')),
-    },
+    session: { directory: '/tmp', isManagedPath: () => false },
+    trackWrite: (write: () => Promise<unknown>) => write(),
     dialog: {
       showOpenDialog: vi.fn().mockResolvedValue({ canceled: true, filePaths: [] }),
       showSaveDialog: vi.fn().mockResolvedValue({ canceled: true, filePath: undefined }),
@@ -69,6 +68,7 @@ function createHarness() {
     fsImpl: {
       existsSync: vi.fn(() => true),
       promises: {
+        mkdtemp: vi.fn().mockResolvedValue('/tmp/result-one'),
         realpath: vi.fn(async (file: string) => file),
         lstat: vi.fn(async () => ({ isFile: (): boolean => true })),
         copyFile: vi.fn().mockResolvedValue(undefined),
@@ -135,9 +135,9 @@ describe('registerCoreHandlers', () => {
     dependencies.pythonProcessManager.send.mockResolvedValueOnce({ review: { version: 1, pageCount: 1, regions: [] }, output_path: '/tmp/report.pdf' });
 
     const processResult = await handlers.get('pdf:process')?.({}, { operationId: 'ui-1', action: 'desensitize', payload: { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'] } });
-    expect(processResult).toEqual({ review: { version: 1, pageCount: 1, regions: [] }, output_path: '/tmp/report.pdf' });
+    expect(processResult).toEqual({ review: { version: 1, pageCount: 1, regions: [] }, output_path: path.join('/tmp/result-one', '0.pdf') });
     expect(dependencies.pythonProcessManager.send).toHaveBeenCalledWith('desensitize', { file_path: '/tmp/allowed.pdf', keywords: ['TARGET'], settings: expect.objectContaining({ ocr_mode: 'local' }) }, expect.any(Object));
-    expect(dependencies.pathValidator.addAllowedPath).toHaveBeenCalledWith('/tmp/report.pdf');
+    expect(dependencies.pathValidator.addAllowedPath).toHaveBeenCalledWith(path.join('/tmp/result-one', '0.pdf'));
   });
 
   it('reads/saves settings and toggles developer mode', async () => {
@@ -252,14 +252,15 @@ describe('registerCoreHandlers', () => {
       const selected = path.join(directory, 'selected.pdf');
       fs.writeFileSync(selected, bytes);
       dependencies.pathValidator.addAllowedPath(selected);
-      dependencies.app.getPath.mockReturnValue(directory);
+      dependencies.session.directory = directory;
+      dependencies.fsImpl.promises.mkdtemp.mockImplementation((prefix: string) => fs.promises.mkdtemp(prefix));
       dependencies.pythonProcessManager.send.mockResolvedValueOnce({ review: { version: 1, pageCount: 1, regions: [] }, output_path: processed });
       const processPDF = handlers.get('pdf:process'), save = handlers.get('dialog:saveFile'), copy = handlers.get('file:copy');
       if (!processPDF || !save || !copy) throw new Error('Export handlers were not registered');
-      await processPDF({}, { operationId: 'ui-1', action: 'desensitize', payload: { file_path: selected, keywords: ['TARGET'] } });
+      const result = await processPDF({}, { operationId: 'ui-1', action: 'desensitize', payload: { file_path: selected, keywords: ['TARGET'] } }) as { output_path: string };
       dependencies.dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: exported });
       expect(await save({}, {})).toBe(exported);
-      await expect(copy({}, processed, exported)).resolves.toEqual({ success: true });
+      await expect(copy({}, result.output_path, exported)).resolves.toEqual({ success: true });
       expect(fs.readFileSync(exported)).toEqual(bytes);
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
@@ -272,7 +273,7 @@ describe('registerIpcHandlers default update service', () => {
     const sender = { mainFrame: { url: new URL(pageUrl).href }, isDestroyed: () => false };
     const openExternal = vi.fn().mockResolvedValue(undefined);
     registerIpcHandlers({ ...dependencies, pageUrl, mainWindowProvider: () => ({ webContents: sender, isDestroyed: () => false }),
-      app: { ...dependencies.app, getVersion: () => '2.1.1' }, updateAuthority: 'desktop',
+      app: { getVersion: () => '2.1.1' }, updateAuthority: 'desktop',
       shell: { openExternal } } as any);
     const open = handlers.get('documents:openLink');
     const owner = { sender, senderFrame: sender.mainFrame };

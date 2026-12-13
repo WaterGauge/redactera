@@ -1,3 +1,5 @@
+import { createFileSession } from '../../main/sessionFiles';
+import { createFileLifecycle } from '../../main/fileLifecycle';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -11,6 +13,7 @@ afterEach(() => { vi.restoreAllMocks(); roots.splice(0).forEach(root => fs.rmSyn
 function harness() {
   const root=fs.mkdtempSync(path.join(process.env.CR007_TEST_TMPDIR ?? os.tmpdir(), 'cr007-'));
   roots.push(root);
+  const session = createFileSession({ baseDirectory: path.join(root, 'private') });
   const source=path.join(root,'source.pdf'), directory=path.join(root,'exports');
   fs.writeFileSync(source,'new processed bytes'); fs.mkdirSync(directory);
   const chosen=path.join(directory,'chosen.pdf'), other=path.join(directory,'other.txt');
@@ -24,7 +27,7 @@ function harness() {
   const fsImpl={...fs,promises:{...fs.promises,open,rm:cleanup}};
   registerCoreHandlers({
     ipcMain:{handle:(channel:string,handler:Handler)=>{handlers.set(channel,handler);}},
-    app:{getPath:()=>root},dialog:{showSaveDialog},mainWindowProvider:()=>({isDestroyed:()=>false}),
+    session, trackWrite: createFileLifecycle().trackWrite,dialog:{showSaveDialog},mainWindowProvider:()=>({isDestroyed:()=>false}),
     pathValidator:validator,fsImpl,logger,
   } as unknown as Parameters<typeof registerCoreHandlers>[0]);
   const call=async(channel:string,...args:unknown[])=>handlers.get(channel)?.({},...args);

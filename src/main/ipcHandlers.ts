@@ -31,17 +31,15 @@ interface LoggerLike {
 
 interface CoreIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>;
-  app: Pick<App, 'getPath'>;
   dialog: Pick<Dialog, 'showOpenDialog' | 'showSaveDialog' | 'showMessageBox'>;
   mainWindowProvider: () => BrowserWindow | null;
   pathValidator: PathValidator;
   settingsManager: SettingsManager;
   pythonProcessManager: PythonProcessManager;
   logger: LoggerLike;
-  session?: FileSession;
-  temporaryRoot?: () => string;
+  session: FileSession;
   pageUrl?: string;
-  trackWrite?: <T>(write: () => Promise<T>) => Promise<T>;
+  trackWrite: <T>(write: () => Promise<T>) => Promise<T>;
   exportFileImpl?: (sourcePath: string, target: WriteTarget) => Promise<void | FileExportResult>;
   revealFile?: (filePath: string) => void;
   fsImpl?: Pick<typeof fs, 'readFileSync' | 'promises' | 'existsSync'>;
@@ -144,7 +142,6 @@ function validateProcessingRequest(request: unknown, validator: PathValidator): 
 
 export function registerCoreHandlers({
   ipcMain,
-  app,
   dialog,
   mainWindowProvider,
   pathValidator,
@@ -153,8 +150,7 @@ export function registerCoreHandlers({
   logger,
   fsImpl = fs,
   session,
-  temporaryRoot = () => session?.directory ?? app.getPath('temp'),
-  trackWrite = write => write(),
+  trackWrite,
   exportFileImpl = (source, target) => writeExportFile(source, target, fsImpl, session),
   revealFile,
   pageUrl,
@@ -163,7 +159,7 @@ export function registerCoreHandlers({
   let copying = false;
   let lastExport: { sender: WebContents; filePath: string } | null = null;
   const requirePersistentLogFolder = (folder: unknown): void => {
-    if (session && typeof folder === 'string' && folder.trim() &&
+    if (typeof folder === 'string' && folder.trim() &&
         session.isManagedPath(path.join(folder, 'application-log.txt'))) {
       throw new Error('Please choose a log folder outside application temporary storage');
     }
@@ -206,7 +202,7 @@ export function registerCoreHandlers({
     const selectedPath = pathValidator.resolveUserPath(result.filePath);
     if (!selectedPath) throw new Error('Invalid save destination');
     const target = await captureWriteTarget(selectedPath, fsImpl);
-    if (session?.isManagedPath(selectedPath)) throw new Error('Please save outside application temporary storage');
+    if (session.isManagedPath(selectedPath)) throw new Error('Please save outside application temporary storage');
     if (sequence !== saveSequence) return null;
     pathValidator.setWriteTarget(target);
     return selectedPath;
@@ -262,25 +258,21 @@ export function registerCoreHandlers({
       if (typeof output !== 'string' || !path.isAbsolute(output) || output.includes('\0')) {
         throw new Error('Invalid generated path');
       }
-      const tempRoot = await fsImpl.promises.realpath(temporaryRoot());
+      const tempRoot = await fsImpl.promises.realpath(session.directory);
       const verified = await fsImpl.promises.realpath(output);
       const info = await fsImpl.promises.lstat(output);
       if (!info.isFile() || !pathValidator.isPathInsideDirectory(verified, tempRoot)) {
         throw new Error('Access denied: invalid generated file');
       }
       if (work.cancelled) throw new Error('Request cancelled');
-      let retained = verified;
-      if (session) {
-        // Python cleans its generation on EOF. Completed results must outlive
-        // cancellation of a later task that uses them as input.
-        retained = await trackWrite(async () => {
-          const directory = await fsImpl.promises.mkdtemp(path.join(tempRoot, 'result-'));
-          retainedDirectory = directory;
-          const target = path.join(directory, field === 'output_path' ? '0.pdf' : '0.zip');
-          await fsImpl.promises.copyFile(verified, target, fs.constants.COPYFILE_EXCL);
-          return target;
-        });
-      }
+      // Keep completed results outside the worker generation that cancellation removes.
+      const retained = await trackWrite(async () => {
+        const directory = await fsImpl.promises.mkdtemp(path.join(tempRoot, 'result-'));
+        retainedDirectory = directory;
+        const target = path.join(directory, field === 'output_path' ? '0.pdf' : '0.zip');
+        await fsImpl.promises.copyFile(verified, target, fs.constants.COPYFILE_EXCL);
+        return target;
+      });
       if (work.cancelled) throw new Error('Request cancelled');
       pathValidator.addAllowedPath(retained);
       published = true;
@@ -400,7 +392,7 @@ export function registerCoreHandlers({
     return { success: true };
   });
 
-  const importDropped = createDroppedPdfImporter({ temporaryRoot, pathValidator, fsImpl });
+  const importDropped = createDroppedPdfImporter({ temporaryRoot: () => session.directory, pathValidator, fsImpl });
   ipcMain.handle('file:saveDragged', async (event, payload: unknown) => {
     const isOwner = () => Boolean(owningPage(event, mainWindowProvider(), pageUrl));
     if (!isOwner()) return null;

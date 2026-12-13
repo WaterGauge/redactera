@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { createFileSession } from '../../main/sessionFiles';
+import { createFileLifecycle } from '../../main/fileLifecycle';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +16,7 @@ afterEach(() => roots.splice(0).forEach(root => fs.rmSync(root, { recursive: tru
 function harness() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bounded-pdf-import-'));
   roots.push(root);
+  const session = createFileSession({ baseDirectory: path.join(root, 'private') });
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const validators = createPathValidator();
   vi.spyOn(validators, 'addAllowedPath');
@@ -22,7 +25,7 @@ function harness() {
   const event = { sender, senderFrame: frame };
   registerCoreHandlers({
     ipcMain: { handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler) },
-    app: { getPath: () => root }, temporaryRoot: () => root,
+    session, trackWrite: createFileLifecycle().trackWrite,
     pageUrl: frame.url,
     mainWindowProvider: () => ({ isDestroyed: () => false, webContents: sender }),
     pathValidator: validators,

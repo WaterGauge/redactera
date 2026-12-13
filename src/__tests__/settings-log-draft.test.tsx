@@ -16,7 +16,7 @@ async function mount() {
   const picker = vi.fn().mockResolvedValue({ canceled: false, filePaths: ['/logs/new'] });
   registerCoreHandlers({
     ipcMain: { handle: (key: string, handler: Handler) => { handlers.set(key, handler); } },
-    app: { getPath: () => '/temp' }, dialog: { showOpenDialog: picker },
+    session: { isManagedPath: () => false }, dialog: { showOpenDialog: picker },
     pathValidator: createPathValidator(), settingsManager: { readSettings: () => ({ ...persisted }), readPreferences: () => ({ ...persisted }),
       writeSettings, writePreferences: writeSettings },
     logger,

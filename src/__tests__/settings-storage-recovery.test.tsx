@@ -1,4 +1,6 @@
 import React from 'react';
+import { createFileSession } from '../main/sessionFiles';
+import { createFileLifecycle } from '../main/fileLifecycle';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -17,6 +19,7 @@ afterEach(() => { cleanup(); roots.splice(0).forEach(root => fs.rmSync(root, { r
 function harness(initial?: unknown, available = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cr023-settings-'));
   roots.push(root);
+  const session = createFileSession({ baseDirectory: path.join(root, 'private') });
   const file = path.join(root, 'settings.json');
   if (initial !== undefined) fs.writeFileSync(file, JSON.stringify(initial));
   const state = { available, decryptError: false };
@@ -32,7 +35,7 @@ function harness(initial?: unknown, available = true) {
   const pathValidator = createPathValidator();
   const send = vi.fn();
   registerCoreHandlers({ ipcMain: { handle: (key: string, handler: (...args: unknown[]) => unknown) => { handlers.set(key, handler); } },
-    app: { getPath: () => root, getVersion: () => '1.2.1-beta.3' }, dialog: { showMessageBox },
+    session, trackWrite: createFileLifecycle().trackWrite, dialog: { showMessageBox },
     mainWindowProvider: () => ({ isDestroyed: () => false, webContents: sender }),
     pathValidator, settingsManager: manager, logger, pythonProcessManager: { send },
   } as unknown as Parameters<typeof registerCoreHandlers>[0]);
@@ -46,7 +49,7 @@ function harness(initial?: unknown, available = true) {
   const mount = async () => { await act(async () => { render(<SettingsModal onClose={onClose} />); }); };
   const click = async (name: string) => { await act(async () => { fireEvent.click(screen.getByRole('button', { name })); }); };
   const stored = () => fs.readFileSync(file, 'utf8');
-  return { root, file, state, manager, api, logger, call, onClose, mount, click, stored, pathValidator, send, showMessageBox };
+  return { root, session, file, state, manager, api, logger, call, onClose, mount, click, stored, pathValidator, send, showMessageBox };
 }
 
 function diskCredentials() {
@@ -104,7 +107,7 @@ it('keeps the dialog and logger unchanged after unavailable encryption, then ret
   expect(h.stored()).not.toContain(SECRET);
   expect(JSON.parse(h.stored()).redaction_scope).toBe('paragraph');
   expect(h.logger.initialize).toHaveBeenCalledOnce(); expect(h.onClose).toHaveBeenCalledOnce();
-  expect(fs.readdirSync(h.root)).toEqual(['settings.json']);
+  expect(fs.readdirSync(h.root)).toEqual(['private', 'settings.json']);
 });
 
 it('saves ordinary settings with locked credentials and retains the stored ciphertext', async () => {
@@ -166,7 +169,7 @@ it('binds document processing to the native approval for the saved recipient', a
   const h = harness({ ...diskCredentials(), paddle_api_url: first });
   const original = h.stored();
   const input = path.join(h.root, 'document.pdf');
-  const output = path.join(h.root, 'result.pdf');
+  const output = path.join(h.session.directory, 'result.pdf');
   fs.writeFileSync(output, 'synthetic result');
   h.pathValidator.addAllowedPath(input);
   h.send.mockResolvedValue({ review: { version: 1, pageCount: 1, regions: [] }, output_path: output });
