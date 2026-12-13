@@ -39,7 +39,7 @@ describe('SettingsModal', () => {
   it.each([0, 0.2, 0.731, 1])('preserves historical fuzzy threshold %s when other settings change', async threshold => {
     mockElectronAPI.getSettings.mockResolvedValueOnce({ ...DEFAULT_SETTINGS,
       fuzzy_match_enabled: true, fuzzy_match_threshold: threshold });
-    render(<SettingsModal onClose={vi.fn()} />);
+    render(<SettingsModal initialPage="rules" onClose={vi.fn()} />);
     const slider = await screen.findByLabelText('最低相似度');
     expect(Number((slider as HTMLInputElement).value)).toBe(threshold);
     fireEvent.change(screen.getByLabelText('遮盖范围'), { target: { value: '3' } });
@@ -52,7 +52,7 @@ describe('SettingsModal', () => {
   it('returns to the normal threshold steps only on deliberate adjustment', async () => {
     mockElectronAPI.getSettings.mockResolvedValueOnce({ ...DEFAULT_SETTINGS,
       fuzzy_match_enabled: true, fuzzy_match_threshold: 0.2 });
-    render(<SettingsModal onClose={vi.fn()} />);
+    render(<SettingsModal initialPage="rules" onClose={vi.fn()} />);
     const slider = await screen.findByLabelText('最低相似度');
     expect(screen.getByText(/已保留历史相似度/)).toBeInTheDocument();
     fireEvent.change(slider, { target: { value: '0.83' } });
@@ -84,23 +84,23 @@ describe('SettingsModal', () => {
     render(<SettingsModal onClose={vi.fn()} />);
     await screen.findByText('在本机识别，不上传文档');
     await vi.waitFor(() => expect(mockElectronAPI.getSettings).toHaveBeenCalled());
-    const options = screen.getAllByRole('radio');
-    expect(options[0]).toBeChecked();
+    const provider = screen.getByLabelText('识别方式');
+    expect(provider).toHaveValue('local');
     expect(screen.queryByText('云端识别发生在打码前。数据如何使用、保存和删除，由服务方决定。')).not.toBeInTheDocument();
 
-    fireEvent.click(options[1]);
-    expect(screen.getByRole('radiogroup', { name: '文字识别' })).toHaveAccessibleDescription(
-      '云端识别发生在打码前。数据如何使用、保存和删除，由服务方决定。'
+    fireEvent.change(provider, { target: { value: 'paddle' } });
+    expect(provider).toHaveAccessibleDescription(
+      '将含打码前原文的 PDF 副本上传至配置的服务 云端识别发生在打码前。数据如何使用、保存和删除，由服务方决定。'
     );
     expect(screen.getByText('将含打码前原文的 PDF 副本上传至配置的服务')).toBeInTheDocument();
     expect(screen.getByLabelText('服务地址（HTTPS）')).toBeInTheDocument();
 
-    fireEvent.click(options[2]);
+    fireEvent.change(provider, { target: { value: 'baidu' } });
     expect(screen.getByText('将打码前的页面图像上传至百度 OCR')).toBeInTheDocument();
     expect(mockElectronAPI.validateBaidu).not.toHaveBeenCalled();
 
-    fireEvent.click(options[0]);
-    expect(screen.getByRole('radiogroup', { name: '文字识别' })).not.toHaveAttribute('aria-describedby');
+    fireEvent.change(provider, { target: { value: 'local' } });
+    expect(provider).toHaveAccessibleDescription('在本机识别，不上传文档');
     expect(screen.queryByText('云端识别发生在打码前。数据如何使用、保存和删除，由服务方决定。')).not.toBeInTheDocument();
   });
 
@@ -108,7 +108,7 @@ describe('SettingsModal', () => {
     const mockOnClose = vi.fn();
     render(<SettingsModal onClose={mockOnClose} />);
 
-    expect(await screen.findByText('更新与版本')).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('更新'));
     expect(screen.getByText('当前版本')).toBeInTheDocument();
     expect(mockElectronAPI.getVersionInfo).toHaveBeenCalled();
     expect(screen.getByText(/^v1\.0\.0/).closest('details')).not.toHaveAttribute('open');
@@ -118,7 +118,7 @@ describe('SettingsModal', () => {
 
   it('应该允许调整遮盖范围并在保存时提交', async () => {
     const mockOnClose = vi.fn();
-    render(<SettingsModal onClose={mockOnClose} />);
+    render(<SettingsModal initialPage="rules" onClose={mockOnClose} />);
 
     const slider = await screen.findByLabelText('遮盖范围');
     fireEvent.change(slider, { target: { value: '3' } });
@@ -146,7 +146,7 @@ describe('SettingsModal', () => {
     const mockOnClose = vi.fn();
     render(<SettingsModal onClose={mockOnClose} />);
 
-    await screen.findByText('更新与版本');
+    fireEvent.click(await screen.findByText('更新'));
     await act(async () => {
       fireEvent.click(screen.getByText('检查更新'));
     });
@@ -169,7 +169,7 @@ describe('SettingsModal', () => {
     const mockOnClose = vi.fn();
     render(<SettingsModal onClose={mockOnClose} />);
 
-    await screen.findByText('更新与版本');
+    fireEvent.click(await screen.findByText('更新'));
     await act(async () => {
       fireEvent.click(screen.getByText('检查更新'));
     });
@@ -211,6 +211,11 @@ describe('SettingsModal', () => {
 
     await screen.findByText('设置');
     const saveButton = screen.getByText('保存');
+    expect(saveButton).toBeDisabled();
+    fireEvent.click(screen.getByText('通用与外观'));
+    fireEvent.change(screen.getByLabelText('主题'), { target: { value: 'dark' } });
+    fireEvent.click(screen.getByText('关于与法律'));
+    expect(saveButton).toBeEnabled();
     await act(async () => { fireEvent.click(saveButton); });
 
     await vi.waitFor(() => {

@@ -30,7 +30,7 @@ async function mount() {
   };
   Object.defineProperty(window, 'electronAPI', { configurable: true, writable: true, value: api });
   const onClose = vi.fn();
-  await act(async () => { render(<SettingsModal onClose={onClose} />); });
+  await act(async () => { render(<SettingsModal initialPage="advanced" onClose={onClose} />); });
   const choose = async () => { await act(async () => { fireEvent.click(screen.getByText('选择文件夹')); }); };
   const save = async () => { await act(async () => { fireEvent.click(screen.getByText('保存')); }); };
   return { get persisted() { return persisted; }, writeSettings, logger, picker, onClose, choose, save };

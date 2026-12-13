@@ -422,10 +422,12 @@ describe('approved direct-export and optional-preview workflow', () => {
   it('applies motion only on settings save and reuses the same processing result', async () => {
     await processed();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('通用与外观'));
     fireEvent.change(screen.getByLabelText('动态效果'), { target: { value: 'off' } });
     await act(async () => { fireEvent.click(screen.getByText('取消')); });
     expect(document.querySelector('.app')).toHaveAttribute('data-motion', 'system');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('通用与外观'));
     fireEvent.change(screen.getByLabelText('动态效果'), { target: { value: 'off' } });
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
     expect(document.querySelector('.app')).toHaveAttribute('data-motion', 'off');
@@ -455,6 +457,7 @@ async function changeInput(kind: string) {
   if (kind === 'file') await select('/fixtures/B.pdf');
   if (kind === 'settings') {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('匹配与打码'));
     fireEvent.change(screen.getByLabelText('遮盖范围'), { target: { value: '3' } });
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
   }
@@ -550,6 +553,7 @@ describe('workbench keyboard semantics and visible input identity', () => {
     const saved = deferred<{ success: boolean }>(); api.saveSettings.mockReturnValueOnce(saved.promise);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
     const dialog = screen.getByRole('dialog', { name: '设置' });
+    fireEvent.change(screen.getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })); });
     fireEvent(dialog, new Event('cancel', { cancelable: true }));
     expect(dialog).toBeInTheDocument();
@@ -593,6 +597,7 @@ describe('CR-004 result lifecycle through the real App', () => {
   it('invalidates after saving changed settings through the real SettingsModal', async () => {
     await processed();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('匹配与打码'));
     fireEvent.change(screen.getByLabelText('遮盖范围'), { target: { value: '3' } });
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
     noResult(); expect(preview()).toBe('/fixtures/A.pdf');
@@ -615,6 +620,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     api.downloadUpdate.mockReturnValueOnce(updateDownload.promise);
     fireEvent.click(screen.getByTestId(button));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('更新'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '关闭设置' })); });
@@ -622,6 +628,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     expect(preview()).toBe('/generated/A-redacted.pdf');
     expect(api.saveFile).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('更新'));
     expect(screen.getByRole('button', { name: '取消下载' })).toBeEnabled();
     await act(async () => { updateDownload.resolve('downloaded'); });
     expect(screen.getByText('更新已下载并通过校验。')).toBeInTheDocument();
@@ -649,7 +656,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     api.downloadUpdate.mockResolvedValueOnce('downloaded');
     api.installUpdate.mockReturnValueOnce(install.promise);
     fireEvent.click(start());
-    for (const name of ['设置', '检查更新', '下载更新', '安装更新']) {
+    for (const name of ['设置', '更新', '检查更新', '下载更新', '安装更新']) {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
     }
     expect(api.installUpdate).toHaveBeenCalledWith({ active: true, unsaved: false });
@@ -665,6 +672,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     api.downloadUpdate.mockResolvedValueOnce('downloaded');
     api.installUpdate.mockResolvedValueOnce('cancelled');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('更新'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '安装更新' })); });
@@ -829,6 +837,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     await processed();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
     const saved = deferred<{ success: boolean }>(); api.saveSettings.mockReturnValueOnce(saved.promise);
+    fireEvent.change(screen.getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
     fireEvent.click(screen.getByText('保存')); fireEvent.click(screen.getByText('取消'));
     expect(screen.getByText('取消')).toBeDisabled();
     fireEvent.click(screen.getByTestId('open-export-button'));
@@ -893,6 +902,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     await processed();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
     api.saveSettings.mockRejectedValueOnce(new Error('save failed'));
+    fireEvent.change(screen.getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
     expect(screen.getByRole('alert')).toHaveTextContent('设置保存失败');
     expect(screen.getByText('取消')).toBeEnabled();

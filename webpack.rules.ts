@@ -1,7 +1,7 @@
 import type { ModuleOptions } from 'webpack';
 
 export const rules: Required<ModuleOptions>['rules'] = [
-  { test: /\.md$/, type: 'asset/source' },
+  { test: /(?:\.md|[\\/]LICENSE)$/, type: 'asset/source' },
   {
     test: /\.tsx?$/,
     exclude: /(node_modules|\.webpack)/,

@@ -115,6 +115,7 @@ describe('Complete PDF Desensitization Workflow', () => {
       return dialog && { name: getComputedStyle(dialog).animationName, duration: getComputedStyle(dialog).animationDuration, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches };
     });
     expect(motion).toEqual(motion?.reduced ? { name: 'none', duration: '0s', reduced: true } : { name: 'panel-enter', duration: '0.24s', reduced: false });
+    await $('button=通用与外观').click();
     await $('#ui-motion').selectByAttribute('value', 'off');
     await $('button=保存').click();
     await $('dialog.drawer').waitForExist({ reverse: true });
@@ -266,6 +267,7 @@ describe('Complete PDF Desensitization Workflow', () => {
     const original = fs.readFileSync(source);
     await selectFile('fuzzy.pdf');
     await $('button=设置').click();
+    await $('button=匹配与打码').click();
     const fuzzy = await $('label*=匹配相似文字').$('input[type=checkbox]');
     if (!(await fuzzy.isSelected())) await fuzzy.click();
     await $('button=保存').click();

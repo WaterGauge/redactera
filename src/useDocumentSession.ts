@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SettingsPage } from './components/SettingsModal';
 import type { ExportOptions } from './components/ExportDialog';
 import { parseReviewReport, type ReviewReport, type ProcessingProgress } from './types/processing';
 import type { AppSettings, DesensitizationWarning, SanitizationSummary } from './types/settings';
@@ -43,7 +44,7 @@ interface Session {
   progress: ProcessingProgress | null;
   fileLoading: boolean;
   settingsReady: boolean;
-  settingsOpen: boolean;
+  settingsOpen: SettingsPage | null;
   backend: { operation: Operation; cancelling: boolean } | null;
   backendUnavailable: boolean;
   exportDialog: ExportDraft | null;
@@ -74,7 +75,7 @@ function canRun(current: Session) {
 export function useDocumentSession(initialStatus: string) {
   const [session, setSession] = useState<Session>(() => ({
     input: { version: 0, filePath: null, fileName: null, keywords: [], settings: { ...DEFAULT_SETTINGS } },
-    result: null, operation: null, status: initialStatus, fileLoading: false, settingsReady: false, settingsOpen: false,
+    result: null, operation: null, status: initialStatus, fileLoading: false, settingsReady: false, settingsOpen: null,
     backend: null, backendUnavailable: false, exportDialog: null, pendingExport: null, retryExport: null,
     previewError: false, showingOriginal: false, location: null, progress: null, saved: null,
   }));
@@ -106,7 +107,7 @@ export function useDocumentSession(initialStatus: string) {
   const refreshSettings = useCallback(async (credentialsEdited = false) => {
     if (!mounted.current) return;
     const request = ++settingsSequence.current;
-    commit({ ...sessionRef.current, settingsReady: false, settingsOpen: false, exportDialog: null });
+    commit({ ...sessionRef.current, settingsReady: false, settingsOpen: null, exportDialog: null });
     try {
       const settings = { ...DEFAULT_SETTINGS, ...await window.electronAPI.getSettings(false) };
       if (!mounted.current || request !== settingsSequence.current) return;
@@ -213,13 +214,13 @@ export function useDocumentSession(initialStatus: string) {
       changeInput({ keywords }, '');
     }
   };
-  const openSettings = () => {
+  const openSettings = (page: SettingsPage) => {
     const current = sessionRef.current;
     if (current.operation?.writing) return;
     const pendingExport = current.pendingExport && { ...current.pendingExport, options: null };
     const operation = current.backend && current.operation && !resultReady(current)
       ? { ...current.operation, options: null } : null;
-    commit({ ...current, settingsOpen: true,
+    commit({ ...current, settingsOpen: page,
       exportDialog: null, pendingExport, retryExport: null, operation, progress: operation ? current.progress : null });
   };
   const beginOperation = (status: string, options: ExportOptions | null, confirmed: ExportDecision | null) => {

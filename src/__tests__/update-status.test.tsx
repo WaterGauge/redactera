@@ -36,7 +36,7 @@ async function mount(configured = true, region = 'US') {
       openReleasePage: async (download?: unknown) => handlers.get('updates:openReleasePage')?.({}, download),
     },
   });
-  await act(async () => { render(<SettingsModal onClose={vi.fn()} />); });
+  await act(async () => { render(<SettingsModal initialPage="update" onClose={vi.fn()} />); });
   return {
     openExternal,
     check: async () => { await act(async () => { fireEvent.click(screen.getByText('检查更新')); }); },

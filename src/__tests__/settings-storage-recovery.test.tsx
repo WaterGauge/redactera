@@ -68,7 +68,7 @@ it('blocks the default draft while the initial read is pending', async () => {
   expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
   await h.click('保存'); expect(h.api.saveSettings).not.toHaveBeenCalled();
   await act(async () => { resolve(h.manager.readSettings()); });
-  expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
 });
 
 it('does not overwrite settings when the initial IPC read rejects, and can retry', async () => {
@@ -77,17 +77,22 @@ it('does not overwrite settings when the initial IPC read rejects, and can retry
   expect(screen.getByRole('alert')).toHaveTextContent('无法读取设置');
   expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
   await h.click('保存'); expect(h.api.saveSettings).not.toHaveBeenCalled();
-  await h.click('重试读取'); await h.click('保存');
+  await h.click('重试读取');
+  fireEvent.change(screen.getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
+  await h.click('保存');
   expect(h.onClose).toHaveBeenCalledOnce();
 });
 
 it('keeps the dialog and logger unchanged after unavailable encryption, then retries safely', async () => {
   const h = harness(undefined, false); await h.mount();
-  await act(async () => { fireEvent.click(screen.getByText('PaddleOCR 服务')); });
+  fireEvent.change(screen.getByLabelText('识别方式'), { target: { value: 'paddle' } });
   fireEvent.change(screen.getByLabelText('服务地址（HTTPS）'), { target: { value: 'https://ocr.example.test' } });
   const token = credentialInput();
   await act(async () => { fireEvent.change(token, { target: { value: SECRET } });
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '3' } }); });
+  });
+  await h.click('匹配与打码');
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '3' } });
+  await h.click('文字识别');
   await h.click('保存');
   expect(screen.getByRole('alert')).toHaveTextContent('系统安全存储不可用');
   expect(fs.existsSync(h.file)).toBe(false);
@@ -106,10 +111,11 @@ it('saves ordinary settings with locked credentials and retains the stored ciphe
   const h = harness(diskCredentials(), false); await h.mount();
   expect(h.api.getSettings).toHaveBeenCalledWith(false);
   expect(credentialInput()).toBeDisabled();
-  expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
   const before = JSON.parse(h.stored()).paddle_token;
   await h.click('编辑已保存的凭据');
   expect(screen.getByText(/已保存的凭证未载入/)).toBeInTheDocument();
+  await h.click('匹配与打码');
   await act(async () => { fireEvent.change(screen.getByRole('slider'), { target: { value: '3' } }); });
   await h.click('保存');
   expect(h.api.saveSettings).toHaveBeenCalledWith(expect.anything(), false);
@@ -136,17 +142,17 @@ it('keeps a decryption failure recoverable without resetting preferences or the 
   const h = harness(diskCredentials()); h.state.decryptError = true; const before = h.stored(); await h.mount();
   await h.click('编辑已保存的凭据');
   expect(screen.getByText(/无法解密已保存的凭证/)).toBeInTheDocument();
-  expect(Array.from(document.querySelectorAll('select')).some(select => select.value === '300')).toBe(true);
-  expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
+  expect(screen.getByLabelText('识别图像分辨率（DPI）')).toHaveValue('300');
+  expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
   expect(h.stored()).toBe(before);
-  h.state.decryptError = false; await h.click('重试读取'); await h.click('保存');
+  h.state.decryptError = false; await h.click('重试读取'); expect(credentialInput()).toHaveValue(SECRET);
   expect(h.manager.readSettings().paddle_token).toBe(SECRET);
 });
 
 it('explicitly migrates a legacy plaintext record on successful user save', async () => {
   const h = harness({ ...DEFAULT_SETTINGS, paddle_token: SECRET, export_dpi: 300 }); const before = h.stored();
   await h.mount();
-  await act(async () => { fireEvent.click(screen.getByText('PaddleOCR 服务')); });
+  fireEvent.change(screen.getByLabelText('识别方式'), { target: { value: 'paddle' } });
   fireEvent.change(screen.getByLabelText('服务地址（HTTPS）'), { target: { value: 'https://ocr.example.test' } });
   await h.click('编辑已保存的凭据');
   expect(screen.getByText(/旧版明文凭证/)).toBeInTheDocument(); expect(h.stored()).toBe(before);
@@ -192,7 +198,7 @@ it('binds document processing to the native approval for the saved recipient', a
   expect(await processDocument(second)).toMatchObject({ ocr_mode: 'paddle', paddle_api_url: second, paddle_token: SECRET });
 
   cleanup(); await h.mount();
-  fireEvent.click(screen.getByText('本地识别'));
+  fireEvent.change(screen.getByLabelText('识别方式'), { target: { value: 'local' } });
   await h.click('保存');
   expect(await processDocument(second)).toMatchObject({ ocr_mode: 'local' });
   expect(JSON.parse(h.stored())).not.toHaveProperty('_cloud_ocr_consent');
@@ -201,6 +207,7 @@ it('binds document processing to the native approval for the saved recipient', a
 
 it.each([undefined, true, { success: false }])('does not close for an unconfirmed save result (%j)', async result => {
   const h = harness(); await h.mount(); h.api.saveSettings.mockResolvedValueOnce(result);
+  fireEvent.change(screen.getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
   await h.click('保存'); expect(h.onClose).not.toHaveBeenCalled();
   expect(screen.getByRole('alert')).toHaveTextContent('设置保存失败');
 });
@@ -208,6 +215,7 @@ it.each([undefined, true, { success: false }])('does not close for an unconfirme
 it('shows the actionable error without Electron transport details', async () => {
   const h = harness(); await h.mount();
   h.api.saveSettings.mockRejectedValueOnce(new Error("Error invoking remote method 'settings:save': Error: 系统安全存储不可用"));
+  fireEvent.change(screen.getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
   await h.click('保存');
   expect(screen.getByRole('alert')).toHaveTextContent('系统安全存储不可用');
   expect(screen.getByRole('alert')).not.toHaveTextContent('settings:save');

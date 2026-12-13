@@ -12,7 +12,7 @@ import { ExportDialog } from './components/ExportDialog';
 import { effectiveOcrMode } from './types/settings';
 import { keywordMaskCount } from './workflow';
 import { useDocumentSession } from './useDocumentSession';
-import { readMotionPreference, writeMotionPreference, type MotionPreference } from './utils/uiPreferences';
+import { applyTheme, readThemePreference, readMotionPreference, writeMotionPreference, type MotionPreference } from './utils/uiPreferences';
 import { useDesktopUpdates } from './utils/useDesktopUpdates';
 
 const OCR_MODE_LABELS: Record<string, string> = {
@@ -108,12 +108,12 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
         <div className="topbar-actions">
           <span className="ocr-badge">{ocrMode === 'local' && <Icon name="shield"/>}{OCR_MODE_LABELS[ocrMode]}</span>
           {showUpdateNotice && updates.updateFeedback.release && <div className="validate-row" role="status">
-            <button type="button" className="btn-link-inline" onClick={openSettings} disabled={inputsLocked}>
+            <button type="button" className="btn-link-inline" onClick={() => openSettings('update')} disabled={inputsLocked}>
               查看更新 {updates.updateFeedback.release.latestVersion}
             </button>
             <button type="button" className="btn-link-inline" onClick={() => setShowUpdateNotice(false)}>稍后</button>
           </div>}
-          <button className="settings-btn" onClick={openSettings} disabled={inputsLocked}><Icon name="settings"/>设置</button>
+          <button className="settings-btn" onClick={() => openSettings('ocr')} disabled={inputsLocked}><Icon name="settings"/>设置</button>
           <div className="export-actions">
             <button ref={exportButtonRef} data-testid="open-export-button" className="btn-primary" disabled={!canRun}
               onClick={() => { void runTask({ format: 'pdf' }); }}>
@@ -160,7 +160,7 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
               </button>}
               <div className="rule-row">
                 <span>{currentSettings.fuzzy_match_enabled ? '精确及近似匹配' : '精确匹配'} · {scopeLabels[currentSettings.redaction_scope]}范围</span>
-                <button className="btn-link-inline" onClick={openSettings} disabled={inputsLocked}>调整<Icon name="right"/></button>
+                <button className="btn-link-inline" onClick={() => openSettings('rules')} disabled={inputsLocked}>调整<Icon name="right"/></button>
               </div>
               {ocrMode !== 'local' && <p className="muted-text">{ocrMode === 'paddle' ? '需要识别时，含打码前原文的 PDF 副本将发送至配置的服务。' : '打码前需要识别的页面图像将发送至百度 OCR。'}</p>}
               {ocrMode !== currentSettings.ocr_mode && <p className="muted-text">云识别尚未授权。可在设置中启用。</p>}
@@ -225,7 +225,7 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
           <kbd>{mac ? '⌘ ⇧ E' : 'Ctrl Shift E'} 导出</kbd>
         </span>}
       </footer>
-      {showSettings && <SettingsModal updates={updates} motionPreference={motion} onMotionPreferenceChange={setMotionPreference}
+      {showSettings && <SettingsModal initialPage={showSettings} updates={updates} motionPreference={motion} onMotionPreferenceChange={setMotionPreference}
         onInstallUpdate={() => { void updates.handleInstallUpdate(installWork()); }}
         onClose={credentialsEdited => { void refreshSettings(credentialsEdited); }} />}
       {exportTarget && exportTarget.input === session.input && exportTarget.result === session.result &&
@@ -235,5 +235,6 @@ function App({ initialStatus = '' }: { initialStatus?: string }) {
   );
 }
 
+applyTheme(readThemePreference());
 const root = createRoot(document.getElementById('root')!);
 root.render(<LegalStartup>{initialStatus => <App initialStatus={initialStatus} />}</LegalStartup>);
