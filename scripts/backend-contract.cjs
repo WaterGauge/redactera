@@ -122,7 +122,7 @@ async function verifyPackage(root, output, platform, arch, flavor, expectedBacke
       return result.stdout.trim();
     };
     for (const [key, value] of [['CFBundleIdentifier', bundleId], ['CFBundleExecutable', appName],
-      ['CFBundleName', appName], ['CFBundleDisplayName', appName]]) {
+      ['CFBundleName', appName], ['CFBundleDisplayName', appName], ['LSMinimumSystemVersion', '14.0']]) {
       if (readBundleString(key) !== value) throw Error(`Packaged Mac ${key} does not match the expected identity.`);
     }
     const localizations = fs.readdirSync(resources).filter(name => name.endsWith('.lproj'));

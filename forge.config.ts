@@ -50,7 +50,7 @@ const config: ForgeConfig = {
       ignore: (file: string) => file.split(path.sep).join('/').includes('/Contents/Resources/dist/'),
       optionsForFile: () => ({ hardenedRuntime: false, entitlements: [] as string[], timestamp: 'none' }),
     } } : {}),
-    extendInfo: { CFBundleDevelopmentRegion: 'en' },
+    extendInfo: { CFBundleDevelopmentRegion: 'en', LSMinimumSystemVersion: '14.0' },
     // This hook runs after Packager writes Info.plist and before signing.
     afterCopyExtraResources: [({ buildPath, platform }) => {
       if (platform !== 'darwin') return;
