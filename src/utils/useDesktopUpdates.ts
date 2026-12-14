@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload,
   type UpdateDownloadResult, type UpdateInstallResult, type UpdateInstallWork } from '../types/updates';
 
-const sourceNames = { github: 'GitHub', tencent: '国内腾讯源' } as const;
+const sourceNames = { github: 'GitHub', tencent: '腾讯源' } as const;
 
 const UPDATE_DOWNLOAD_MESSAGES: Record<UpdateDownloadResult, string> = {
   downloaded: '更新已下载并通过校验。',

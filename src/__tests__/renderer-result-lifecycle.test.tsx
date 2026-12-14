@@ -688,12 +688,15 @@ describe('CR-004 result lifecycle through the real App', () => {
     expect(screen.queryByText('查看更新')).toBeNull();
   });
 
-  it('withdraws the startup notice when a manual check finds no safe target', async () => {
+  it('restores the check button when the offered download changes and handles withdrawal', async () => {
     api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.downloadUpdate.mockResolvedValueOnce('check-again');
     api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: false, currentVersion: '2.2.0',
       latestVersion: '2.2.0', targetStatus: 'no-safe-target' });
     await mount();
     await act(async () => { fireEvent.click(screen.getByText('查看更新')); });
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
     expect(screen.getByText('暂时没有适用于当前设备的安全更新。')).toBeInTheDocument();
     expect(screen.queryByText('查看更新')).not.toBeInTheDocument();
