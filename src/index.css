@@ -64,12 +64,10 @@ summary { cursor: pointer; }
 .drawer::backdrop { background: #20252D66; }
 .drawer-header { display: flex; align-items: center; justify-content: space-between; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .drawer-title { font-size: 20px; font-weight: 600; }
-.drawer-close { min-height: 32px; min-width: 32px; background: none; border: 0; border-radius: var(--radius-sm); font-size: 24px; }
-.drawer-close:hover:not(:disabled) { background: var(--bg); }
-.settings-dialog .drawer-title:focus { outline: none; }
-.settings-dialog .drawer-close { display: grid; place-items: center; padding: 0; color: var(--text-2); }
-.settings-dialog .drawer-close:hover:not(:disabled) { background: var(--soft); color: var(--text-1); }
-.settings-dialog .drawer-close:focus-visible { outline-width: 2px; outline-offset: 0; }
+.drawer-title:focus { outline: none; }
+.drawer-close { display: grid; place-items: center; min-height: 32px; min-width: 32px; padding: 0; color: var(--text-2); background: none; border: 0; border-radius: var(--radius-sm); }
+.drawer-close:hover:not(:disabled) { background: var(--soft); color: var(--text-1); }
+.drawer-close:focus-visible { outline-width: 2px; outline-offset: 0; }
 .drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4); }
 .drawer-body > .form-help-text { margin: 0 0 var(--space-4); }
 .markdown-content { line-height: 1.6; overflow-wrap: anywhere; }

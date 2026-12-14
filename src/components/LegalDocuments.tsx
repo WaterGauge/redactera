@@ -1,3 +1,4 @@
+import { Icon } from './Icon';
 import React, { useId, useState } from 'react';
 import termsZh from '../../docs/legal/TERMS_OF_USE.zh-CN.md?raw';
 import termsEn from '../../docs/legal/TERMS_OF_USE.en.md?raw';
@@ -45,8 +46,8 @@ export function LegalDocumentDialog({ kind, defaultLanguage, onClose }: {
   const [language, setLanguage] = useState(defaultLanguage);
   return <ModalDialog className="drawer" labelledBy="legal-title" lang={language} onDismiss={onClose}>
     <div className="drawer-header">
-      <h2 id="legal-title" className="drawer-title">{legalDocumentTitles[language][kind]}</h2>
-      <button type="button" className="drawer-close" aria-label={language === 'en' ? 'Close legal document' : '关闭法律文件'} onClick={onClose}>×</button>
+      <h2 id="legal-title" className="drawer-title" tabIndex={-1}>{legalDocumentTitles[language][kind]}</h2>
+      <button type="button" className="drawer-close" aria-label={language === 'en' ? 'Close legal document' : '关闭法律文件'} onClick={onClose}><Icon name="close"/></button>
     </div>
     <div className="drawer-body">
       <label className="legal-language">

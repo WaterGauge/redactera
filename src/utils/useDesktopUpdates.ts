@@ -1,26 +1,7 @@
+import { updatesText, sourceNames, UPDATE_DOWNLOAD_MESSAGES, UPDATE_INSTALL_MESSAGES } from '../data/updates.zh-CN';
 import { useCallback, useState } from 'react';
 import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload,
-  type UpdateDownloadProgress, type UpdateDownloadResult, type UpdateInstallResult, type UpdateInstallWork } from '../types/updates';
-
-const sourceNames = { github: 'GitHub', tencent: '腾讯源' } as const;
-
-const UPDATE_DOWNLOAD_MESSAGES: Record<UpdateDownloadResult, string> = {
-  downloaded: '更新已下载并通过校验。',
-  cancelled: '已取消下载。',
-  busy: '已有更新正在下载。',
-  'check-again': '可用更新已变化，请重新检查后再下载。',
-  failed: '下载或校验失败，请重试或打开官方下载页面。',
-};
-
-const UPDATE_INSTALL_MESSAGES: Record<UpdateInstallResult, string> = {
-  'check-again': '可用更新已变化，请重新检查更新。',
-  closing: '正在完成退出，随后将打开安装向导。',
-  cancelled: '已取消安装。',
-  busy: '正在处理另一次更新操作。',
-  'in-use': '另一个 Windows 会话正在使用页隐，请稍后再安装。',
-  manual: '请打开安装文件或在浏览器中下载安装包。',
-  failed: '无法验证或准备安装，请重新检查更新或在浏览器中下载。',
-};
+  type UpdateDownloadProgress, type UpdateInstallWork } from '../types/updates';
 
 export function useDesktopUpdates() {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
@@ -34,7 +15,6 @@ export function useDesktopUpdates() {
     setUpdateFeedback(current => current.release || current.message ? current : { release, notice: true });
   }, []);
 
-
   const dismissNotice = () => setUpdateFeedback(current => ({ ...current, notice: false }));
 
   const handleOpenReleases = async (download?: UpdateDownload) => {
@@ -47,33 +27,31 @@ export function useDesktopUpdates() {
     } catch {
       // Opening the browser can fail at the IPC boundary as well as in Main.
     }
-    setUpdateFeedback(feedback => ({ ...feedback, message: '无法打开下载页面，请手动访问下方链接',
+    setUpdateFeedback(feedback => ({ ...feedback, message: updatesText.browserFailed,
       manualDownload: download?.source === 'tencent' ? TENCENT_RELEASES_PAGE_URL : RELEASES_PAGE_URL }));
   };
 
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true);
     setUpdateFeedback({});
-    const failed = '暂无法确认更新。请重试或打开官方下载页面。';
     try {
       const result = await window.electronAPI.checkForUpdates();
       if (result.error) {
         setUpdateFeedback({ message: result.error.code === 'UPDATE_NOT_CONFIGURED'
-          ? '暂无法确认更新。可以从官方页面下载。' : failed });
+          ? updatesText.notConfigured : updatesText.checkFailed });
       } else if (result.targetStatus === 'incompatible') {
-        setUpdateFeedback({ message: '较新的版本不适用于当前系统。' });
+        setUpdateFeedback({ message: updatesText.incompatible });
       } else if (result.targetStatus === 'no-safe-target') {
-        setUpdateFeedback({ message: '暂时没有适用于当前设备的安全更新。' });
+        setUpdateFeedback({ message: updatesText.noTarget });
       } else if (result.updateAvailable) {
         setUpdateFeedback({ release: result });
       } else if (result.unavailableSources?.length) {
-        const unavailable = result.unavailableSources.map(source => sourceNames[source]).join('、');
-        setUpdateFeedback({ message: `${unavailable}暂不可用。可访问的来源暂未发现更新。` });
+        setUpdateFeedback({ message: updatesText.unavailable(result.unavailableSources.map(source => sourceNames[source])) });
       } else {
-        setUpdateFeedback({ message: `已是当前系统可用的最新版本（v${result.currentVersion}）` });
+        setUpdateFeedback({ message: updatesText.latest(result.currentVersion) });
       }
     } catch {
-      setUpdateFeedback({ message: failed });
+      setUpdateFeedback({ message: updatesText.checkFailed });
     } finally {
       setCheckingUpdates(false);
     }
@@ -97,14 +75,14 @@ export function useDesktopUpdates() {
 
   const handleInstallUpdate = async (work: UpdateInstallWork) => {
     setInstallingUpdate(true);
-    setUpdateFeedback(feedback => ({ ...feedback, message: '正在准备安装。' }));
+    setUpdateFeedback(feedback => ({ ...feedback, message: updatesText.preparingInstall }));
     const status = await window.electronAPI.installUpdate(work).catch(() => 'failed' as const);
     setUpdateFeedback(feedback => ({ ...(status === 'check-again' ? {} : feedback), message: UPDATE_INSTALL_MESSAGES[status] }));
     if (status !== 'closing') setInstallingUpdate(false);
   };
 
   return {
-    updateFeedback, checkingUpdates, downloadingUpdate: downloadProgress !== undefined, downloadProgress, installingUpdate, sourceNames,
+    updateFeedback, checkingUpdates, downloadingUpdate: downloadProgress !== undefined, downloadProgress, installingUpdate,
     offerStartupUpdate, dismissNotice, handleOpenReleases, handleCheckUpdates, handleDownloadUpdate, handleInstallUpdate,
   };
 }

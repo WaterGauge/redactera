@@ -1052,7 +1052,8 @@ describe('export options bound to the current result', () => {
     expect(opener).toBeEnabled();
     const dialog = screen.getByRole('dialog', { name: '导出为图片' });
     expect(within(dialog).getByText('A.pdf')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '关闭导出窗口' })).toHaveFocus();
+    expect(within(dialog).getByRole('heading', { name: '导出为图片' })).toHaveFocus();
+    expect(within(dialog).getByRole('button', { name: '关闭导出窗口' })).toBeEnabled();
     expect(screen.getByRole('radio', { name: '150 DPI' })).toBeChecked();
     expect(exportCalls()).toHaveLength(0); expect(api.saveFile).not.toHaveBeenCalled();
     await act(async () => { fireEvent(dialog, new Event('cancel', { cancelable: true })); });
