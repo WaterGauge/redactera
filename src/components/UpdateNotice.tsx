@@ -25,8 +25,7 @@ export function UpdateNotice({ release, busy, onView, onDismiss }: {
   onDismiss: (ignore: boolean) => void;
 }) {
   const [ignore, setIgnore] = useState(false);
-  const summary = release.releaseNotes?.split(/\r?\n/).find(line => /^(?!#)\S/.test(line))
-    ?.replace(/^[-*] /, '');
+  const summary = release.releaseNotes?.split(/\r?\n/, 1)[0];
   return <section className="update-result-card startup-notice" aria-label="新版本提醒">
     <div role="status">
       <strong>发现新版本 v{release.latestVersion}</strong>
