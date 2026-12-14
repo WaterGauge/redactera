@@ -1,6 +1,7 @@
 import React from 'react';
 
 const glyphs = {
+  close: <path d="M5 5l14 14M19 5 5 19"/>,
   file: <><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10z"/><path d="M13 3v7h7M8 15h8m-8 3h5"/></>,
   shield: <><path d="m12 3 8 3v6c0 4.2-3.4 7.4-8 9-4.6-1.6-8-4.8-8-9V6z"/><path d="m9 12 2 2 4-4"/></>,
   settings: <><circle cx="12" cy="12" r="3.25"/>

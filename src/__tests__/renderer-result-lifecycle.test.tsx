@@ -542,7 +542,7 @@ describe('workbench keyboard semantics and visible input identity', () => {
     const opener = screen.getByRole('button', { name: '设置' }); opener.focus();
     await act(async () => { fireEvent.click(opener); });
     const dialog = screen.getByRole('dialog', { name: '设置' });
-    expect(screen.getByRole('button', { name: '关闭设置' })).toHaveFocus();
+    expect(screen.getByRole('heading', { name: '设置' })).toHaveFocus();
     expect(within(dialog).getByLabelText('识别语言（仅本地）')).toHaveAttribute('id', 'ocr-language');
     fireEvent.change(within(dialog).getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
     await act(async () => { fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true })); });

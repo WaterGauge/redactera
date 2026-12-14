@@ -1,3 +1,4 @@
+import { Icon } from './Icon';
 import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
 import { workbench } from '../data/workbench.zh-CN';
@@ -181,8 +182,8 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
   return <>
     <ModalDialog className="drawer settings-dialog" labelledBy="settings-title" onDismiss={handleClose}>
         <div className="drawer-header">
-          <h2 id="settings-title" className="drawer-title">设置</h2>
-          <button type="button" className="drawer-close" aria-label="关闭设置" onClick={handleClose} disabled={saving || pickingFolder}>×</button>
+          <h2 id="settings-title" tabIndex={-1} className="drawer-title">设置</h2>
+          <button type="button" className="drawer-close" aria-label="关闭设置" onClick={handleClose} disabled={saving || pickingFolder}><Icon name="close"/></button>
         </div>
 
         <div className="settings-layout" inert={saving || pickingFolder}>
