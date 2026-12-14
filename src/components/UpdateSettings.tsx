@@ -53,6 +53,13 @@ export function UpdateSettings({ updates, versionInfo, onInstallUpdate, busy }: 
       <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates || downloadingUpdate || installingUpdate}>
         {checkingUpdates ? '检查中…' : '检查更新'}
       </button>
+      {release && (downloadingUpdate ?
+        <button className="btn-validate" onClick={() => void window.electronAPI.cancelUpdateDownload()}>取消下载</button>
+        : !downloaded ?
+          <button className="btn-drawer-save" onClick={() => void handleDownloadUpdate()}>下载更新</button>
+          : versionInfo?.canInstallUpdate && onInstallUpdate ?
+            <button className="btn-drawer-save" disabled={installingUpdate || busy} onClick={onInstallUpdate}>安装更新</button>
+            : <button className="btn-drawer-save" onClick={() => void window.electronAPI.revealUpdateDownload()}>显示安装文件</button>)}
       <div className="download-pages">
         <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(release?.download)}>
           下载页面（{sourceNames[release?.download?.source ?? 'github']}）
@@ -63,22 +70,12 @@ export function UpdateSettings({ updates, versionInfo, onInstallUpdate, busy }: 
       </div>
     </div>
     {message && <p role="status" className="form-help-text">{message}</p>}
+    {downloaded && !(versionInfo?.canInstallUpdate && onInstallUpdate) &&
+      <p className="form-help-text">打开安装文件，手动完成安装。</p>}
     {manualDownload && <p className="form-help-text">下载页面：{manualDownload}</p>}
     {release && <div className="update-result-card">
       <div role="status" className="update-result-title">发现新版本：v{versionNumber(release.latestVersion)}</div>
       {release.releaseNotes && <div className="update-result-notes"><MarkdownContent markdown={release.releaseNotes} /></div>}
-      <div className="validate-row">
-        {downloadingUpdate ?
-          <button className="btn-validate" onClick={() => void window.electronAPI.cancelUpdateDownload()}>取消下载</button>
-          : !downloaded ?
-            <button className="btn-validate" onClick={() => void handleDownloadUpdate()}>下载更新</button>
-            : versionInfo?.canInstallUpdate && onInstallUpdate ?
-              <button className="btn-validate" disabled={installingUpdate || busy} onClick={onInstallUpdate}>安装更新</button>
-              : <>
-                <button className="btn-validate" onClick={() => void window.electronAPI.revealUpdateDownload()}>显示安装文件</button>
-                <p className="form-help-text">打开安装文件，手动完成安装。</p>
-              </>}
-      </div>
     </div>}
     {versionInfo && <Changelog info={versionInfo}/>}
   </>;

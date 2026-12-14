@@ -115,6 +115,7 @@ textarea { resize: vertical; }
 .btn-drawer-save { background: #315d9e; border-color: #315d9e; color: white; }
 .validate-msg { font-size: 12px; color: var(--text-2); }
 .download-pages { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.validate-row > button + button + .download-pages { flex-basis: 100%; }
 .download-pages .btn-link-inline { align-self: center; white-space: nowrap; text-underline-offset: 3px; }
 .update-result-card { display: flex; flex-direction: column; gap: var(--space-2); background: var(--accent-2); padding: var(--space-3); border-radius: var(--radius); margin-top: var(--space-3); }
 .update-result-title { font-size: 14px; font-weight: 600; }
