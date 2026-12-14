@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDroppedPdfImporter } from './fileImport';
 import { createPathValidator } from './pathValidator';
-import { PDF_IMPORT_ERRORS } from '../types/fileImport';
+import { PDF_IMPORT_ERRORS, PDF_IMPORT_LIMITS } from '../types/fileImport';
 
 const PDF = Buffer.from('%PDF-1.7\nSYNTHETIC ORIGINAL\n%%EOF\n');
 const roots: string[] = [];
@@ -134,9 +134,11 @@ describe('Bounded private PDF copies', () => {
   });
 
   it('bounds retained entries even when each accepted file contains only a PDF header', async () => {
-    const h = harness();
+    expect(PDF_IMPORT_LIMITS.retainedFiles).toBe(128);
+    const retainedFiles = 2;
+    const h = harness({ limits: { retainedFiles } });
     const tiny = h.bytes(Buffer.from('%PDF-'));
-    for (let count = 0; count < 128; count += 1) {
+    for (let count = 0; count < retainedFiles; count += 1) {
       expect(h.validators.isResolvedPathAllowed(savedPath(await h.importer(tiny)))).toBe(true);
     }
     await expect(h.importer(tiny)).rejects.toThrow(PDF_IMPORT_ERRORS.sessionSize);
