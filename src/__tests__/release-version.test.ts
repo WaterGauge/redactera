@@ -39,7 +39,8 @@ function fixture() {
 
 describe('release version tools', () => {
   it.each(['2.0.0-alpha.1', '2.0.0-beta.10', '2.0.0-rc.1', '2.0.0'])(
-    'keeps package and lock versions in sync for %s', version => {
+    // Two real npm version runs can exceed five seconds on Windows CI.
+    'keeps package and lock versions in sync for %s', { timeout: 10_000 }, version => {
       const f = fixture();
       const before = f.read();
       expect(f.invoke('set-version.js', version).status).toBe(0);
