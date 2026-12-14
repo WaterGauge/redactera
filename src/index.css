@@ -236,6 +236,9 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .topbar { min-width: 0; min-height: 49px; padding: 6px 18px; gap: 16px; background: var(--surface); border-bottom: 1px solid var(--border); z-index: 2; }
 [data-platform=mac] .topbar { min-height: 64px; padding-left: 96px; -webkit-app-region: drag; background: linear-gradient(var(--surface), var(--chrome)); }
 [data-platform=win] .brand { position: absolute; clip-path: inset(50%); }
+[data-platform=win] .file-title:empty { display: none; }
+[data-platform=win] .file-title:empty + .topbar-actions { flex: 1; }
+[data-platform=win] .file-title:empty + .topbar-actions .ocr-badge { margin-right: auto; }
 .brand { padding-right: 18px; border-right: 1px solid var(--border); }
 .app-title { font-size: 16px; white-space: nowrap; }
 .file-title, .upload-file { min-width: 0; flex: 1; }
