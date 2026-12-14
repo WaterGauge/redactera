@@ -240,6 +240,30 @@ def test_keeps_hidden_layers_hidden_and_drops_their_payload(processor, tmp_path)
             assert document[0].get_pixmap(dpi=72, alpha=False).samples == expected
 
 
+def test_sparse_xref_keeps_visible_pages_and_checks_objects_after_gap(processor, tmp_path):
+    source = tmp_path / "sparse.pdf"
+    with fitz.open() as document:
+        document.new_page().insert_text((40, 40), "PUBLIC")
+        data = document.tobytes()
+        gap = document.xref_length()
+    body, table = data.split(b"\nxref\n")
+    entries, trailer = table.split(b"\ntrailer")
+    for kind in ("Example", "Sig"):
+        # Add one object after a missing number, with its own xref subsection.
+        obj = f"{gap + 1} 0 obj\n<< /Type /{kind} >>\nendobj\n".encode()
+        extra = f"{gap + 1} 1\n{len(body) + 1:010} 00000 n \n".encode()
+        tail = trailer.split(b"startxref")[0].replace(f"/Size {gap}".encode(), f"/Size {gap + 2}".encode())
+        source.write_bytes(body + b"\n" + obj + b"xref\n" + entries + extra + b"\ntrailer" + tail
+                           + f"startxref\n{len(body) + 1 + len(obj)}\n%%EOF\n".encode())
+        if kind == "Sig":
+            with pytest.raises(RuntimeError, match="签名"):
+                processor.desensitize(str(source), ["ABSENT"])
+        else:
+            result = processor.desensitize(str(source), ["ABSENT"])
+            with fitz.open(result["output_path"]) as output:
+                assert "PUBLIC" in output[0].get_text()
+
+
 @pytest.mark.parametrize("kind", ["signature", "direct-signature", "xfa"])
 def test_unsupported_signed_or_dynamic_forms_fail_without_output_or_source_change(processor, tmp_path, kind):
     source = tmp_path / "unsupported.pdf"

@@ -1322,7 +1322,11 @@ class PDFProcessor:
             raise UserFacingError("PDF password required")
         if source.xref_get_key(source.pdf_catalog(), "AcroForm/XFA")[0] != "null":
             raise UserFacingError("暂不支持XFA动态表单，请先生成静态PDF副本")
+        pdf = fitz._as_pdf_document(source)
         for xref in range(1, source.xref_length()):
+            # Sparse cross-reference tables can leave object numbers unassigned.
+            if not fitz.mupdf.pdf_object_exists(pdf, xref):
+                continue
             kind = source.xref_get_key(xref, "Type")[1]
             field_type = source.xref_get_key(xref, "FT")[1]
             if (
@@ -1343,7 +1347,7 @@ class PDFProcessor:
                                    "annotations": 0, "applied_redactions": 0}
         for page in source.pages():
             mupdf = fitz.mupdf
-            page_object = mupdf.pdf_lookup_page_obj(fitz._as_pdf_document(source), page.number)
+            page_object = mupdf.pdf_lookup_page_obj(pdf, page.number)
             unit_object = mupdf.pdf_dict_gets(page_object, "UserUnit")
             if mupdf.pdf_is_null(unit_object):
                 unit = 1.0
