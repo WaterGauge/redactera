@@ -117,7 +117,18 @@ textarea { resize: vertical; }
 .download-pages { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
 .download-pages .btn-link-inline { align-self: center; white-space: nowrap; text-underline-offset: 3px; }
 .update-result-card { display: flex; flex-direction: column; gap: var(--space-2); background: var(--accent-2); padding: var(--space-3); border-radius: var(--radius); margin-top: var(--space-3); }
-.update-result-title { font-size: 14px; font-weight: 600; }
+.update-page { display: flex; flex-direction: column; gap: 14px; }
+.update-page > :not(.update-reading) { flex: none; }
+.update-version, .update-transfer { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--text-2); }
+.update-version { flex-wrap: wrap; justify-content: space-between; }
+.update-version strong, .update-transfer strong { color: var(--text-1); }
+.settings-dialog .update-version label.form-label { margin: 0; gap: 4px; }
+.settings-dialog .update-page > p { margin: 0; }
+.update-transfer progress { flex: 1; min-width: 0; height: 10px; accent-color: var(--accent); }
+.update-transfer strong { min-width: 4ch; text-align: right; }
+.update-reading { flex: 1; min-height: 112px; overflow-y: auto; border-top: 1px solid var(--border); padding-right: 8px; }
+.update-result-title { margin-top: 16px; font-size: 15px; font-weight: 600; color: var(--accent); }
+.update-result-notes + .changelog-wrapper { border-top: 1px solid var(--border); padding-top: 16px; }
 .update-result-notes { font-size: 12px; }
 .update-result-notes pre { white-space: pre-wrap; }
 .changelog-wrapper { margin-top: var(--space-3); }

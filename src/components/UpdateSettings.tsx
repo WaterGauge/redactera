@@ -28,13 +28,14 @@ function Changelog({ info }: { info: VersionInfo }) {
   </div>;
 }
 
-export function UpdateSettings({ updates, versionInfo, onInstallUpdate, busy }: {
+export function UpdateSettings({ updates, versionInfo, onInstallUpdate, busy, children }: {
+  children: React.ReactNode;
   updates: ReturnType<typeof useDesktopUpdates>;
   versionInfo?: VersionInfo | null;
   onInstallUpdate?: () => void;
   busy: boolean;
 }) {
-  const { updateFeedback, checkingUpdates, downloadingUpdate, installingUpdate, sourceNames,
+  const { updateFeedback, checkingUpdates, downloadingUpdate, downloadProgress, installingUpdate, sourceNames,
     handleOpenReleases, handleCheckUpdates, handleDownloadUpdate } = updates;
   const { release, message, downloaded, manualDownload } = updateFeedback;
   const alternative: UpdateDownload = release?.alternativeDownload ?? {
@@ -46,9 +47,9 @@ export function UpdateSettings({ updates, versionInfo, onInstallUpdate, busy }: 
     : versionInfo === null ? '未知' : '加载中…';
 
   return <>
-    <div className="form-field">
-      <span className="form-label">当前版本</span>
-      <div className="version-chip">{displayCurrentVersion}</div>
+    <div className="update-version">
+      <div><span>当前版本</span> <strong className="version-chip">{displayCurrentVersion}</strong></div>
+      {children}
     </div>
     <div className="validate-row">
       {!release ?
@@ -71,14 +72,21 @@ export function UpdateSettings({ updates, versionInfo, onInstallUpdate, busy }: 
         </button>
       </div>
     </div>
+    {downloadingUpdate && <div className="update-transfer">
+      <span>{downloadProgress ? sourceNames[downloadProgress.source] + ' 下载中' : '正在准备下载…'}</span>
+      <progress aria-label="更新下载进度" max={100} value={downloadProgress?.percent}/>
+      {downloadProgress && <strong>{downloadProgress.percent}%</strong>}
+    </div>}
     {message && <p role="status" className="form-help-text">{message}</p>}
     {downloaded && !install &&
       <p className="form-help-text">打开安装文件，手动完成安装。</p>}
     {manualDownload && <p className="form-help-text">下载页面：{manualDownload}</p>}
-    {release && <div className="update-result-card">
-      <div role="status" className="update-result-title">发现新版本：v{versionNumber(release.latestVersion)}</div>
-      {release.releaseNotes && <div className="update-result-notes"><MarkdownContent markdown={release.releaseNotes} /></div>}
-    </div>}
-    {versionInfo && <Changelog info={versionInfo}/>}
+    <div className="update-reading" tabIndex={0} role="region" aria-label="版本说明" key={release?.latestVersion}>
+      {release && <section className="update-result-notes">
+        <div role="status" className="update-result-title">发现新版本：v{versionNumber(release.latestVersion)}</div>
+        {release.releaseNotes && <MarkdownContent markdown={release.releaseNotes}/>}
+      </section>}
+      {versionInfo && <Changelog info={versionInfo}/>}
+    </div>
   </>;
 }

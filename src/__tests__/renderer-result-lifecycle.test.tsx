@@ -643,7 +643,13 @@ describe('CR-004 result lifecycle through the real App', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
     fireEvent.click(screen.getByText('更新'));
     expect(screen.getByRole('button', { name: '取消下载' })).toBeEnabled();
+    const bar = screen.getByRole('progressbar', { name: '更新下载进度' });
+    expect(bar).not.toHaveAttribute('value');
+    act(() => api.onUpdateDownloadProgress.mock.calls[0][0]({ source: 'tencent', percent: 47 }));
+    expect(bar).toHaveAttribute('value', '47');
+    expect(screen.getByText('47%')).toBeInTheDocument();
     await act(async () => { updateDownload.resolve('downloaded'); });
+    expect(bar).not.toBeInTheDocument();
     expect(screen.getByText('更新已下载并通过校验。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '显示安装文件' })).toBeEnabled();
   });

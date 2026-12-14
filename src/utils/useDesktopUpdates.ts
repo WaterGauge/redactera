@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { RELEASES_PAGE_URL, TENCENT_RELEASES_PAGE_URL, type UpdateCheckResult, type UpdateDownload,
-  type UpdateDownloadResult, type UpdateInstallResult, type UpdateInstallWork } from '../types/updates';
+  type UpdateDownloadProgress, type UpdateDownloadResult, type UpdateInstallResult, type UpdateInstallWork } from '../types/updates';
 
 const sourceNames = { github: 'GitHub', tencent: '腾讯源' } as const;
 
@@ -24,7 +24,7 @@ const UPDATE_INSTALL_MESSAGES: Record<UpdateInstallResult, string> = {
 
 export function useDesktopUpdates() {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<UpdateDownloadProgress | null>();
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<{
     notice?: boolean; message?: string; release?: UpdateCheckResult; manualDownload?: string; downloaded?: boolean;
@@ -80,11 +80,9 @@ export function useDesktopUpdates() {
   };
 
   const handleDownloadUpdate = async () => {
-    setDownloadingUpdate(true);
-    setUpdateFeedback(feedback => ({ ...feedback, downloaded: false, message: '正在准备下载更新。' }));
-    const stop = window.electronAPI.onUpdateDownloadProgress(({ source, percent }) => {
-      setUpdateFeedback(feedback => ({ ...feedback, message: `正在通过${sourceNames[source]}下载 ${percent}%` }));
-    });
+    setDownloadProgress(null);
+    setUpdateFeedback(feedback => ({ ...feedback, downloaded: false, message: undefined }));
+    const stop = window.electronAPI.onUpdateDownloadProgress(setDownloadProgress);
     try {
       const status = await window.electronAPI.downloadUpdate();
       setUpdateFeedback(feedback => ({ ...(status === 'check-again' ? {} : feedback),
@@ -93,7 +91,7 @@ export function useDesktopUpdates() {
       setUpdateFeedback(feedback => ({ ...feedback, message: UPDATE_DOWNLOAD_MESSAGES.failed }));
     } finally {
       stop();
-      setDownloadingUpdate(false);
+      setDownloadProgress(undefined);
     }
   };
 
@@ -106,7 +104,7 @@ export function useDesktopUpdates() {
   };
 
   return {
-    updateFeedback, checkingUpdates, downloadingUpdate, installingUpdate, sourceNames,
+    updateFeedback, checkingUpdates, downloadingUpdate: downloadProgress !== undefined, downloadProgress, installingUpdate, sourceNames,
     offerStartupUpdate, dismissNotice, handleOpenReleases, handleCheckUpdates, handleDownloadUpdate, handleInstallUpdate,
   };
 }

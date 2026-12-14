@@ -191,7 +191,7 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
               <button key={key} type="button" aria-current={page === key ? 'page' : undefined}
                 onClick={() => setPage(key)}>{pages[key]}</button>)}
           </nav>
-          <div className="drawer-body" key={page} aria-label={pages[page]} role="region">
+          <div className={page === 'update' ? 'drawer-body update-page' : 'drawer-body'} key={page} aria-label={pages[page]} role="region">
             {page === 'ocr' && <>
               <div className="form-section">
               <div className="form-field">
@@ -370,14 +370,13 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
                 {languageError && <p role="alert">{languageError}</p>}
               </div>
             </>}
-            {page === 'update' && <>
+            {page === 'update' && <UpdateSettings updates={updates} versionInfo={versionInfo}
+              onInstallUpdate={onInstallUpdate} busy={saving || pickingFolder}>
               <label className="form-label">
                 <input type="checkbox" checked={settings.automatic_update_checks}
                   onChange={event => set('automatic_update_checks', event.target.checked)} /> 自动检查更新
               </label>
-              <UpdateSettings updates={updates} versionInfo={versionInfo} onInstallUpdate={onInstallUpdate}
-                busy={saving || pickingFolder} />
-            </>}
+            </UpdateSettings>}
             {page === 'advanced' && <>
               <div className="form-field">
                 <label className="form-label">
@@ -448,9 +447,11 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
               disabled={loadingSettings || saving || pickingFolder}>重试读取</button>
           )}
           {saveError && <div role="alert">{saveError}</div>}
-          <button className="btn-drawer-cancel" onClick={handleClose} disabled={installingUpdate || saving || pickingFolder}>取消</button>
-          <button className="btn-drawer-save" onClick={() => void handleSave(changingCloudRecipient)}
-            disabled={!changed || installingUpdate || saveDisabled}>{saving ? '正在保存...' : '保存'}</button>
+          <button className="btn-drawer-cancel" onClick={handleClose} disabled={installingUpdate || saving || pickingFolder}>
+            {page === 'update' && !changed ? '关闭' : '取消'}
+          </button>
+          {(page !== 'update' || changed) && <button className="btn-drawer-save" onClick={() => void handleSave(changingCloudRecipient)}
+            disabled={!changed || installingUpdate || saveDisabled}>{saving ? '正在保存...' : '保存'}</button>}
         </div>
     </ModalDialog>
     {legal && <LegalDocumentDialog kind={legal} defaultLanguage={legalLanguage} onClose={() => setLegal(null)} />}
