@@ -3,6 +3,7 @@ import path from 'path';
 import type { FileHandle } from 'fs/promises';
 import type { PathValidator } from './pathValidator';
 import { PDF_IMPORT_ERRORS, PDF_IMPORT_LIMITS, type DroppedPdf } from '../types/fileImport';
+import { diagnosticErrorKind } from './diagnostics';
 
 export class PdfImportLimitError extends Error {}
 
@@ -43,6 +44,7 @@ function hasPdfHeader(bytes: Uint8Array): boolean {
 export function createDroppedPdfImporter(options: {
   temporaryRoot: () => string;
   pathValidator: PathValidator;
+  onFailure?: (reason: string) => void;
   fsImpl?: FileSystem;
   limits?: Partial<Limits>;
   now?: () => number;
@@ -56,7 +58,10 @@ export function createDroppedPdfImporter(options: {
     let request: DroppedPdf | null;
     try { request = parseDrop(payload, limits); }
     catch (error) { if (error instanceof PdfImportLimitError) throw error; return null; }
-    if (!request) return null;
+    if (!request) {
+      options.onFailure?.('invalid payload');
+      return null;
+    }
     const size = request.kind === 'path' ? request.size : request.bytes.byteLength;
     if (active >= limits.concurrent) throw new PdfImportLimitError(PDF_IMPORT_ERRORS.busy);
     if (retainedFiles + active >= limits.retainedFiles || size > limits.sessionBytes - reservedBytes - completedBytes) throw new PdfImportLimitError(PDF_IMPORT_ERRORS.sessionSize);
@@ -66,18 +71,23 @@ export function createDroppedPdfImporter(options: {
     let source: FileHandle | undefined, output: FileHandle | undefined, directory: string | undefined;
     let initial: Stats | undefined;
     let published = false;
+    let stage = 'header';
     try {
       check();
       if (request.kind === 'path') {
         // Resolve user-selected aliases once, then reject a changed/special target.
+        stage = 'resolve';
         const canonical = await fsImpl.promises.realpath(request.sourcePath);
+        stage = 'metadata';
         const before = await fsImpl.promises.lstat(canonical);
         if (!before.isFile() || before.size !== size || before.size > limits.fileBytes) throw new Error('Invalid dropped source');
         check();
+        stage = 'open';
         source = await fsImpl.promises.open(canonical, fs.constants.O_RDONLY |
           (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
         initial = await source.stat();
         if (!sameFile(before, initial)) throw new Error('Dropped source changed');
+        stage = 'header';
         const header = Buffer.alloc(1024);
         const headerSize = Math.min(size, header.length);
         let headerBytes = 0;
@@ -91,6 +101,7 @@ export function createDroppedPdfImporter(options: {
       } else if (!hasPdfHeader(request.bytes)) throw new Error('Invalid dropped PDF');
       check();
 
+      stage = 'destination';
       const root = await fsImpl.promises.realpath(options.temporaryRoot());
       const parent = options.pathValidator.getDraggedFilesDirectory(root);
       await fsImpl.promises.mkdir(parent, { recursive: true, mode: 0o700 });
@@ -99,6 +110,7 @@ export function createDroppedPdfImporter(options: {
       directory = await fsImpl.promises.mkdtemp(path.join(realParent, 'import-'));
       const destination = path.join(directory, 'input.pdf');
       output = await fsImpl.promises.open(destination, 'wx', 0o600);
+      stage = 'copy';
       check();
       if (source) {
         // Keep the same handle open for the final identity check. The end offset is inclusive.
@@ -107,6 +119,7 @@ export function createDroppedPdfImporter(options: {
           check();
           await output.writeFile(chunk);
         }
+        stage = 'source verification';
         if (input.bytesRead !== size || !initial || !sameFile(initial, await source.stat())) {
           throw new Error('Dropped source changed');
         }
@@ -115,6 +128,7 @@ export function createDroppedPdfImporter(options: {
         await output.writeFile(request.bytes);
       }
       check();
+      stage = 'publish';
       await output.sync();
       await output.close(); output = undefined;
       check();
@@ -122,6 +136,7 @@ export function createDroppedPdfImporter(options: {
       published = true;
       return destination;
     } catch (error) {
+      options.onFailure?.(`${request.kind} ${stage} ${diagnosticErrorKind(error)}`);
       if (error instanceof PdfImportLimitError) throw error;
       return null;
     } finally {

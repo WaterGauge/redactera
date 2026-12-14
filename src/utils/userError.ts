@@ -1,4 +1,5 @@
 import { actionErrors, errorMessages, type ErrorCode } from '../data/errors.zh-CN';
+import { PDF_IMPORT_ERRORS } from '../types/fileImport';
 
 type ErrorContext = 'open' | 'process' | 'export' | 'settings-read' | 'settings-save' | 'log-folder';
 const knownErrors = new Map<string, ErrorCode>();
@@ -19,10 +20,11 @@ export function errorCode(error: unknown, context: ErrorContext): ErrorCode {
   if (/Cannot confirm backend termination/.test(message)) return 'termination';
   if (/Backend (?:build identity|contract)|incompatible backend|backend.*(?:identity|startup).*timeout/i.test(message)) return 'startup';
   if (/Python (?:process|backend).*(?:stopped|not running|unavailable)/i.test(message)) return 'backendStopped';
-  if (message === 'PDF import exceeds file size limit') return 'fileTooLarge';
-  if (message === 'Virtual PDF import exceeds size limit') return 'virtualTooLarge';
-  if (message === 'PDF import exceeds session storage limit') return 'storageLimit';
-  if (message === 'PDF imports already in progress') return 'importBusy';
+  if (message === PDF_IMPORT_ERRORS.empty) return 'emptyDrop';
+  if (message === PDF_IMPORT_ERRORS.fileSize) return 'fileTooLarge';
+  if (message === PDF_IMPORT_ERRORS.virtualSize) return 'virtualTooLarge';
+  if (message === PDF_IMPORT_ERRORS.sessionSize) return 'storageLimit';
+  if (message === PDF_IMPORT_ERRORS.busy) return 'importBusy';
   if (/busy|already in progress/i.test(message)) return 'busy';
   if (/timed? ?out|deadline exceeded/i.test(message)) return 'timeout';
   if (/Request cancelled/i.test(message)) return 'cancelled';

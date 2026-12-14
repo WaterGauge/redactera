@@ -11,6 +11,7 @@ export const actionErrors = {
   cloudBusy: '请先取消正在进行的云识别，再更改识别服务。',
   staleSettings: '设置已变更，请重新读取后再保存。',
   onePdf: '请一次选择一个 PDF 文件。',
+  dropFailed: '无法读取拖入的文件。请先将 PDF 保存到本机，再点击“选择 PDF”打开。',
   missingOutput: '没有生成处理结果，请重试',
   missingExport: '没有生成导出文件，请重试',
 };
@@ -54,6 +55,7 @@ export const errorMessages = {
   ocrCredentials: '文字识别服务拒绝了请求，请检查服务凭证和可用额度后重试。',
   cloudOcr: '文字识别服务未能完成请求，请检查网络和服务配置后重试。',
   wrongFileType: '请拖入 PDF 文件',
+  emptyDrop: '拖入的文件没有可读取的 PDF 内容。请从文件夹中选择原文件。',
   crash: '处理服务意外停止，请重启应用',
   pageCount: '预览页数与处理报告不一致，请重新处理',
 };

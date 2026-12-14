@@ -32,6 +32,14 @@ function savedPath(value: unknown): string {
 const withOpen = (open: typeof fs.promises.open) => ({ promises: { ...fs.promises, open } });
 
 describe('Bounded private PDF copies', () => {
+  it('reports a missing drag source without logging the original path', async () => {
+    const onFailure = vi.fn();
+    const h = harness({ onFailure });
+    fs.unlinkSync(h.source);
+    await expect(h.importer(h.disk())).resolves.toBeNull();
+    expect(onFailure.mock.calls).toEqual([['path resolve ENOENT']]);
+  });
+
   it('copies a multi-chunk source and its final short chunk byte for byte', async () => {
     const h = harness();
     const bytes = Buffer.concat([PDF, Buffer.alloc(131072, 65), Buffer.from('END')]);

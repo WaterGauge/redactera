@@ -84,7 +84,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       size = getSize.call(file);
     } catch { return null; }
     if (fileName.length > PDF_IMPORT_LIMITS.nameLength || !/\.pdf$/i.test(fileName) ||
-        !Number.isSafeInteger(size) || size < 5) return null;
+        !Number.isSafeInteger(size)) return null;
+    if (size < 5) throw new Error(PDF_IMPORT_ERRORS.empty);
     if (size > PDF_IMPORT_LIMITS.fileBytes) throw new Error(PDF_IMPORT_ERRORS.fileSize);
     if (pendingDroppedImports >= PDF_IMPORT_LIMITS.concurrent) throw new Error(PDF_IMPORT_ERRORS.busy);
     pendingDroppedImports += 1;

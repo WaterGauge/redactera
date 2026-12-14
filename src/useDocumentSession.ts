@@ -203,7 +203,7 @@ export function useDocumentSession(initialStatus: string) {
     try {
       const path = await window.electronAPI.importDroppedFile(file);
       if (!isCurrentFileLoad(request)) return;
-      if (!path) throw new Error('无法保存文件');
+      if (!path) throw new Error(actionErrors.dropFailed);
       changeInput({ filePath: path, fileName: file.name }, '', true);
     } catch (error) { finishFileLoad(request, error); }
   };

@@ -393,7 +393,10 @@ export function registerCoreHandlers({
     return { success: true };
   });
 
-  const importDropped = createDroppedPdfImporter({ temporaryRoot: () => session.directory, pathValidator, fsImpl });
+  const importDropped = createDroppedPdfImporter({
+    temporaryRoot: () => session.directory, pathValidator, fsImpl,
+    onFailure: reason => logger.log(`Dropped PDF import failed: ${reason}`, 'WARN'),
+  });
   ipcMain.handle('file:saveDragged', async (event, payload: unknown) => {
     const isOwner = () => Boolean(owningPage(event, mainWindowProvider(), pageUrl));
     if (!isOwner()) return null;
