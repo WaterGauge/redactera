@@ -71,13 +71,23 @@ def fit_local_span(gray: np.ndarray, tokens: Sequence[OCRToken], indexes: tuple[
     for index, step in ((first, -1), (last, 1)):
         char = tokens[index]
         neighbor = index + step
-        if not 0 <= neighbor < len(tokens) or tokens[neighbor].line_id != char.line_id:
-            # A line end has no competing character. Follow ink crossing
-            # the reported edge, without moving the edge into the target.
-            vertical = box.height > box.width
-            image = gray.T if vertical else gray
-            axis = int(vertical)
-            side = axis + (2 if step > 0 else 0)
+        free = not 0 <= neighbor < len(tokens) or tokens[neighbor].line_id != char.line_id
+        if free:
+            neighbor = index - step
+        # An inward neighbor gives the reverse direction at a free end.
+        # For an isolated glyph there is no reading order; default to horizontal.
+        vertical, end = False, step > 0
+        if 0 <= neighbor < len(tokens) and tokens[neighbor].line_id == char.line_id:
+            other = tokens[neighbor]
+            dx = other.x + other.w / 2 - char.x - char.w / 2
+            dy = other.y + other.h / 2 - char.y - char.h / 2
+            vertical = abs(dy) > abs(dx)
+            end = ((dy if vertical else dx) > 0) != free
+        axis = int(vertical)
+        side = axis + 2 * int(end)
+        image = gray.T if vertical else gray
+        if free:
+            step = 1 if end else -1
             top, bottom = round(box[1 - axis]), round(box[3 - axis])
             pos = round(box[side])
             radius = (bottom - top) // 3
@@ -90,17 +100,10 @@ def fit_local_span(gray: np.ndarray, tokens: Sequence[OCRToken], indexes: tuple[
                 padded[side] += step * int(clear[0]) * scale
             continue
         other = tokens[neighbor]
-        dx = other.x + other.w / 2 - char.x - char.w / 2
-        dy = other.y + other.h / 2 - char.y - char.h / 2
-        vertical = abs(dy) > abs(dx)
-        axis = int(vertical)
-        end = (dy if vertical else dx) > 0
-        side = axis + 2 * int(end)
         start, width = (char.y, char.h) if vertical else (char.x, char.w)
         adjacent, size = (other.y, other.h) if vertical else (other.x, other.w)
         position = (box[side] + (adjacent if end else adjacent + size)) / 2
         lower, upper = sorted((start + width / 2, adjacent + size / 2))
-        image = gray.T if vertical else gray
         top, bottom = round(box[1 - axis]), round(box[3 - axis])
         radius = (bottom - top) / 2
         lo, hi = max(0, round(position - radius)), round(position + radius)

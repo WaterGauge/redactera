@@ -937,7 +937,11 @@ class PDFProcessor:
         return result
 
     @staticmethod
-    def _local_paragraphs(lines: dict[str, fitz.Rect]) -> dict[str, fitz.Rect]:
+    def _horizontal_rules(gray: Any, left: int, right: int, top: int, bottom: int) -> Any:
+        return ((gray[top:bottom, left:right] < 160).mean(axis=1) > 0.9).nonzero()[0] + top
+
+    @classmethod
+    def _local_paragraphs(cls, lines: dict[str, fitz.Rect], gray: Any) -> dict[str, fitz.Rect]:
         """Map lines to shared bounds for expansion only, preserving OCR reading order."""
         blocks: list[tuple[fitz.Rect, fitz.Rect]] = []
         by_line: dict[str, fitz.Rect] = {}
@@ -949,6 +953,12 @@ class PDFProcessor:
                 if (-0.25 * height <= gap <= 0.75 * height
                         and abs(line.x0 - block.x0) <= 2 * line.height
                         and line.x0 < block.x1 and block.x0 < line.x1):
+                    # A horizontal rule separating cells breaks a column of aligned text.
+                    top = round((previous.y0 + previous.y1) / 2)
+                    bottom = round((line.y0 + line.y1) / 2)
+                    left, right = round(min(previous.x0, line.x0)), round(max(previous.x1, line.x1))
+                    if cls._horizontal_rules(gray, left, right, top, bottom).size:
+                        continue
                     block.include_rect(line)
                     blocks[i] = (block, line)
                     by_line[key] = block
@@ -1169,7 +1179,7 @@ class PDFProcessor:
             return [], warnings
 
         line_rects = self._build_ocr_group_rects(normalized_tokens, group="line")
-        block_rects = (self._local_paragraphs(line_rects) if gray is not None and settings.redaction_scope == "paragraph"
+        block_rects = (self._local_paragraphs(line_rects, gray) if gray is not None and settings.redaction_scope == "paragraph"
                        else self._build_ocr_group_rects(normalized_tokens, group="block"))
         rects: list[fitz.Rect] = []
 
@@ -1223,6 +1233,15 @@ class PDFProcessor:
                     fit_local_span(gray, normalized_tokens, match.token_indexes, raw_rect,
                                    target, scale_to_pdf, settings.redaction_scope == "loose")
                     padded = (padded | target) & fitz.Rect(0, 0, page_width, page_height)
+                    if settings.redaction_scope == "paragraph":
+                        # Stop extra padding before a cell border, never inside the text box.
+                        left, right = round(group_rect.x0), round(group_rect.x1)
+                        above = self._horizontal_rules(gray, left, right, int(padded.y0 / scale_y), round(group_rect.y0))
+                        below = self._horizontal_rules(gray, left, right, round(group_rect.y1), math.ceil(padded.y1 / scale_y))
+                        if above.size:
+                            padded.y0 = min(scaled_rect.y0, (above[-1] + 2) * scale_y)
+                        if below.size:
+                            padded.y1 = max(scaled_rect.y1, (below[0] - 1) * scale_y)
                 append_rect(padded, match.approximate)
 
         return rects, warnings
