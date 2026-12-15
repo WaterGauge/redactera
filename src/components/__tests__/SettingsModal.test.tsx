@@ -121,7 +121,9 @@ describe('SettingsModal', () => {
     render(<SettingsModal initialPage="rules" onClose={mockOnClose} />);
 
     const slider = await screen.findByLabelText('遮盖范围');
-    fireEvent.change(slider, { target: { value: '3' } });
+    expect(slider).toHaveAttribute('aria-valuetext', '常规');
+    fireEvent.change(slider, { target: { value: '4' } });
+    expect(slider).toHaveAttribute('aria-valuetext', '整段');
 
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
 
