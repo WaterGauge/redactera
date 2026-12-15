@@ -171,7 +171,8 @@ def test_local_paragraph_expansion_keeps_columns_and_following_block_separate(pr
               for index, (word, x, y) in enumerate([
                   ("first", 20, 10), ("other", 240, 10),
                   ("SECRET", 20, 40), ("column", 240, 40),
-                  ("last", 20, 70), ("public", 20, 140)])]
+                  ("last", 20, 70), ("public", 20, 110)])]
+    values[-1]["h"] = 36  # A larger heading after a full line of whitespace.
     for scope, expected in [("line", (18, 38, 142, 62)), ("paragraph", (18, 8, 142, 92))]:
         rects, _ = processor._find_ocr_rects_with_warnings(
             values, "SECRET", 180, 400, 1, normalize_settings({"redaction_scope": scope}),

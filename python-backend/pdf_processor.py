@@ -939,20 +939,23 @@ class PDFProcessor:
     @staticmethod
     def _local_paragraphs(lines: dict[str, fitz.Rect]) -> dict[str, fitz.Rect]:
         """Map lines to shared bounds for expansion only, preserving OCR reading order."""
-        blocks: list[fitz.Rect] = []
+        blocks: list[tuple[fitz.Rect, fitz.Rect]] = []
         by_line: dict[str, fitz.Rect] = {}
         for key, line in sorted(lines.items(), key=lambda item: item[1].y0):
-            for block in reversed(blocks):
-                gap = line.y0 - block.y1
-                if (-0.25 * line.height <= gap <= line.height
+            for i in reversed(range(len(blocks))):
+                block, previous = blocks[i]
+                gap = line.y0 - previous.y1
+                height = min(previous.height, line.height)
+                if (-0.25 * height <= gap <= 0.75 * height
                         and abs(line.x0 - block.x0) <= 2 * line.height
                         and line.x0 < block.x1 and block.x0 < line.x1):
                     block.include_rect(line)
+                    blocks[i] = (block, line)
                     by_line[key] = block
                     break
             else:
                 by_line[key] = fitz.Rect(line)
-                blocks.append(by_line[key])
+                blocks.append((by_line[key], line))
         return by_line
 
     def _match_is_unstable_for_paddle(self, match: OCRMatch, tokens: Sequence[OCRToken], keyword: str) -> bool:
@@ -1212,18 +1215,14 @@ class PDFProcessor:
 
             padding = self._padding_for_scope(settings.redaction_scope)
             for group_rect in group_rects:
-                scaled_rect = fitz.Rect(
-                    group_rect.x0 * scale_to_pdf,
-                    group_rect.y0 * scale_y,
-                    group_rect.x1 * scale_to_pdf,
-                    group_rect.y1 * scale_y,
-                )
+                scaled_rect = group_rect * fitz.Matrix(scale_to_pdf, scale_y)
                 padded = self._pad_rect(scaled_rect, padding, page_width, page_height)
                 if gray is not None:
-                    target = self._pad_rect(raw_rect * scale_to_pdf, padding, page_width, page_height)
+                    target = (padded if group_rect is raw_rect else
+                              self._pad_rect(raw_rect * scale_to_pdf, padding, page_width, page_height))
                     fit_local_span(gray, normalized_tokens, match.token_indexes, raw_rect,
                                    target, scale_to_pdf, settings.redaction_scope == "loose")
-                    padded = padded | target if settings.redaction_scope in ("line", "paragraph") else target
+                    padded = (padded | target) & fitz.Rect(0, 0, page_width, page_height)
                 append_rect(padded, match.approximate)
 
         return rects, warnings

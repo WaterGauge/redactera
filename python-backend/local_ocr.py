@@ -85,8 +85,9 @@ def fit_local_span(gray: np.ndarray, tokens: Sequence[OCRToken], indexes: tuple[
                      else image[top:bottom, max(0, pos - radius):pos][:, ::-1])
             clear = np.flatnonzero((strip >= 250).all(axis=0))
             if clear.size:
-                extend = max if step > 0 else min
-                padded[side] = extend(padded[side], (pos + step * int(clear[0])) * scale)
+                # Preserve the scope's margin beyond the ink, including
+                # fractional pixels introduced when the PDF is rendered.
+                padded[side] += step * int(clear[0]) * scale
             continue
         other = tokens[neighbor]
         dx = other.x + other.w / 2 - char.x - char.w / 2
