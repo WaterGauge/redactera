@@ -43,7 +43,7 @@ export function errorCode(error: unknown, context: ErrorContext): ErrorCode {
   if (/带数字签名/.test(message)) return 'signedPdf';
   if (/无法安全清理嵌入字体/.test(message)) return 'font';
   if (/图像无法安全地局部打码/.test(message)) return 'image';
-  if (/tesseract.*(?:not installed|not in your PATH|could not process the page)/i.test(message)) return 'localOcr';
+  if (message.includes('Local OCR model unavailable')) return 'localOcr';
   if (/Paddle|Baidu|百度|HTTPS|paddle_api_url/.test(message)) {
     if (/401|403|Token Invalid|invalid.*(?:token|key)|token.*(?:invalid|required)|凭证|requires both/i.test(message)) return 'ocrCredentials';
     if (/HTTPS|URL|paddle_api_url/.test(message)) return 'ocrAddress';

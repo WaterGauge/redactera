@@ -32,7 +32,6 @@ class TestPDFProcessor:
         assert processor._ocr_cache == {}
         assert processor._temp_files == []
         assert processor._baidu_token_cache == {}
-        assert processor._tesseract_configured == False
 
     def test_cleanup(self):
         """测试清理临时文件"""
@@ -213,43 +212,14 @@ class TestPDFProcessor:
         assert rects[0].x0 == pytest.approx(8.0)
         assert rects[0].x1 == pytest.approx(62.0)
 
-    @patch("pdf_processor.read_ocr_data")
-    def test_get_page_ocr_data_normalizes_local_ocr_tokens(self, mock_image_to_data):
-        processor = PDFProcessor()
+    @patch("pdf_processor.read_ocr_data", return_value={"tokens": []})
+    def test_get_page_ocr_data_scales_local_pixels(self, read):
         page = Mock()
-        pixmap = Mock()
-        pixmap.tobytes.return_value = b"fake-png"
-        page.get_pixmap.return_value = pixmap
-        mock_image_to_data.return_value = {
-            "text": [" SECRET ", "", "skip"],
-            "conf": ["95", "88", "-1"],
-            "left": [10, 20, 30],
-            "top": [11, 21, 31],
-            "width": [12, 22, 32],
-            "height": [13, 23, 33],
-            "block_num": [1, 1, 2],
-            "par_num": [1, 1, 1],
-            "line_num": [1, 2, 3],
-        }
-
-        result = processor._get_page_ocr_data(page, dpi=144, lang="eng")
-
+        page.get_pixmap.return_value.tobytes.return_value = b"fake-png"
+        result = PDFProcessor()._get_page_ocr_data(page, dpi=144)
         page.get_pixmap.assert_called_once_with(dpi=144)
-        mock_image_to_data.assert_called_once()
-        assert result["scale_to_pdf"] == pytest.approx(0.5)
-        assert result["tokens"] == [
-            {
-                "text": "SECRET",
-                "x": 10.0,
-                "y": 11.0,
-                "w": 12.0,
-                "h": 13.0,
-                "line_id": "block-1-par-1-line-1",
-                "block_id": "block-1-par-1",
-                "source": "local",
-                "coarse": False,
-            }
-        ]
+        read.assert_called_once_with(b"fake-png")
+        assert result == {"tokens": [], "scale_to_pdf": 0.5}
 
     def test_normalize_settings_rejects_invalid_redaction_scope(self):
         with pytest.raises(ValueError, match="redaction_scope"):

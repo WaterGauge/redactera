@@ -198,10 +198,11 @@ describe('real settings manager credential boundary', () => {
     const h = harness(legacy, true, platform);
     const value = h.read();
     expect(value).toMatchObject({
-      ocr_mode: 'paddle', ocr_language: 'chi_tra+eng', export_dpi: 300, fuzzy_match_enabled: true,
+      ocr_mode: 'paddle', export_dpi: 300, fuzzy_match_enabled: true,
       redaction_scope: DEFAULT_SETTINGS.redaction_scope, credential_storage_status: 'available',
     });
     for (const key of keys) expect(value[key]).toBe(`${SECRET}-${key}`);
+    expect(value).not.toHaveProperty('ocr_language');
     expect(h.raw).toBe(JSON.stringify(legacy));
     expect(h.fsImpl.writeFileSync).not.toHaveBeenCalled();
   });

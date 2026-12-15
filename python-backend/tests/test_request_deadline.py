@@ -145,16 +145,18 @@ def test_paddle_result_download_is_capped_by_remaining_budget(tmp_path, monkeypa
     assert calls == [3, 2.5]  # Five seconds of polling wait, then the actual HTTP time.
 
 
-def test_local_tesseract_receives_the_remaining_budget(monkeypatch):
-    import pdf_processor
-    context, _ = clock(monkeypatch)
-    pix = Mock(width=1, height=1); pix.tobytes.return_value = b'fake-png'
-    page = Mock(); page.get_pixmap.return_value = pix
-    ocr = Mock(return_value={'text': []})
-    monkeypatch.setattr(pdf_processor, 'read_ocr_data', ocr)
-    with context.request_scope(1002000):
-        pdf_processor.PDFProcessor()._get_page_ocr_data(page)
-    assert ocr.call_args.kwargs['timeout'] == 2
+def test_local_ocr_discards_inference_after_deadline(monkeypatch):
+    import local_ocr
+    from PIL import Image
+    from io import BytesIO
+    context, tick = clock(monkeypatch)
+    png = BytesIO()
+    Image.new("L", (20, 20)).save(png, format="PNG")
+    def late(_image):
+        tick[0] += 3
+    monkeypatch.setattr(local_ocr, "_engine", lambda: late)
+    with context.request_scope(1002000), pytest.raises(TimeoutError):
+        local_ocr.read_ocr_data(png.getvalue())
 
 
 def test_processor_finishing_after_deadline_cannot_return_success(monkeypatch, capsys):

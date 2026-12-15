@@ -343,10 +343,10 @@ export function useDocumentSession(initialStatus: string) {
       let result = current.result;
       let exportOptions = operation.options;
       if (!resultReady(current) || !result) {
-        const { paddle_api_url, ocr_language, export_dpi, fuzzy_match_enabled,
+        const { paddle_api_url, export_dpi, fuzzy_match_enabled,
           fuzzy_match_threshold, redaction_scope } = operation.input.settings;
         const settings = { ocr_mode: effectiveOcrMode(operation.input.settings), paddle_api_url,
-          ocr_language, export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope };
+          export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope };
         const response = await runBackend(operation, 'desensitize', {
           file_path: operation.input.filePath, keywords: [...operation.input.keywords], settings,
         }) as { output_path: string; warnings?: DesensitizationWarning[]; sanitization?: SanitizationSummary; review: ReviewReport };

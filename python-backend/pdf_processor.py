@@ -8,7 +8,6 @@ import io
 import math
 import os
 import shutil
-import sys
 import tempfile
 import time
 import zipfile
@@ -18,14 +17,13 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequenc
 from urllib.parse import quote
 
 import pymupdf as fitz
-import pytesseract
 import requests
 from fontTools.cffLib import CFFFontSet
 from fontTools.ttLib import TTFont
 
 from request_context import check_deadline, report_progress, request_timeout, wait_for
 from diagnostics import UserFacingError, log_event
-from local_ocr import read_ocr_data
+from local_ocr import read_ocr_data, refine_edges
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
 
 ProgressCallback = Callable[[str], None]
@@ -34,10 +32,8 @@ WarningDict = dict[str, Any]
 
 ALLOWED_OCR_MODES = {"local", "paddle", "baidu"}
 ALLOWED_REDACTION_SCOPES = {"strict", "normal", "loose", "line", "paragraph"}
-ALLOWED_OCR_LANGUAGES = {"chi_sim+eng", "chi_tra+eng", "eng"}
 ALLOWED_EXPORT_DPI = {150, 200, 300}
 DEFAULT_FUZZY_THRESHOLD = 0.7
-LOCAL_OCR_REVIEW_SCORE = 80.0  # Tesseract score out of 100, not a probability.
 MAX_OUTLINE_OCR_PIXELS = 20_000_000
 OUTLINE_COMPACT_RECTANGLE_COUNT = 6
 OUTLINE_COMPACT_RECTANGLE_ASPECT = 2.0
@@ -68,7 +64,6 @@ class RedactionSettings:
     paddle_token: str = ""
     baidu_api_key: str = ""
     baidu_secret_key: str = ""
-    ocr_language: str = "chi_sim+eng"
     export_dpi: int = 150
     fuzzy_match_enabled: bool = False
     fuzzy_match_threshold: float = DEFAULT_FUZZY_THRESHOLD
@@ -88,6 +83,8 @@ class OCRToken:
     source: str = "local"
     coarse: bool = False
     block_inferred: bool = False
+    word_id: str = ""
+    vertical: bool = False
 
 
 @dataclass(frozen=True)
@@ -170,10 +167,6 @@ def normalize_settings(settings: Optional[Mapping[str, object]]) -> RedactionSet
     if export_dpi not in ALLOWED_EXPORT_DPI:
         raise ValueError(f"export_dpi must be one of {sorted(ALLOWED_EXPORT_DPI)}")
 
-    ocr_language = _coerce_string(raw.get("ocr_language", "chi_sim+eng"), "ocr_language")
-    if ocr_language not in ALLOWED_OCR_LANGUAGES:
-        raise ValueError(f"ocr_language must be one of {sorted(ALLOWED_OCR_LANGUAGES)}")
-
     fuzzy_match_enabled = _coerce_bool(raw.get("fuzzy_match_enabled", False), "fuzzy_match_enabled")
     fuzzy_match_threshold = _coerce_float(raw.get("fuzzy_match_threshold", DEFAULT_FUZZY_THRESHOLD), "fuzzy_match_threshold")
     if not 0 <= fuzzy_match_threshold <= 1:
@@ -198,7 +191,6 @@ def normalize_settings(settings: Optional[Mapping[str, object]]) -> RedactionSet
         paddle_token=paddle_token,
         baidu_api_key=baidu_api_key,
         baidu_secret_key=baidu_secret_key,
-        ocr_language=ocr_language,
         export_dpi=export_dpi,
         fuzzy_match_enabled=fuzzy_match_enabled,
         fuzzy_match_threshold=fuzzy_match_threshold,
@@ -218,7 +210,6 @@ class PDFProcessor:
         self._ocr_cache: dict[str, dict[str, Any]] = {}
         self._temp_files: list[str] = []
         self._baidu_token_cache: dict[str, Any] = {}
-        self._tesseract_configured = False
 
     def cleanup(self) -> None:
         """Delete tracked temporary files and directories."""
@@ -243,63 +234,14 @@ class PDFProcessor:
 
         return len(page.get_text().strip()) == 0
 
-    def _get_page_ocr_data(self, page: fitz.Page, dpi: int = 300, lang: str = "chi_sim+eng",
+    def _get_page_ocr_data(self, page: fitz.Page, dpi: int = 300,
                            *, png: bytes | None = None) -> dict[str, Any]:
         """Run local OCR for a page and return normalized token metadata."""
 
-        if getattr(sys, "frozen", False) and not self._tesseract_configured:
-            base_path = sys._MEIPASS  # type: ignore[attr-defined]
-            if sys.platform == "darwin":
-                pytesseract.pytesseract.tesseract_cmd = os.path.join(base_path, "tesseract", "tesseract")
-                os.environ["TESSDATA_PREFIX"] = os.path.join(base_path, "tesseract", "tessdata")
-            elif sys.platform == "win32":
-                pytesseract.pytesseract.tesseract_cmd = os.path.join(base_path, "tesseract", "tesseract.exe")
-                os.environ["TESSDATA_PREFIX"] = os.path.join(base_path, "tesseract", "tessdata")
-            self._tesseract_configured = True
-
-        scale_to_pdf = 72.0 / dpi
+        check_deadline()
         if png is None:
             png = page.get_pixmap(dpi=dpi).tobytes("png")
-        check_deadline()
-        data = read_ocr_data(png, lang, timeout=request_timeout())
-
-        tokens: list[dict[str, Any]] = []
-        low_score_text: list[str] = []
-        for index in range(len(data["text"])):
-            text = str(data["text"][index]).strip()
-            if not text:
-                continue
-            try:
-                confidence = float(data["conf"][index])
-            except (TypeError, ValueError):
-                confidence = -1
-            if not math.isfinite(confidence):
-                confidence = -1
-            if 0 <= confidence < LOCAL_OCR_REVIEW_SCORE:
-                low_score_text.append(text)
-            if confidence <= 0:
-                continue
-            block_num = int(data.get("block_num", [0])[index])
-            par_num = int(data.get("par_num", [0])[index])
-            line_num = int(data.get("line_num", [index])[index])
-            tokens.append(
-                {
-                    "text": text,
-                    "x": float(data["left"][index]),
-                    "y": float(data["top"][index]),
-                    "w": float(data["width"][index]),
-                    "h": float(data["height"][index]),
-                    "line_id": f"block-{block_num}-par-{par_num}-line-{line_num}",
-                    "block_id": f"block-{block_num}-par-{par_num}",
-                    "source": "local",
-                    "coarse": False,
-                }
-            )
-
-        result: dict[str, Any] = {"tokens": tokens, "scale_to_pdf": scale_to_pdf}
-        if low_score_text:
-            result["low_confidence_lines"] = _unique_in_order(low_score_text)
-        return result
+        return {**read_ocr_data(png), "scale_to_pdf": 72.0 / dpi}
 
     @staticmethod
     def _has_outline_candidates(page: fitz.Page) -> bool:
@@ -393,7 +335,7 @@ class PDFProcessor:
                 "请对照原件核对本页，或降低识别分辨率后重试。", "page")
             data = None
         else:
-            data = self._get_page_ocr_data(page, dpi=settings.export_dpi, lang=settings.ocr_language, png=png)
+            data = self._get_page_ocr_data(page, dpi=settings.export_dpi, png=png)
             warning = _warning("outline_text", "", [], "本页含有疑似轮廓文字。识别遗漏的文字可能仍留在导出文件中。",
                 "同一关键词在本页其他位置的命中只覆盖报告标出的区域。",
                 "请对照原件核对本页的轮廓文字。", "page")
@@ -634,11 +576,7 @@ class PDFProcessor:
                 return cached
             raise RuntimeError(f"PaddleOCR cache miss for page_key={page_key}. 请确保已调用预取。")
 
-        if page_key in self._ocr_cache:
-            return self._ocr_cache[page_key]
-        result = self._get_page_ocr_data(page, dpi=settings.export_dpi, lang=settings.ocr_language)
-        self._ocr_cache[page_key] = result
-        return result
+        return self._get_page_ocr_data(page, dpi=settings.export_dpi)
 
     def _normalize_for_match(self, text: str) -> str:
         """Normalize text for matching by removing all whitespace."""
@@ -972,6 +910,8 @@ class PDFProcessor:
                     source=source,
                     coarse=coarse,
                     block_inferred=block_inferred,
+                    word_id=str(token.get("word_id", "")) if isinstance(token, Mapping) else "",
+                    vertical=bool(token.get("vertical")) if isinstance(token, Mapping) else False,
                 )
             )
         return normalized
@@ -1041,25 +981,10 @@ class PDFProcessor:
             return []
 
         matches: list[OCRMatch] = []
-        if not allow_multi_token:
-            for index, token in enumerate(tokens):
-                normalized_text = self._normalize_for_match(token.text)
-                if normalized_keyword not in normalized_text:
-                    continue
-                rect = fitz.Rect(token.x, token.y, token.x + token.w, token.y + token.h)
-                matches.append(
-                    OCRMatch(
-                        rect=rect,
-                        token_indexes=(index,),
-                        line_ids=(token.line_id,),
-                        block_ids=(token.block_id,),
-                    )
-                )
-            return matches
-
-        tokens_by_line: dict[str, list[int]] = {}
+        tokens_by_line: dict[str | tuple[str, str | int], list[int]] = {}
         for index, token in enumerate(tokens):
-            tokens_by_line.setdefault(token.line_id, []).append(index)
+            group = token.line_id if allow_multi_token else (token.line_id, token.word_id or index)
+            tokens_by_line.setdefault(group, []).append(index)
 
         for line_indexes in tokens_by_line.values():
             line_tokens = [tokens[index] for index in line_indexes]
@@ -1166,9 +1091,9 @@ class PDFProcessor:
             return []
 
         matches: list[OCRMatch] = []
-        tokens_by_line: dict[str, list[int]] = {}
+        tokens_by_line: dict[str | tuple[str, str | int], list[int]] = {}
         for index, token in enumerate(tokens):
-            group = token.line_id if allow_multi_token else f"token-{index}"
+            group = token.line_id if allow_multi_token else (token.line_id, token.word_id or index)
             tokens_by_line.setdefault(group, []).append(index)
 
         for line_indexes in tokens_by_line.values():
@@ -1209,6 +1134,7 @@ class PDFProcessor:
         settings: RedactionSettings,
         scale_y_to_pdf: Optional[float] = None,
         match_details: Optional[list[tuple[fitz.Rect, bool]]] = None,
+        raster: Any = None,
     ) -> tuple[list[fitz.Rect], list[WarningDict]]:
         """Find OCR redaction rectangles and warnings under the configured scope."""
 
@@ -1279,10 +1205,10 @@ class PDFProcessor:
                     group_rect.x1 * scale_to_pdf,
                     group_rect.y1 * scale_y,
                 )
-                append_rect(
-                    self._pad_rect(scaled_rect, self._padding_for_scope(settings.redaction_scope), page_width, page_height),
-                    match.approximate,
-                )
+                padded = self._pad_rect(scaled_rect, self._padding_for_scope(settings.redaction_scope), page_width, page_height)
+                if raster is not None and len(match.line_ids) == 1 and settings.redaction_scope not in ("line", "paragraph"):
+                    refine_edges(group_rect, padded, raster, normalized_tokens[match.token_indexes[0]].vertical, scale_to_pdf)
+                append_rect(padded, match.approximate)
 
         return rects, warnings
 
@@ -1797,8 +1723,8 @@ class PDFProcessor:
                     low_score_text = ocr_data.get("low_confidence_lines", [])
                     if low_score_text:
                         warning = _warning("low_confidence", "", low_score_text,
-                            "本地 OCR 存在识别评分低于80/100的文字。",
-                            "低分文字可能出现漏字或错字，关键词匹配可能遗漏。",
+                            "本页有些字可能识别不准。",
+                            "漏字或错字可能导致关键词没有被遮盖。",
                             "请对照原件逐页核对识别内容与打码结果。", "page")
                         warning["page"] = page_num + 1
                         warnings.append(warning)
@@ -1822,6 +1748,7 @@ class PDFProcessor:
                             settings=normalized_settings,
                             scale_y_to_pdf=ocr_data.get("scale_y_to_pdf"),
                             match_details=ocr_details,
+                            raster=ocr_data.get("raster"),
                         )
                         keyword_details.extend((keyword, rect * ocr_to_pdf, method)
                                                for rect, method in ocr_details)

@@ -13,7 +13,7 @@ from pdf_processor import PDFProcessor
 def ignore_outline_recognition_accuracy(monkeypatch):
     # Keep the final vector checks deterministic. The actual outline OCR is
     # exercised in the Electron workflow with a known source-positive fixture.
-    monkeypatch.setattr("pdf_processor.read_ocr_data", lambda *_args, **_kwargs: {"text": []})
+    monkeypatch.setattr("pdf_processor.read_ocr_data", lambda *_args, **_kwargs: {"tokens": []})
 
 
 @pytest.fixture

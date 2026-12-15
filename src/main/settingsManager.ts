@@ -71,7 +71,7 @@ function persistentSettings(settings: AppSettings, disk?: DiskState): StoredSett
     _seen_changelog: disk.seenChangelog, _ignored_update: disk.ignoredUpdate }),
     ocr_mode: settings.ocr_mode, paddle_api_url: settings.paddle_api_url,
     paddle_token: settings.paddle_token, baidu_api_key: settings.baidu_api_key,
-    baidu_secret_key: settings.baidu_secret_key, ocr_language: settings.ocr_language,
+    baidu_secret_key: settings.baidu_secret_key,
     export_dpi: settings.export_dpi, fuzzy_match_enabled: settings.fuzzy_match_enabled,
     fuzzy_match_threshold: settings.fuzzy_match_threshold, redaction_scope: settings.redaction_scope,
     automatic_update_checks: settings.automatic_update_checks,

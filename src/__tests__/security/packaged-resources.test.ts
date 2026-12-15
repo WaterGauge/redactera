@@ -40,7 +40,7 @@ function fixture() {
   const manifest = { contract: build.contract(root), platform: 'win32', arch: 'x64',
     executable: 'python_backend.exe', executableSha256: crypto.createHash('sha256').update(binary).digest('hex'),
     pythonLicensesSha256: crypto.createHash('sha256').update(pythonLicenses).digest('hex'),
-    ocrSha256: { [path.join(root, 'private-build-input', 'tesseract.exe')]: 'synthetic hash' },
+    ocrSha256: { [path.join(root, 'private-build-input', 'recognition.onnx')]: 'synthetic hash' },
     internalNote: 'SYNTHETIC_PRIVATE_BUILD_NOTE' };
   const raw = JSON.stringify(manifest);
   fs.writeFileSync(path.join(dist, 'backend-manifest.json'), raw);

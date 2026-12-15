@@ -228,13 +228,13 @@ export function registerCoreHandlers({
     if (processing) throw new Error('Python backend is busy');
     let cloudRecipient: string | undefined;
     if (action === 'desensitize') {
-      const { ocr_mode, paddle_api_url, ocr_language, export_dpi, fuzzy_match_enabled,
+      const { ocr_mode, paddle_api_url, export_dpi, fuzzy_match_enabled,
         fuzzy_match_threshold, redaction_scope } = payload.settings as Record<string, unknown>;
       const ocr = ocr_mode === 'paddle' || ocr_mode === 'baidu'
         ? settingsManager.readProcessingOcr({ ocr_mode, paddle_api_url: typeof paddle_api_url === 'string' ? paddle_api_url : '' })
         : { ocr_mode: 'local' as const };
       cloudRecipient = cloudOcrRecipient({ ocr_mode: ocr.ocr_mode, paddle_api_url: ocr.paddle_api_url ?? '' });
-      payload.settings = { ocr_language, export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope, ...ocr };
+      payload.settings = { export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope, ...ocr };
     }
     let settled!: () => void;
     const work = { id: operationId, sender: event.sender, cloudRecipient, cancelled: false,

@@ -2,7 +2,7 @@
 
 项目使用Electron45.3.3、React19、TypeScript5、Python3.11和PyMuPDF。构建工具为Node24、Electron Forge8与PyInstaller6.22.3。Windows与macOS分别使用本机原生工具构建，不能复用另一平台的后端、node_modules或Python虚拟环境。
 
-准备 Node 24、Python 3.11 和 Tesseract 5.5.4 或更新版本，确认 eng、chi_sim、chi_tra 语言数据可用。创建项目 Python 虚拟环境，安装 python-backend/requirements.txt 中的固定依赖，再运行 npm ci。
+准备 Node 24 与 Python 3.11，创建独立的 Python 虚拟环境，安装 `python-backend/requirements.txt` 中的依赖，再运行 `npm ci`。本地识别使用 RapidOCR 随包模型与 ONNX Runtime CPU，无需单独安装识别程序或下载语言数据。
 
 常用命令：
 
@@ -16,9 +16,7 @@ npm run package
 npm run make
 ```
 
-使用 `PDF_DESENSITIZATION_PYTHON` 指定开发后端解释器，`PDF_BUILD_PYTHON` 指定构建解释器。两端均使用 `npm run build:backend`，由同一入口确认 Node 与 Python 的原生系统及架构一致，再运行 `python-backend/build_backend.py`。必要时使用 `PDF_TESSERACT_PATH` 和 `PDF_TESSDATA_DIR` 指定现有 OCR 资源。Windows 变量使用实际 Windows 路径。
-
-Windows 可以在安装 Node 依赖后运行 `node scripts/prepare-windows-ocr.cjs`，将输出的可执行文件路径设为 `PDF_TESSERACT_PATH`。脚本按 [Windows OCR 锁清单](../../scripts/windows-ocr-lock.json) 校验上游归档和提取文件的 SHA256。冻结时，Tesseract 及其依赖（含 OpenSSL）保存在独立的 `tesseract` 子目录，Python 使用自身原生归档中的 OpenSSL。
+使用 `PDF_DESENSITIZATION_PYTHON` 指定开发后端解释器，`PDF_BUILD_PYTHON` 指定构建解释器。两端均使用 `npm run build:backend`，由同一入口确认 Node 与 Python 的原生系统及架构一致，再运行 `python-backend/build_backend.py`。构建会核对冻结包中的检测、方向分类和识别模型 SHA-256，并使用合成文字验证简中、繁中与英文识别。
 
 Windows 11 x64 的 `npm run make` 使用 WiX 构建完整离线 Setup。准备含 MSVC v143（14.44）x86/x64 和 Windows SDK 10.0.26100.0 的 Visual Studio 工具链，并提供 [上游锁](../../scripts/release-upstream.json) 指定的三个原版 x64 VC++ DLL。构建从现有授权工具链的再分发目录逐件核对 SHA-256。[锁定的 WiX 包](../../scripts/windows-installer/wix/toolchain.json) 使用 `.project-state/windows-installer/inputs/wix` 缓存。.NET SDK 10.0.404 运行 WiX，目标系统的 WPF 向导使用 .NET Framework 4.8。构建回提核对 Setup 中唯一的应用 MSI。成品位于 `out/make/wix/x64`。
 

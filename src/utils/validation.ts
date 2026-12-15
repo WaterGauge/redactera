@@ -17,11 +17,6 @@ export function validateSettings(settings: unknown): settings is AppSettings {
     return false;
   }
 
-  // 验证 ocr_language
-  if (!['chi_sim+eng', 'chi_tra+eng', 'eng'].includes(s.ocr_language as string)) {
-    return false;
-  }
-
   if (!['strict', 'normal', 'loose', 'line', 'paragraph'].includes(s.redaction_scope as string)) {
     return false;
   }

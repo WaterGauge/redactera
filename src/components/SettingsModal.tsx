@@ -248,14 +248,7 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
               )}
 
               {(settings.ocr_mode === 'local' || cloudNeedsConsent) && (
-              <div className="form-field">
-                <label className="form-label" htmlFor="ocr-language">{labels.ocrLanguage}</label>
-                <select id="ocr-language" className="form-select" value={settings.ocr_language} onChange={e => set('ocr_language', e.target.value as AppSettings['ocr_language'])}>
-                  <option value="chi_sim+eng">{labels.simplified}</option>
-                  <option value="chi_tra+eng">{labels.traditional}</option>
-                  <option value="eng">{labels.english}</option>
-                </select>
-              </div>
+                <p className="form-help-text">{labels.localLanguages}</p>
               )}
               {(settings.ocr_mode !== 'paddle' || cloudNeedsConsent) && (
               <div className="form-field">

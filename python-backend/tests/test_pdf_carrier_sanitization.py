@@ -22,8 +22,8 @@ PRIVATE = "CR005_PRIVATE_CARRIER"
 @pytest.fixture(autouse=True)
 def ignore_outline_recognition_accuracy(monkeypatch):
     # These cases exercise PDF carriers, not OCR accuracy. The real outline
-    # workflow runs separately with a pinned Tesseract in Electron E2E.
-    monkeypatch.setattr("pdf_processor.read_ocr_data", lambda *_args, **_kwargs: {"text": []})
+    # workflow runs separately with the bundled engine in Electron E2E.
+    monkeypatch.setattr("pdf_processor.read_ocr_data", lambda *_args, **_kwargs: {"tokens": []})
 
 
 @pytest.fixture

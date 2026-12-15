@@ -39,23 +39,22 @@ def test_second_keyword_appearance_is_removed_locally(processor, tmp_path, monke
     before = source.read_bytes()
     calls = []
 
-    def read_ocr(png, lang, **_kwargs):
-        calls.append(lang)
+    def read_ocr(png):
+        calls.append(len(png))
         with Image.open(BytesIO(png)) as image:
             scale = 150 / 72 * unit
             assert image.size == (math.ceil(510 * scale), math.ceil(400 * scale))
             assert image.crop((int(75 * scale), int(60 * scale), int(220 * scale), int(110 * scale))).getextrema() == (255, 255)
             assert image.crop((int(65 * scale), int(145 * scale), int(372 * scale), int(226 * scale))).getextrema()[0] == 0
-            return {"text": ["SECRET"], "conf": [95], "left": [80 * scale], "top": [164 * scale],
-                    "width": [276 * scale], "height": [52 * scale], "block_num": [1], "par_num": [1], "line_num": [1]}
+            return {"tokens": [dict(text="SECRET", x=80*scale, y=164*scale, w=276*scale, h=52*scale)]}
 
     monkeypatch.setattr("pdf_processor.read_ocr_data", read_ocr)
     with (patch.object(processor, "_fetch_paddle_all_pages") as paddle,
           patch.object(processor, "_get_page_ocr_data_baidu") as baidu):
-        result = processor.desensitize(str(source), ["SECRET"], {**settings(mode), "ocr_language": "eng"})
+        result = processor.desensitize(str(source), ["SECRET"], settings(mode))
     paddle.assert_not_called()
     baidu.assert_not_called()
-    assert calls == ["eng"]
+    assert len(calls) == 1
     assert [region["page"] for region in result["review"]["regions"]] == [1, 1]
     warning, = result["warnings"]
     assert (warning["type"], warning["page"]) == ("outline_text", 1)

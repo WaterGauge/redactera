@@ -100,7 +100,7 @@ def benchmark(args):
     report = {"mode": "source" if args.source else "frozen", "nativeAcceptance": False,
               "platform": platform.platform(), "machine": platform.machine(), "pythonHarness": platform.python_version(),
               "binarySha256": hashlib.sha256(binary.read_bytes()).hexdigest(), "workloads": [], "verified": False,
-              "method": "one fresh process per workload; OS caches uncontrolled; synthetic A4 pages; default chi_sim+eng OCR; RSS includes shared-page double counting"}
+              "method": "one fresh process per workload; OS caches uncontrolled; synthetic A4 pages; default local OCR; RSS includes shared-page double counting"}
     for kind, contract in contracts.items():
         worker = None
         record = {"kind": kind, "pageCount": contract["pageCount"], "inputBytes": contract["inputBytes"], "sourceSha256": contract["sha256"]}

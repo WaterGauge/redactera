@@ -166,11 +166,11 @@ def known_ocr(processor, source, secret_rects, public_rect, mode, rotation, user
     boxes = [{"left": math.floor(r.x0), "top": math.floor(r.y0),
               "width": math.ceil(r.x1) - math.floor(r.x0),
               "height": math.ceil(r.y1) - math.floor(r.y0)} for r in pixel_rects]
-    local_data = {"text": words, "conf": [99] * len(words),
-                  "block_num": list(range(1, len(words) + 1)),
-                  "par_num": [1] * len(words), "line_num": [1] * len(words)}
-    for key in ("left", "top", "width", "height"):
-        local_data[key] = [box[key] for box in boxes]
+    local_data = {"tokens": [
+        dict(text=word, x=box["left"], y=box["top"], w=box["width"], h=box["height"],
+             line_id=str(i), block_id=str(i))
+        for i, (word, box) in enumerate(zip(words, boxes))
+    ]}
 
     def local_result(png, *args, **kwargs):
         with Image.open(io.BytesIO(png)) as image:

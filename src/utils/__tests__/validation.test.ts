@@ -6,7 +6,6 @@ describe('validateSettings', () => {
     const validSettings = {
       ocr_mode: 'local',
       export_dpi: 300,
-      ocr_language: 'chi_sim+eng',
       paddle_api_url: 'http://localhost:8000',
       paddle_token: 'test-token',
       baidu_api_key: 'test-key',
@@ -25,7 +24,6 @@ describe('validateSettings', () => {
     const invalidSettings = {
       ocr_mode: 'invalid',
       export_dpi: 300,
-      ocr_language: 'chi_sim+eng',
       paddle_api_url: '',
       paddle_token: '',
       baidu_api_key: '',
@@ -38,20 +36,6 @@ describe('validateSettings', () => {
     const invalidSettings = {
       ocr_mode: 'local',
       export_dpi: 999,
-      ocr_language: 'chi_sim+eng',
-      paddle_api_url: '',
-      paddle_token: '',
-      baidu_api_key: '',
-      baidu_secret_key: '',
-    };
-    expect(validateSettings(invalidSettings)).toBe(false);
-  });
-
-  it('应该拒绝无效的语言设置', () => {
-    const invalidSettings = {
-      ocr_mode: 'local',
-      export_dpi: 300,
-      ocr_language: 'invalid',
       paddle_api_url: '',
       paddle_token: '',
       baidu_api_key: '',
