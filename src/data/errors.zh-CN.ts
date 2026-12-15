@@ -11,7 +11,6 @@ export const actionErrors = {
   cloudBusy: '请先取消正在进行的云识别，再更改识别服务。',
   staleSettings: '设置已变更，请重新读取后再保存。',
   onePdf: '请一次选择一个 PDF 文件。',
-  dropFailed: '无法读取拖入的文件。请先将 PDF 保存到本机，再点击“选择 PDF”打开。',
   missingOutput: '没有生成处理结果，请重试',
   missingExport: '没有生成导出文件，请重试',
 };
@@ -19,6 +18,7 @@ export const actionErrors = {
 export const errorMessages = {
   ...actionErrors,
   open: '无法打开文件，请重新选择 PDF 文件。',
+  dropFailed: '无法读取拖入的文件。请从文件夹中选择已下载的 PDF。',
   process: '处理未完成，请重试；若仍失败，请更换文件或识别方式。',
   export: '无法导出文件，请检查保存位置的权限和可用空间后重试。',
   'settings-read': '无法读取设置，请重新打开设置后重试。',

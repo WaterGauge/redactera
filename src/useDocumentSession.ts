@@ -172,11 +172,11 @@ export function useDocumentSession(initialStatus: string) {
     return request;
   };
   const isCurrentFileLoad = (request: number) => mounted.current && request === fileSequence.current;
-  const finishFileLoad = (request: number, error?: unknown) => {
+  const finishFileLoad = (request: number, error?: ErrorCode) => {
     if (!isCurrentFileLoad(request)) return;
     const current = sessionRef.current;
     commit({ ...current, fileLoading: false,
-      status: error ? { error: errorCode(error, 'open') } : current.status });
+      status: error ? { error } : current.status });
   };
   const handleSelectFile = async () => {
     const request = beginFileLoad();
@@ -184,10 +184,10 @@ export function useDocumentSession(initialStatus: string) {
     try {
       const paths = await window.electronAPI.openFile();
       if (!isCurrentFileLoad(request)) return;
-      if (paths?.length > 1) throw new Error(actionErrors.onePdf);
+      if (paths?.length > 1) return finishFileLoad(request, 'onePdf');
       if (paths?.length) changeInput({ filePath: paths[0], fileName: paths[0].split(/[\\/]/).pop() ?? paths[0] }, '', true);
       else finishFileLoad(request);
-    } catch (error) { finishFileLoad(request, error); }
+    } catch (error) { finishFileLoad(request, errorCode(error, 'open')); }
   };
   const importFiles = async (files: FileList) => {
     if (sessionRef.current.operation?.writing) return;
@@ -203,9 +203,9 @@ export function useDocumentSession(initialStatus: string) {
     try {
       const path = await window.electronAPI.importDroppedFile(file);
       if (!isCurrentFileLoad(request)) return;
-      if (!path) throw new Error(actionErrors.dropFailed);
+      if (!path) return finishFileLoad(request, 'dropFailed');
       changeInput({ filePath: path, fileName: file.name }, '', true);
-    } catch (error) { finishFileLoad(request, error); }
+    } catch (error) { finishFileLoad(request, errorCode(error, 'dropFailed')); }
   };
 
   const editKeywords = (text: string) => {

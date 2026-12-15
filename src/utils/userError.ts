@@ -1,7 +1,7 @@
 import { actionErrors, errorMessages, type ErrorCode } from '../data/errors.zh-CN';
 import { PDF_IMPORT_ERRORS } from '../types/fileImport';
 
-type ErrorContext = 'open' | 'process' | 'export' | 'settings-read' | 'settings-save' | 'log-folder';
+type ErrorContext = 'open' | 'dropFailed' | 'process' | 'export' | 'settings-read' | 'settings-save' | 'log-folder';
 const knownErrors = new Map<string, ErrorCode>();
 for (const key of Object.keys(actionErrors) as (keyof typeof actionErrors)[]) {
   if (key !== 'available') knownErrors.set(actionErrors[key], key);

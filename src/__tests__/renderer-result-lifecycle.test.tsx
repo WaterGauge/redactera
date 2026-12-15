@@ -865,6 +865,16 @@ describe('CR-004 result lifecycle through the real App', () => {
     expect(screen.getByTestId('file-name')).toHaveTextContent('B.pdf');
   });
 
+  it('keeps the current PDF and suggests opening from a folder when a dropped file cannot be read', async () => {
+    await mount();
+    await select('/fixtures/current.pdf');
+    api.importDroppedFile.mockRejectedValueOnce(new Error('NotReadableError: /private/incoming.pdf'));
+    await act(async () => { drop(); });
+    expect(status()).toContain('请从文件夹中选择已下载的 PDF');
+    expect(status()).not.toContain('incoming.pdf');
+    expect(screen.getByTestId('file-name')).toHaveTextContent('current.pdf');
+  });
+
   it('waits for a pending file import before dispatching a disk export', async () => {
     await processed(); const saved = deferred<string>();
     api.importDroppedFile.mockReturnValueOnce(saved.promise);
