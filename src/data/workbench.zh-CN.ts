@@ -1,6 +1,6 @@
 import type { RedactionScope } from '../types/settings';
 
-const scopeLabels = { strict: '严格', normal: '常规', loose: '常规', line: '整行', paragraph: '整段 / 文本块' };
+const scopeLabels = { strict: '严格', normal: '常规', loose: '宽松', line: '整行', paragraph: '整段 / 文本块' };
 
 export const workbench = {
   ocr: { local: '本地识别', baidu: '百度 OCR', paddle: 'PaddleOCR 服务' },

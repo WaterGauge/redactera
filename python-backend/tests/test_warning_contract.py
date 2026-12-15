@@ -29,7 +29,7 @@ def assert_contract(warning, kind):
     assert isinstance(warning["affectedRegions"], list)
 
 
-@pytest.mark.parametrize("scope", ["normal", "loose", "line", "paragraph"])
+@pytest.mark.parametrize("scope", ["strict", "normal", "loose", "line", "paragraph"])
 def test_text_cross_line_has_a_typed_readable_explanation(processor, scope):
     with fitz.open() as document:
         page = document.new_page(width=200, height=200)

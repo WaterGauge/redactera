@@ -94,7 +94,7 @@ it('keeps the dialog and logger unchanged after unavailable encryption, then ret
   await act(async () => { fireEvent.change(token, { target: { value: SECRET } });
   });
   await h.click('匹配与打码');
-  fireEvent.change(screen.getByRole('slider'), { target: { value: '3' } });
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '4' } });
   await h.click('文字识别');
   await h.click('保存');
   expect(screen.getByRole('alert')).toHaveTextContent('系统安全存储不可用');
@@ -119,10 +119,11 @@ it('saves ordinary settings with locked credentials and retains the stored ciphe
   await h.click('编辑已保存的凭据');
   expect(screen.getByText(/已保存的凭证未载入/)).toBeInTheDocument();
   await h.click('匹配与打码');
-  await act(async () => { fireEvent.change(screen.getByRole('slider'), { target: { value: '3' } }); });
+  await h.click('宽松');
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '宽松');
   await h.click('保存');
   expect(h.api.saveSettings).toHaveBeenCalledWith(expect.anything(), false);
-  expect(JSON.parse(h.stored())).toMatchObject({ paddle_token: before, _encrypted: true, redaction_scope: 'paragraph' });
+  expect(JSON.parse(h.stored())).toMatchObject({ paddle_token: before, _encrypted: true, redaction_scope: 'loose' });
 });
 
 it('loads saved credentials only on an explicit edit and supports retry after unlocking', async () => {

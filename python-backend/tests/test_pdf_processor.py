@@ -247,7 +247,7 @@ class TestPDFProcessor:
         with pytest.raises(ValueError, match="scheme"):
             validate_paddle_api_url("ftp://example.com/ocr")
 
-    def test_find_text_rects_strict_scope_skips_cross_line_match(self):
+    def test_find_text_rects_strict_scope_allows_cross_line_match(self):
         processor = PDFProcessor()
         page = MockTextPage(
             text="ABCD\n1234\n",
@@ -263,8 +263,8 @@ class TestPDFProcessor:
 
         rects, warnings = processor._find_text_rects(page, "ABCD1234", normalize_settings({"redaction_scope": "strict"}))
 
-        assert rects == []
-        assert warnings == []
+        assert rects
+        assert warnings
 
     def test_find_text_rects_line_scope_expands_to_full_line(self):
         processor = PDFProcessor()
@@ -318,7 +318,7 @@ class TestPDFProcessor:
         assert rects[0].x1 == pytest.approx(97.0)
         assert rects[0].y1 == pytest.approx(62.0)
 
-    def test_find_ocr_rects_strict_scope_skips_cross_token_match(self):
+    def test_find_ocr_rects_strict_scope_allows_cross_token_match(self):
         processor = PDFProcessor()
         tokens = [
             ("AB", 10, 10, 20, 10),
@@ -334,7 +334,7 @@ class TestPDFProcessor:
             settings=normalize_settings({"redaction_scope": "strict"}),
         )
 
-        assert rects == []
+        assert rects
         assert warnings == []
 
     def test_find_ocr_rects_line_scope_expands_to_full_line(self):

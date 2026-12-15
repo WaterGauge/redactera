@@ -37,14 +37,11 @@ def find(processor, values, scope="normal", enabled=False, sx=1, sy=1):
 def test_exact_cross_line_matrix(processor, source, scope, inferred, parts, enabled):
     values = tokens(source, inferred, parts)
     rects, warnings = find(processor, values, scope, enabled)
-    if scope == "strict":
-        assert rects == [] and warnings == []
-        return
     assert rects
     assert any("跨" in entry["message"] and entry["lines"] == list(parts) for entry in warnings)
     if scope != "paragraph":
         assert len(rects) == len(parts)
-        assert all(rect.height < 25 for rect in rects)
+        assert all(rect.height < 30 for rect in rects)
 
 
 @pytest.mark.parametrize("variant", ["block", "column", "gap", "backward", "overlap",
@@ -158,11 +155,25 @@ def test_actual_scan_redaction_preserves_public_pixels_and_original(processor, t
         assert after[0].get_pixmap(dpi=72, alpha=False, clip=public).samples == before[0].get_pixmap(dpi=72, alpha=False, clip=public).samples
         for rect in pieces:
             pixels = after[0].get_pixmap(dpi=72, alpha=False, clip=rect).samples
-            assert (set(pixels) == {0}) == (scope != "strict")
-        if scope not in ("strict", "paragraph"):
-            gap = fitz.Rect(40, pieces[0].y1 + 3, 70, pieces[1].y0 - 3)
+            assert set(pixels) == {0}
+        if scope != "paragraph":
+            gap = fitz.Rect(40, pieces[0].y1 + 4, 70, pieces[1].y0 - 4)
             assert after[0].get_pixmap(dpi=72, alpha=False, clip=gap).samples == before[0].get_pixmap(dpi=72, alpha=False, clip=gap).samples
-        if scope != "strict":
-            assert any(w["page"] == 1 and "跨" in w["message"] for w in result["warnings"])
+        assert any(w["page"] == 1 and "跨" in w["message"] for w in result["warnings"])
     assert original.read_bytes() == source_bytes
     assert Path(result["output_path"]).exists()
+
+
+def test_local_paragraph_expansion_keeps_columns_and_following_block_separate(processor):
+    import numpy as np
+
+    values = [{"text": word, "line_id": str(index), "x": x, "y": y, "w": 120, "h": 20}
+              for index, (word, x, y) in enumerate([
+                  ("first", 20, 10), ("other", 240, 10),
+                  ("SECRET", 20, 40), ("column", 240, 40),
+                  ("last", 20, 70), ("public", 20, 140)])]
+    for scope, expected in [("line", (18, 38, 142, 62)), ("paragraph", (18, 8, 142, 92))]:
+        rects, _ = processor._find_ocr_rects_with_warnings(
+            values, "SECRET", 180, 400, 1, normalize_settings({"redaction_scope": scope}),
+            gray=np.full((180, 400), 255, dtype=np.uint8))
+        assert rects == [fitz.Rect(expected)]

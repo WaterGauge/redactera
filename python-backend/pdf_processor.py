@@ -23,7 +23,7 @@ from fontTools.ttLib import TTFont
 
 from request_context import check_deadline, report_progress, request_timeout, wait_for
 from diagnostics import UserFacingError, log_event
-from local_ocr import read_ocr_data, refine_edges
+from local_ocr import fit_local_span, read_ocr_data
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
 
 ProgressCallback = Callable[[str], None]
@@ -83,8 +83,6 @@ class OCRToken:
     source: str = "local"
     coarse: bool = False
     block_inferred: bool = False
-    word_id: str = ""
-    vertical: bool = False
 
 
 @dataclass(frozen=True)
@@ -742,7 +740,7 @@ class PDFProcessor:
     def _padding_for_scope(self, scope: str) -> float:
         """Return the configured padding for a redaction scope."""
 
-        return 1.0 if scope == "strict" else 2.0
+        return {"strict": 1.0, "loose": 3.0}.get(scope, 2.0)
 
     def _page_derotation_matrix(self, page: Any) -> fitz.Matrix:
         """Map displayed points to the unrotated visible page origin."""
@@ -814,8 +812,6 @@ class PDFProcessor:
 
         exact_stream_matches = self._search_text_stream(page, keyword, approximate=False)
         for match in exact_stream_matches:
-            if len(match.line_ids) > 1 and settings.redaction_scope == "strict":
-                continue
             self._append_unique_rect(raw_matches, fitz.Rect(match.rect))
             details.append((fitz.Rect(match.rect), False))
             if len(match.line_ids) > 1:
@@ -910,8 +906,6 @@ class PDFProcessor:
                     source=source,
                     coarse=coarse,
                     block_inferred=block_inferred,
-                    word_id=str(token.get("word_id", "")) if isinstance(token, Mapping) else "",
-                    vertical=bool(token.get("vertical")) if isinstance(token, Mapping) else False,
                 )
             )
         return normalized
@@ -941,6 +935,25 @@ class PDFProcessor:
             else:
                 result[key] = rect
         return result
+
+    @staticmethod
+    def _local_paragraphs(lines: dict[str, fitz.Rect]) -> dict[str, fitz.Rect]:
+        """Map lines to shared bounds for expansion only, preserving OCR reading order."""
+        blocks: list[fitz.Rect] = []
+        by_line: dict[str, fitz.Rect] = {}
+        for key, line in sorted(lines.items(), key=lambda item: item[1].y0):
+            for block in reversed(blocks):
+                gap = line.y0 - block.y1
+                if (-0.25 * line.height <= gap <= line.height
+                        and abs(line.x0 - block.x0) <= 2 * line.height
+                        and line.x0 < block.x1 and block.x0 < line.x1):
+                    block.include_rect(line)
+                    by_line[key] = block
+                    break
+            else:
+                by_line[key] = fitz.Rect(line)
+                blocks.append(by_line[key])
+        return by_line
 
     def _match_is_unstable_for_paddle(self, match: OCRMatch, tokens: Sequence[OCRToken], keyword: str) -> bool:
         """Detect Paddle matches that need line-level fallback to avoid false precision."""
@@ -973,7 +986,7 @@ class PDFProcessor:
             region["id"] = group_id
         return warning
 
-    def _find_ocr_exact_matches(self, tokens: Sequence[OCRToken], keyword: str, allow_multi_token: bool) -> list[OCRMatch]:
+    def _find_ocr_exact_matches(self, tokens: Sequence[OCRToken], keyword: str) -> list[OCRMatch]:
         """Find exact OCR matches either within a token or across contiguous tokens in a line."""
 
         normalized_keyword = self._normalize_for_match(keyword)
@@ -981,10 +994,9 @@ class PDFProcessor:
             return []
 
         matches: list[OCRMatch] = []
-        tokens_by_line: dict[str | tuple[str, str | int], list[int]] = {}
+        tokens_by_line: dict[str, list[int]] = {}
         for index, token in enumerate(tokens):
-            group = token.line_id if allow_multi_token else (token.line_id, token.word_id or index)
-            tokens_by_line.setdefault(group, []).append(index)
+            tokens_by_line.setdefault(token.line_id, []).append(index)
 
         for line_indexes in tokens_by_line.values():
             line_tokens = [tokens[index] for index in line_indexes]
@@ -1082,7 +1094,7 @@ class PDFProcessor:
         return matches, warnings
 
     def _find_ocr_approximate_matches(
-        self, tokens: Sequence[OCRToken], keyword: str, threshold: float, allow_multi_token: bool = True,
+        self, tokens: Sequence[OCRToken], keyword: str, threshold: float,
     ) -> list[OCRMatch]:
         """Find approximate OCR matches inside a single line."""
 
@@ -1091,10 +1103,9 @@ class PDFProcessor:
             return []
 
         matches: list[OCRMatch] = []
-        tokens_by_line: dict[str | tuple[str, str | int], list[int]] = {}
+        tokens_by_line: dict[str, list[int]] = {}
         for index, token in enumerate(tokens):
-            group = token.line_id if allow_multi_token else (token.line_id, token.word_id or index)
-            tokens_by_line.setdefault(group, []).append(index)
+            tokens_by_line.setdefault(token.line_id, []).append(index)
 
         for line_indexes in tokens_by_line.values():
             line_tokens = [tokens[index] for index in line_indexes]
@@ -1134,7 +1145,7 @@ class PDFProcessor:
         settings: RedactionSettings,
         scale_y_to_pdf: Optional[float] = None,
         match_details: Optional[list[tuple[fitz.Rect, bool]]] = None,
-        raster: Any = None,
+        gray: Any = None,
     ) -> tuple[list[fitz.Rect], list[WarningDict]]:
         """Find OCR redaction rectangles and warnings under the configured scope."""
 
@@ -1143,19 +1154,20 @@ class PDFProcessor:
             return [], []
         scale_y = scale_to_pdf if scale_y_to_pdf is None else scale_y_to_pdf
 
-        allow_multi_token = settings.redaction_scope != "strict"
-        matches = self._find_ocr_exact_matches(normalized_tokens, keyword, allow_multi_token=allow_multi_token)
-        warnings: list[WarningDict] = []
-        if allow_multi_token:
-            cross_matches, warnings = self._find_ocr_cross_line_matches(normalized_tokens, keyword)
-            matches.extend(cross_matches)
+        matches = self._find_ocr_exact_matches(normalized_tokens, keyword)
+        cross_matches, warnings = self._find_ocr_cross_line_matches(normalized_tokens, keyword)
+        matches.extend(cross_matches)
         if settings.fuzzy_match_enabled:
             matches.extend(self._find_ocr_approximate_matches(
-                normalized_tokens, keyword, settings.fuzzy_match_threshold, allow_multi_token=allow_multi_token,
+                normalized_tokens, keyword, settings.fuzzy_match_threshold,
             ))
 
+        if not matches:
+            return [], warnings
+
         line_rects = self._build_ocr_group_rects(normalized_tokens, group="line")
-        block_rects = self._build_ocr_group_rects(normalized_tokens, group="block")
+        block_rects = (self._local_paragraphs(line_rects) if gray is not None and settings.redaction_scope == "paragraph"
+                       else self._build_ocr_group_rects(normalized_tokens, group="block"))
         rects: list[fitz.Rect] = []
 
         def append_rect(rect: fitz.Rect, approximate: bool) -> None:
@@ -1198,6 +1210,7 @@ class PDFProcessor:
             else:
                 group_rects = [raw_rect]
 
+            padding = self._padding_for_scope(settings.redaction_scope)
             for group_rect in group_rects:
                 scaled_rect = fitz.Rect(
                     group_rect.x0 * scale_to_pdf,
@@ -1205,9 +1218,12 @@ class PDFProcessor:
                     group_rect.x1 * scale_to_pdf,
                     group_rect.y1 * scale_y,
                 )
-                padded = self._pad_rect(scaled_rect, self._padding_for_scope(settings.redaction_scope), page_width, page_height)
-                if raster is not None and len(match.line_ids) == 1 and settings.redaction_scope not in ("line", "paragraph"):
-                    refine_edges(group_rect, padded, raster, normalized_tokens[match.token_indexes[0]].vertical, scale_to_pdf)
+                padded = self._pad_rect(scaled_rect, padding, page_width, page_height)
+                if gray is not None:
+                    target = self._pad_rect(raw_rect * scale_to_pdf, padding, page_width, page_height)
+                    fit_local_span(gray, normalized_tokens, match.token_indexes, raw_rect,
+                                   target, scale_to_pdf, settings.redaction_scope == "loose")
+                    padded = padded | target if settings.redaction_scope in ("line", "paragraph") else target
                 append_rect(padded, match.approximate)
 
         return rects, warnings
@@ -1748,7 +1764,7 @@ class PDFProcessor:
                             settings=normalized_settings,
                             scale_y_to_pdf=ocr_data.get("scale_y_to_pdf"),
                             match_details=ocr_details,
-                            raster=ocr_data.get("raster"),
+                            gray=ocr_data.get("gray"),
                         )
                         keyword_details.extend((keyword, rect * ocr_to_pdf, method)
                                                for rect, method in ocr_details)

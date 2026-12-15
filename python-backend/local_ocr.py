@@ -1,8 +1,15 @@
 """Offline inference using the models shipped with the pinned RapidOCR wheel."""
+from __future__ import annotations
+
 from functools import cache
 from pathlib import Path
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any, Sequence
+
+if TYPE_CHECKING:
+    import numpy as np
+    import pymupdf as fitz
+    from pdf_processor import OCRToken
 
 from request_context import check_deadline
 from diagnostics import UserFacingError
@@ -45,38 +52,76 @@ def read_ocr_data(png: bytes) -> dict[str, Any]:
     tokens = []
     uncertain = []
     for row, text in enumerate(result.txts or ()):
-        line, quad = result.word_results[row], result.boxes[row]
+        line = result.word_results[row]
         if any(score < engine.text_score for _, score, _ in line):
             uncertain.append(text)
-        width, height = np.ptp(quad, axis=0)
-        words = (str(i) for i, word in enumerate(text.split()) for _ in word)
         for char, _, box in line:
             x, y = zip(*box)
             tokens.append(dict(text=char, x=min(x), y=min(y), w=max(x)-min(x), h=max(y)-min(y),
-                               line_id=str(row), word_id=next(words), vertical=bool(height > width)))
-    return {"tokens": tokens, "raster": gray, "low_confidence_lines": uncertain}
+                               line_id=str(row)))
+    return {"gray": gray, "tokens": tokens, "low_confidence_lines": uncertain}
 
 
-def refine_edges(rect: Any, padded: Any, gray: Any, vertical: bool, scale: float) -> None:
-    """Fit the two ends of the matched span to gaps, ignoring continuous underlines."""
+def fit_local_span(gray: np.ndarray, tokens: Sequence[OCRToken], indexes: tuple[int, ...],
+                   box: fitz.Rect, padded: fitz.Rect, scale: float, loose: bool) -> None:
+    """Share whitespace between adjacent characters. Free ends can only expand."""
     import numpy as np
 
-    image = gray.T if vertical else gray
-    left, top, right, bottom = (round(value) for value in rect)
-    if vertical:
-        left, top, right, bottom = top, left, bottom, right
-    radius = (bottom - top) // 2
-    for end, pos in enumerate((left, right)):
-        start = max(0, pos - radius)
-        ink = image[top:bottom, start:pos+radius] < 170
-        ink = ink[ink.mean(axis=1) < 0.8]
-        clear = ~ink.any(axis=0)
-        gaps = np.flatnonzero(clear)
-        if gaps.size:
-            nearest = gaps[np.argmin(abs(gaps + start - pos))]
-            # Place the edge inside the gap to preserve nearby ink after resampling.
-            before = np.flatnonzero(~clear[:nearest])
-            after = np.flatnonzero(~clear[nearest:])
-            first = before[-1] + 1 if before.size else 0
-            last = nearest + after[0] if after.size else len(clear)
-            padded[int(vertical) + 2 * end] = float(start + (first + last) / 2) * scale
+    first, last = indexes[0], indexes[-1]
+    for index, step in ((first, -1), (last, 1)):
+        char = tokens[index]
+        neighbor = index + step
+        if not 0 <= neighbor < len(tokens) or tokens[neighbor].line_id != char.line_id:
+            # A line end has no competing character. Follow ink crossing
+            # the reported edge, without moving the edge into the target.
+            vertical = box.height > box.width
+            image = gray.T if vertical else gray
+            axis = int(vertical)
+            side = axis + (2 if step > 0 else 0)
+            top, bottom = round(box[1 - axis]), round(box[3 - axis])
+            pos = round(box[side])
+            radius = (bottom - top) // 3
+            strip = (image[top:bottom, pos:pos + radius] if step > 0
+                     else image[top:bottom, max(0, pos - radius):pos][:, ::-1])
+            clear = np.flatnonzero((strip >= 250).all(axis=0))
+            if clear.size:
+                extend = max if step > 0 else min
+                padded[side] = extend(padded[side], (pos + step * int(clear[0])) * scale)
+            continue
+        other = tokens[neighbor]
+        dx = other.x + other.w / 2 - char.x - char.w / 2
+        dy = other.y + other.h / 2 - char.y - char.h / 2
+        vertical = abs(dy) > abs(dx)
+        axis = int(vertical)
+        end = (dy if vertical else dx) > 0
+        side = axis + 2 * int(end)
+        start, width = (char.y, char.h) if vertical else (char.x, char.w)
+        adjacent, size = (other.y, other.h) if vertical else (other.x, other.w)
+        position = (box[side] + (adjacent if end else adjacent + size)) / 2
+        lower, upper = sorted((start + width / 2, adjacent + size / 2))
+        image = gray.T if vertical else gray
+        top, bottom = round(box[1 - axis]), round(box[3 - axis])
+        radius = (bottom - top) / 2
+        lo, hi = max(0, round(position - radius)), round(position + radius)
+        patch = image[top:bottom, lo:hi]
+        if not patch.size:
+            continue
+        # Nearby glyphs can have very different contrast. Use the lighter side.
+        third = max(1, patch.shape[1] // 3)
+        foreground = max(patch[:, :third].min(), patch[:, -third:].min())
+        ink = patch < 0.75 * patch.max() + 0.25 * foreground
+        # Ignore continuous rules such as an underline. Limit the search to
+        # the two character centers, never the whole matched span.
+        blank = np.flatnonzero(~ink[ink.mean(axis=1) < 0.8].any(axis=0)) + lo
+        blank = blank[(blank > lower) & (blank < upper)]
+        if blank.size:
+            runs = np.split(blank, np.where(np.diff(blank) > 1)[0] + 1)
+            gap = min(runs, key=lambda g: np.min(abs(g - position)))
+            boundary = float(gap.mean() + 0.5) * scale
+            if not loose:
+                padded[side] = boundary
+                continue
+        else:
+            boundary = position * scale
+        extend = max if end else min
+        padded[side] = extend(padded[side], boundary)

@@ -10,10 +10,11 @@ export const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
 ];
 
 export const REDACTION_SCOPE_OPTIONS: { value: RedactionScope; label: string; desc: string }[] = [
-  { value: 'strict', label: '严格', desc: '遮盖范围较小。扫描页只在单个识别词内匹配。' },
-  { value: 'normal', label: '常规', desc: '按匹配到的文字遮盖，支持部分跨行文字。' },
+  { value: 'strict', label: '严格', desc: '紧贴命中文字，尽量保留相邻内容。' },
+  { value: 'normal', label: '常规', desc: '遮盖命中文字和周围少量空白。' },
+  { value: 'loose', label: '宽松', desc: '向外多遮一些，可能遮住相邻文字的一部分。' },
   { value: 'line', label: '整行', desc: '找到要遮盖的文字后，遮盖所在整行。' },
-  { value: 'paragraph', label: '整段', desc: '找到要遮盖的文字后，遮盖所在段落；以识别到的文本块为准。' },
+  { value: 'paragraph', label: '整段', desc: '遮盖命中文字所在的整个文本块。' },
 ];
 
 export const labels = {
