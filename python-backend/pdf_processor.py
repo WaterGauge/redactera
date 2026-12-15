@@ -1753,7 +1753,16 @@ class PDFProcessor:
                         keyword_details.extend((keyword, rect * ocr_to_pdf, method)
                                                for rect, method in ocr_details)
                         for rect in ocr_rects:
-                            self._append_unique_rect(rects, rect * ocr_to_pdf)
+                            area = rect * ocr_to_pdf
+                            # Full-page OCR also sees native text on mixed pages.
+                            # Count the same keyword once while covering both boxes.
+                            if normalized_settings.ocr_mode == "local":
+                                for native, _ in text_details:
+                                    if ((native.tl + native.br) / 2 in area
+                                            and (area.tl + area.br) / 2 in native):
+                                        area |= native
+                                        break
+                            self._append_unique_rect(rects, area)
                         keyword_warnings.extend(ocr_warnings)
 
                     for warning in keyword_warnings:
