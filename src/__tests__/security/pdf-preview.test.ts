@@ -108,17 +108,33 @@ describe('trusted asynchronous PDF preview bridge', () => {
     h.fetchFile.mockResolvedValueOnce(new Response(new ReadableStream({ start(controller) { controller.error(new Error('PRIVATE')); } })));
     await expect(h.read('/tmp/selected.pdf')).rejects.toThrow(/^Preview read rejected$/);
   });
-  it('allows only one active read and does not release the active slot on a competing request', async () => {
+  it('skips a superseded selection and continues after an earlier read fails', async () => {
+    const h = setup();
+    for (const file of ['A', 'B', 'C']) h.validator.addAllowedPath('/tmp/' + file + '.pdf');
+    let fail!: (error: Error) => void;
+    h.fetchFile.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const first = h.read('/tmp/A.pdf');
+    const skipped = h.read('/tmp/B.pdf');
+    const latest = h.read('/tmp/C.pdf');
+    fail(new Error('private'));
+    await Promise.all([expect(first).rejects.toThrow('Preview read rejected'),
+      expect(skipped).rejects.toThrow('Preview read rejected'), latest]);
+    expect(h.fetchFile).toHaveBeenCalledTimes(2);
+    expect(h.fetchFile).toHaveBeenLastCalledWith(pathToFileURL('/tmp/C.pdf').href);
+  });
+  it('loads the latest selection automatically after the previous read settles', async () => {
     const h = setup(undefined, undefined, 8); h.validator.addAllowedPath('/tmp/selected.pdf');
     let finish!: (response: Response) => void;
     h.fetchFile.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const first = h.read('/tmp/selected.pdf');
-    await expect(h.read('/tmp/selected.pdf')).rejects.toThrow('Preview read rejected');
-    await expect(h.read('/tmp/selected.pdf')).rejects.toThrow('Preview read rejected');
-    expect(h.fetchFile).toHaveBeenCalledOnce();
-    finish(new Response('first')); expect(new TextDecoder().decode(await first)).toBe('first');
+    h.validator.addAllowedPath('/tmp/B.pdf');
     h.fetchFile.mockResolvedValueOnce(new Response('next'));
-    expect(new TextDecoder().decode(await h.read('/tmp/selected.pdf'))).toBe('next');
+    const second = h.read('/tmp/B.pdf');
+    expect(h.fetchFile).toHaveBeenCalledOnce();
+    finish(new Response('first'));
+    expect(new TextDecoder().decode(await first)).toBe('first');
+    expect(new TextDecoder().decode(await second)).toBe('next');
+    expect(h.fetchFile).toHaveBeenLastCalledWith(pathToFileURL('/tmp/B.pdf').href);
   });
 
 });

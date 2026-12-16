@@ -54,29 +54,36 @@ export function registerPdfPreviewReader(deps: {
   const pageUrl = new URL(deps.pageUrl).href;
   const limit = deps.maxBytes ?? PREVIEW_MAX_BYTES;
   if (!Number.isSafeInteger(limit) || limit <= 0 || limit > PREVIEW_MAX_BYTES) throw new Error('Invalid preview byte limit');
-  let active = false;
+  let active: Promise<Uint8Array> | undefined;
+  let latest = 0;
   deps.ipcMain.handle('pdf:readPreview', async (event, filePath: unknown) => {
-    let acquired = false;
+    let read: Promise<Uint8Array> | undefined;
     try {
       const window = deps.mainWindowProvider();
       const owner = window && !window.isDestroyed() ? window.webContents : null;
       const frame = event.senderFrame;
       if (!owner || owner.isDestroyed() || event.sender !== owner || !frame || frame !== owner.mainFrame ||
           new URL(frame.url).href !== pageUrl || typeof filePath !== 'string') throw new Error('Rejected');
-      // A rapid repeated request must not multiply full-document buffers.
-      // Reject while the earlier read settles; optional preview can be retried.
-      if (active) throw new Error('Rejected');
-      acquired = true; active = true;
       const resolved = deps.pathValidator.resolveUserPath(filePath);
       if (!resolved || !deps.pathValidator.isResolvedPathAllowed(resolved)) throw new Error('Rejected');
-      const response = await deps.fetchFile(pathToFileURL(resolved).href);
-      return await readBoundedPreview(response, limit);
+      // Only the most recent authorized selection needs the next read slot.
+      const selection = ++latest;
+      if (active) {
+        await active.catch(() => undefined);
+        if (selection !== latest || owner.isDestroyed() || frame !== owner.mainFrame ||
+            new URL(frame.url).href !== pageUrl || !deps.pathValidator.isResolvedPathAllowed(resolved)) {
+          throw new Error('Rejected');
+        }
+      }
+      read = deps.fetchFile(pathToFileURL(resolved).href).then(response => readBoundedPreview(response, limit));
+      active = read;
+      return await read;
     } catch {
       // Native read failures can contain a document path. Keep rejection data
       // independent of the requested file and underlying operating system.
       throw new Error('Preview read rejected');
     } finally {
-      if (acquired) active = false;
+      if (active === read) active = undefined;
     }
   });
 }
