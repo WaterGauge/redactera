@@ -78,6 +78,13 @@ describe('Complete PDF Desensitization Workflow', () => {
 
   it('uses real OCR to remove English and Chinese pixels from an image-only PDF', async () => {
     await selectFile('scanned.pdf');
+    // A scanned page has no text panel. Fitting the page must settle after paint.
+    await browser.waitUntil(() => browser.execute(async () => {
+      const page = document.querySelector('.pdf-viewport canvas:not([hidden])');
+      if (!page) return false;
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      return page === document.querySelector('.pdf-viewport canvas:not([hidden])');
+    }), { timeout: 15000, timeoutMsg: 'Fit-to-page preview did not stabilize' });
     await $('.clear-all-btn').click(); await addKeyword('SECRET'); await addKeyword('张三');
     await processFile();
     const records = (await observations()).requests.filter(item => item.action === 'desensitize');

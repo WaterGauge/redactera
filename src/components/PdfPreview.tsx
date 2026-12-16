@@ -179,7 +179,7 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
       <button type="button" aria-label={preview.fitPage} aria-pressed={zoom === 'page'} disabled={disabled || !pdf} onClick={() => setZoom('page')}><Icon name="fit"/>{preview.page}</button>
       <button type="button" aria-label={preview.fitWidth} aria-pressed={zoom === 'fit'} disabled={disabled || !pdf} onClick={() => setZoom('fit')}>{preview.width}</button>
     </div>
-    <div className={ready && !error && !pageNotice ? 'sr-only' : 'pdf-feedback'}>
+    <div className={error || pageNotice ? 'pdf-feedback' : ready ? 'sr-only' : 'pdf-loading'}>
       <div className="pdf-status" role="status" aria-live="polite">{error || pageNotice || (!ready ? preview.loading : preview.pageStatus(page, pdf?.numPages, !!visibleRegion))}</div>
       {error && <button type="button" className="btn-secondary" disabled={disabled} onClick={() => setAttempt(value => value + 1)}>{preview.retry}</button>}
     </div>

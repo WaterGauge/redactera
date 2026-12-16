@@ -305,6 +305,8 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .pdf-controls button:disabled { opacity: .5; }
 .pdf-feedback, .pdf-page-text, .pdf-viewer > p { grid-column: 1 / -1; font-size: 12px; padding: 6px 16px; color: var(--text-2); background: var(--tool); }
 .pdf-feedback { grid-row: 4; display: flex; align-items: center; justify-content: space-between; }
+/* Loading must not resize the viewport used to calculate fit-to-page scale. */
+.pdf-loading { grid-area: 3 / 1 / auto / -1; place-self: center; color: var(--text-2); font-size: 12px; pointer-events: none; }
 .pdf-page-text, .pdf-viewer > p { grid-row: 5; max-height: 24vh; overflow: auto; }
 .pdf-viewport { grid-area: 3 / 1 / auto / -1; overflow: auto; scrollbar-gutter: stable both-edges; padding: 16px; display: flex; }
 .bottom { min-height: 30px; padding: 3px 18px; font-size: 11px; color: var(--text-2); background: var(--chrome); border-top: 1px solid var(--border); }
