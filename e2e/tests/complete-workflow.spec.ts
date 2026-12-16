@@ -71,7 +71,7 @@ describe('Complete PDF Desensitization Workflow', () => {
     await selectFile('crossline-sample.pdf');
     await $('.clear-all-btn').click(); await addKeyword('SECRET');
     await processFile();
-    expect(await $('[data-testid=processing-warnings]').getText()).toContain('跨行匹配');
+    expect(await $('[data-testid=processing-warnings]').getText()).toContain('跨越多行');
     await exportFile('crossline.pdf', 'pdf');
     verifyOutput('crossline.pdf', 'crossline-sample.pdf', 'pdf');
   });
@@ -304,7 +304,7 @@ describe('Complete PDF Desensitization Workflow', () => {
     await $('[data-testid=open-export-button]').click();
     await $('.pending-export').waitForDisplayed();
     const warning = await $('[data-testid=processing-warnings]');
-    expect(await warning.getText()).toContain('请核对轮廓文字');
+    expect(await warning.getText()).toContain('本页部分文字可能未被识别');
     expect(await warning.$('button[aria-label="查看第 1 页"]').isExisting()).toBe(true);
     expect((await observations()).saveDialogs.started).toBe(saves);
     const last = (await observations()).requests.filter(item => item.action === 'desensitize').at(-1);

@@ -37,8 +37,7 @@ export function useDesktopUpdates() {
     try {
       const result = await window.electronAPI.checkForUpdates();
       if (result.error) {
-        setUpdateFeedback({ message: result.error.code === 'UPDATE_NOT_CONFIGURED'
-          ? updatesText.notConfigured : updatesText.checkFailed });
+        setUpdateFeedback({ message: updatesText.checkFailed });
       } else if (result.targetStatus === 'incompatible') {
         setUpdateFeedback({ message: updatesText.incompatible });
       } else if (result.targetStatus === 'no-safe-target') {
@@ -48,7 +47,7 @@ export function useDesktopUpdates() {
       } else if (result.unavailableSources?.length) {
         setUpdateFeedback({ message: updatesText.unavailable(result.unavailableSources.map(source => sourceNames[source])) });
       } else {
-        setUpdateFeedback({ message: updatesText.latest(result.currentVersion) });
+        setUpdateFeedback({ message: updatesText.latest });
       }
     } catch {
       setUpdateFeedback({ message: updatesText.checkFailed });

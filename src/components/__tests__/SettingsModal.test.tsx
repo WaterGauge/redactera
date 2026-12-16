@@ -54,10 +54,10 @@ describe('SettingsModal', () => {
       fuzzy_match_enabled: true, fuzzy_match_threshold: 0.2 });
     render(<SettingsModal initialPage="rules" onClose={vi.fn()} />);
     const slider = await screen.findByLabelText('最低相似度');
-    expect(screen.getByText(/已保留历史相似度/)).toBeInTheDocument();
+    expect(screen.getByText(/调整后最低为 50%/)).toBeInTheDocument();
     fireEvent.change(slider, { target: { value: '0.83' } });
     expect(Number((slider as HTMLInputElement).value)).toBe(0.85);
-    expect(screen.queryByText(/已保留历史相似度/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/调整后最低为 50%/)).not.toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
     await vi.waitFor(() => expect(mockElectronAPI.saveSettings).toHaveBeenCalledWith(expect.objectContaining({
       fuzzy_match_threshold: 0.85,
@@ -176,7 +176,7 @@ describe('SettingsModal', () => {
       fireEvent.click(screen.getByText('检查更新'));
     });
 
-    expect(await screen.findByText('暂无法确认更新。请重试或打开官方下载页面。')).toBeInTheDocument();
+    expect(await screen.findByText('无法确认是否有新版本')).toBeInTheDocument();
     expect(screen.getByText(/^v1\.0\.0/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('手动下载更新（GitHub）'));

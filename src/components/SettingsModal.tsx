@@ -14,7 +14,7 @@ import license from '../../LICENSE?raw';
 import { ModalDialog } from './ModalDialog';
 import { UpdateSettings } from './UpdateSettings';
 import { LegalDocumentDialog, LegalLanguagePreferenceSelect, type LegalDocument } from './LegalDocuments';
-import { systemLegalLanguage, type LegalLanguagePreference, type LegalStartupState } from '../types/legal';
+import type { LegalLanguagePreference, LegalStartupState } from '../types/legal';
 import { readThemePreference, saveThemePreference, type ThemePreference, type MotionPreference } from '../utils/uiPreferences';
 
 export type SettingsPage = keyof typeof pages;
@@ -158,6 +158,7 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
   const changed = draftMotion !== motionPreference || theme !== initialTheme ||
     (credentialsLoaded && settings.credential_storage_status === 'legacy') ||
     (Object.keys(DEFAULT_SETTINGS) as (keyof AppSettings)[]).some(key => settings[key] !== savedSettings.current[key]);
+  const closeOnly = !changed && (page === 'update' || page === 'about');
   const saveDisabled = saving || pickingFolder || loadingSettings || !settingsLoaded || settings.credential_storage_status === 'read-error' ||
     (editedCredentials.current.size > 0 && credentialStorageBlocked(settings.credential_storage_status));
   const selectedScopeIndex = findScopeIndex(settings.redaction_scope);
@@ -247,9 +248,6 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
               </div>
               )}
 
-              {(settings.ocr_mode === 'local' || cloudNeedsConsent) && (
-                <p className="form-help-text">{labels.localLanguages}</p>
-              )}
               {(settings.ocr_mode !== 'paddle' || cloudNeedsConsent) && (
               <div className="form-field">
                 <label className="form-label" htmlFor="export-dpi">{labels.dpi}</label>
@@ -429,9 +427,9 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
           )}
           {saveError && <div role="alert">{saveError}</div>}
           <button className="btn-drawer-cancel" onClick={handleClose} disabled={installingUpdate || saving || pickingFolder}>
-            {page === 'update' && !changed ? workbench.close : labels.cancel}
+            {closeOnly ? workbench.close : labels.cancel}
           </button>
-          {(page !== 'update' || changed) && <button className="btn-drawer-save" onClick={() => void handleSave(changingCloudRecipient)}
+          {!closeOnly && <button className="btn-drawer-save" onClick={() => void handleSave(changingCloudRecipient)}
             disabled={!changed || installingUpdate || saveDisabled}>{saving ? labels.saving : labels.save}</button>}
         </div>
     </ModalDialog>

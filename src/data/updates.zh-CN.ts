@@ -3,11 +3,11 @@ import type { UpdateDownloadResult, UpdateInstallResult } from '../types/updates
 export const sourceNames = { github: 'GitHub', tencent: '腾讯源' } as const;
 
 export const UPDATE_DOWNLOAD_MESSAGES: Record<UpdateDownloadResult, string> = {
-  downloaded: '更新已下载并通过校验。',
+  downloaded: '更新已下载',
   cancelled: '已取消下载。',
   busy: '已有更新正在下载。',
   'check-again': '可用更新已变化，请重新检查后再下载。',
-  failed: '下载或校验失败，请重试或打开官方下载页面。',
+  failed: '更新下载失败，请重试或从官方页面下载。',
 };
 
 export const UPDATE_INSTALL_MESSAGES: Record<UpdateInstallResult, string> = {
@@ -39,20 +39,18 @@ export const updatesText = {
   notes: '版本说明',
   ok: '知道了',
   reminder: '新版本提醒',
-  details: '可在设置中查看更新详情并下载。',
   ignore: '不再提示此版本',
   later: '稍后处理',
   view: '查看更新',
   browserFailed: '无法打开下载页面，请手动访问下方链接',
-  notConfigured: '暂无法确认更新。可以从官方页面下载。',
   incompatible: '较新的版本不适用于当前系统。',
-  noTarget: '暂时没有适用于当前设备的安全更新。',
+  noTarget: '暂无适用于当前设备的更新。',
   preparingInstall: '正在准备安装。',
   publicReleases: '公开发行',
   early: '早期版本',
-  checkFailed: '暂无法确认更新。请重试或打开官方下载页面。',
+  checkFailed: '无法确认是否有新版本',
   unavailable: (sources: string[]) => sources.join('、') + '暂不可用。可访问的来源暂未发现更新。',
-  latest: (version: string) => '已是当前系统可用的最新版本（v' + version + '）',
+  latest: '已是最新版本',
   manual: (source: string) => '手动下载更新（' + source + '）',
   address: (url: string) => '下载页面：' + url,
   downloading: (source: string) => source + ' 下载中',

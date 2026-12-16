@@ -176,7 +176,8 @@ function App({ initialStatus = '', upgrade }: { initialStatus?: string; upgrade?
             <details className="sidebar-section output-details" data-testid={currentResult?.sanitization?.policy === 'visible-page-content' ? 'sanitization-summary' : undefined}>
               <summary>{copy.output}</summary>
               <p className="muted-text">{copy.removed}</p>
-              {currentResult?.sanitization?.policy === 'visible-page-content' && <p className="muted-text">
+              {currentResult?.sanitization?.policy === 'visible-page-content' &&
+                (currentResult.sanitization.form_fields > 0 || currentResult.sanitization.annotations > 0) && <p className="muted-text">
                 {copy.processed(currentResult.sanitization.form_fields, currentResult.sanitization.annotations)}</p>}
             </details>
           </div>

@@ -150,7 +150,7 @@ it('bounds auxiliary text and still reports the successfully painted page', asyn
   }, cancel }));
   const rendered = vi.fn(), failed = vi.fn();
   render(<PdfPreview filePath="/result.pdf" location={null} disabled={false} onPageRendered={rendered} onPreviewError={failed} />);
-  await screen.findByText(/本页文字量超过辅助阅读容量/);
+  await screen.findByText(/本页文字过多/);
   expect(cancel).toHaveBeenCalledOnce(); expect(rendered).toHaveBeenCalledWith(1, 2, undefined);
   expect(failed).not.toHaveBeenCalled(); expect(document.body).not.toHaveTextContent('PRIVATE PARTIAL');
 });

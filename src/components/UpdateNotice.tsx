@@ -30,7 +30,7 @@ export function UpdateNotice({ release, busy, onView, onDismiss }: {
   return <section className="update-result-card startup-notice" aria-label={updatesText.reminder}>
     <div role="status">
       <strong>{updatesText.notice(release.latestVersion)}</strong>
-      <p>{summary || updatesText.details}</p>
+      {summary && <p>{summary}</p>}
     </div>
     <label><input type="checkbox" checked={ignore} onChange={event => setIgnore(event.target.checked)}/>{updatesText.ignore}</label>
     <button type="button" className="btn-drawer-cancel" onClick={() => onDismiss(ignore)}>{updatesText.later}</button>

@@ -71,7 +71,7 @@ export function LegalStartup({ children }: { children: (startupStatus?: string, 
         <h1 id="legal-startup-title" className="drawer-title">{text.title}</h1>
       </div>
       <div className="drawer-body legal-startup-body">
-        <LegalLanguagePreferenceSelect preference={preference} disabled={confirming}
+        <LegalLanguagePreferenceSelect startup preference={preference} disabled={confirming}
           onChange={languagePreference => setStartup({ ...startup, languagePreference })} />
         <p id="legal-risk">{text.riskIntro}<strong>{text.riskReview}</strong>{text.riskTerms}</p>
         <div className="legal-startup-documents">

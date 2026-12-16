@@ -1,7 +1,7 @@
 import type { MatchKind } from '../types/processing';
 
 export const preview = {
-  textLimit: '本页文字量超过辅助阅读容量，页面图像仍可查看。',
+  textLimit: '本页文字过多，无法显示文字内容。',
   error: '无法预览 PDF。请重新加载；若仍失败，请检查文件是否过大、损坏、加密或无权读取。',
   outOfRange: '提示中的页码超出这份 PDF，请检查原文。',
   name: 'PDF 预览',
@@ -20,7 +20,7 @@ export const preview = {
   viewport: 'PDF 页面滚动区',
   textError: '无法读取本页文字，页面图像仍可查看。',
   text: '本页文字',
-  textHelp: '文字顺序可能与页面不同，版式以页面为准。',
+  textHelp: '文字顺序可能与原件不同。',
   pageStatus: (page: number, total: number | undefined, marked: boolean) =>
     '第 ' + page + ' 页，共 ' + total + ' 页' + (marked ? '，已标出所选遮盖区域' : ''),
   pageImage: (page: number) => 'PDF 第 ' + page + ' 页',
@@ -36,21 +36,18 @@ export const imageExport = {
   save: '选择保存位置',
 };
 
-export const warningLabels = new Map([
-  ['cross_line', '跨行匹配'], ['coarse_location', '遮盖范围较大'],
-  ['low_confidence', '文字可能识别不准'], ['no_match', '未找到要打码的文字'],
-  ['outline_text', '请核对轮廓文字'],
-]);
-
 export const warningText = {
   title: '处理提示',
-  details: '详情',
+  uncertain: '本页部分文字可能识别有误，请核对打码结果。',
+  recognized: '可能识别有误的文字',
+  risk: '未识别的文字可能仍在导出文件中。',
+  crossLine: (word: string) => '“' + word + '”跨越多行，请核对打码位置。',
+  coarse: (word: string, block: boolean) => '无法准确定位“' + word + '”，已遮盖' + (block ? '整个文本块' : '整行') + '。请核对目标文字是否遮全、需要保留的文字是否被遮盖。',
   related: '相关文本',
   count: (n: number) => '处理提示（' + n + '）',
-  missing: (word: string) => '未找到“' + word + '”',
+  missing: '未找到的文字可能仍在文件中，请核对原件和输入内容。',
   viewPage: (page: number) => '查看第 ' + page + ' 页',
   page: (page: number) => '第 ' + page + ' 页',
-  keyword: (word: string) => '文字：' + word,
 };
 
 const matchLabels = { existing: '原件已有遮盖', approximate: '近似匹配', mixed: '精确及近似匹配', exact: '精确匹配' };

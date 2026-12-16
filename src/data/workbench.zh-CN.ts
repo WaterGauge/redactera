@@ -1,13 +1,13 @@
 import type { RedactionScope } from '../types/settings';
 
-const scopeLabels = { strict: '严格', normal: '常规', loose: '宽松', line: '整行', paragraph: '整段 / 文本块' };
+const scopeLabels = { strict: '严格', normal: '常规', loose: '宽松', line: '整行', paragraph: '整段' };
 
 export const workbench = {
   ocr: { local: '本地识别', baidu: '百度 OCR', paddle: 'PaddleOCR 服务' },
   count: (count: number) => count + ' 项',
   rules: (fuzzy: boolean, scope: RedactionScope) =>
-    (fuzzy ? '精确及近似匹配' : '精确匹配') + ' · ' + scopeLabels[scope] + '范围',
-  processed: (fields: number, notes: number) => '已处理 ' + fields + ' 个表单项、' + notes + ' 条批注。',
+    (fuzzy ? '精确及近似匹配' : '精确匹配') + ' · ' + scopeLabels[scope],
+  processed: (fields: number, notes: number) => '已处理 ' + [fields && fields + ' 个表单项', notes && notes + ' 条批注'].filter(Boolean).join('、') + '。',
   error: (message: string) => '错误：' + message,
   skip: '跳到文档预览',
   settings: '设置',
@@ -63,7 +63,7 @@ export const workbench = {
   pdf: 'PDF 文件',
   zip: 'ZIP 文件',
   pdfSuccess: 'PDF 导出成功',
-  zipSuccess: 'PNG ZIP 导出成功',
+  zipSuccess: '图片导出成功',
   preparing: '正在准备文件…',
   processing: '正在处理…',
   revealFailed: '文件已保存，但无法打开文件位置。',

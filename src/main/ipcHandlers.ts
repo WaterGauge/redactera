@@ -571,10 +571,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         type: 'question',
         title: '页隐',
         message: `退出页隐并安装 v${downloadedInstaller.version}？`,
-        detail: [
-          active ? '页隐会等待正在写入的文件，并结束仍在处理的任务。' : '',
-          active ? '未导出的结果将丢失，包括等待安装时新生成的结果。' : unsaved ? '未导出的结果将丢失。' : '',
-        ].filter(Boolean).join('\n'),
+        detail: active ? '正在处理的任务将结束，未导出的结果（包括等待安装期间新生成的结果）将丢失。页隐会等文件写入完成后再退出。'
+          : unsaved ? '未导出的结果将丢失。' : '',
         buttons: [unsaved ? '返回保存' : active ? '继续处理' : '稍后',
           active || unsaved ? '放弃结果并安装' : '退出并安装'],
         cancelId: 0,

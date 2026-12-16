@@ -47,22 +47,42 @@ describe('CR-015 warning meaning and preview location through the real App', () 
   });
 
   it.each([
-    ['cross_line', '跨行匹配'], ['coarse_location', '遮盖范围较大'],
-    ['low_confidence', '文字可能识别不准'], ['no_match', '未找到“SECRET”'],
-  ])('keeps the %s meaning, backend explanation and suggested action', async (type, label) => {
-    const item = typed(type, type === 'no_match' ? null : 2);
+    ['cross_line', '“SECRET”跨越多行'],
+    ['coarse_location', '已遮盖整行'],
+  ])('shows the actual %s impact with related text and page navigation', async (type, label) => {
+    const item = typed(type);
     api.processAction.mockResolvedValueOnce({ ...output, warnings: [item] });
     await processed();
     const panel = within(screen.getByTestId('processing-warnings'));
-    expect(panel.getByText(label)).toBeInTheDocument();
-    expect(panel.getByText(item.message)).toBeInTheDocument();
-    expect(panel.getByText(item.reason)).toBeInTheDocument();
-    expect(panel.getByText(item.suggestedAction)).toBeInTheDocument();
+    expect(panel.getByText(label, { exact: false })).toBeVisible();
+    expect(panel.getByRole('button', { name: '查看第 2 页' })).toBeEnabled();
+    expect(panel.queryByText(item.message)).not.toBeInTheDocument();
     expect(panel.getByText('actual readable text')).toBeInTheDocument();
     expect(panel.queryByText('opaque-line-id')).not.toBeInTheDocument();
-    expect(panel.queryByText(/建议拆分/)).not.toBeInTheDocument();
-    expect(screen.getByTestId('processing-warnings')).toBeInTheDocument();
-    expect(status()).not.toContain('跨行警告');
+  });
+
+  it('labels uncertain OCR text separately from a shared missing-keyword warning', async () => {
+    api.processAction.mockResolvedValueOnce({ ...output, warnings: [
+      { ...typed('low_confidence'), keyword: '', lines: ['123456'], affectedRegions: [{ kind: 'page' }] },
+      typed('no_match', null), { ...typed('no_match', null), keyword: 'SECOND' },
+    ] });
+    await processed();
+    const panel = within(screen.getByTestId('processing-warnings'));
+    expect(panel.getByText(/未找到的文字可能仍在文件中/)).toBeVisible();
+    expect(panel.getByText(/未识别的文字可能仍在导出文件中/)).toBeVisible();
+    expect(panel.getByText('123456')).not.toBeVisible();
+    fireEvent.click(panel.getByText('可能识别有误的文字'));
+    expect(panel.getByText('123456')).toBeVisible();
+  });
+
+  it('shows the outline risk without requiring details to be expanded', async () => {
+    api.processAction.mockResolvedValueOnce({ ...output, warnings: [
+      { ...typed('outline_text'), keyword: '', message: '本页部分文字可能未被识别，请核对原件。', lines: [], affectedRegions: [{ kind: 'page' }] },
+    ] });
+    await processed();
+    const panel = within(screen.getByTestId('processing-warnings'));
+    expect(panel.getByText(/请核对原件/)).toBeVisible();
+    expect(panel.getByText(/可能仍在导出文件中/)).toBeVisible();
   });
 
   it('keeps legacy and future explanations without guessing a cross-line type', async () => {
@@ -404,7 +424,7 @@ describe('approved direct-export and optional-preview workflow', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
     await act(async () => { previewEvents.render?.(1, 3); });
     await act(async () => { save.resolve('/exports/wrong.pdf'); });
-    noResult(); expect(api.copyFile).not.toHaveBeenCalled(); expect(status()).toContain('页数');
+    noResult(); expect(api.copyFile).not.toHaveBeenCalled(); expect(status()).toContain('无法确认预览结果');
   });
   it('ignores callbacks from the old result and from the original view', async () => {
     await processed(); const old = previewEvents.render;
@@ -543,7 +563,6 @@ describe('workbench keyboard semantics and visible input identity', () => {
     await act(async () => { fireEvent.click(opener); });
     const dialog = screen.getByRole('dialog', { name: '设置' });
     expect(screen.getByRole('heading', { name: '设置' })).toHaveFocus();
-    expect(within(dialog).getByText(/本地识别支持简体中文/)).toBeVisible();
     fireEvent.change(within(dialog).getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
     await act(async () => { fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true })); });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -650,7 +669,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     expect(screen.getByText('47%')).toBeInTheDocument();
     await act(async () => { updateDownload.resolve('downloaded'); });
     expect(bar).not.toBeInTheDocument();
-    expect(screen.getByText('更新已下载并通过校验。')).toBeInTheDocument();
+    expect(screen.getByText('更新已下载')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '显示安装文件' })).toBeEnabled();
   });
 
@@ -704,7 +723,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
-    expect(screen.getByText('暂时没有适用于当前设备的安全更新。')).toBeInTheDocument();
+    expect(screen.getByText('暂无适用于当前设备的更新。')).toBeInTheDocument();
     expect(screen.queryByText('查看更新')).not.toBeInTheDocument();
   });
 

@@ -67,7 +67,7 @@ it('offers both official downloads when trusted configuration is unavailable', a
   vi.stubGlobal('fetch', fetch);
   const h = await mount(false);
   await h.check();
-  expect(screen.getByText('暂无法确认更新。可以从官方页面下载。')).toBeInTheDocument();
+  expect(screen.getByText('无法确认是否有新版本')).toBeInTheDocument();
   expect(screen.queryByText(/已是.*最新版本|发现新版本/)).not.toBeInTheDocument();
   expect(refresh).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
@@ -104,9 +104,9 @@ it('rejects a prerelease in the stable catalog and recovers on a valid retry', a
   refresh.mockResolvedValueOnce(verifiedCatalog('2.1.0', [signedTarget('2.1.0-rc.1')]));
   const h = await mount();
   await h.check();
-  expect(screen.getByText('暂无法确认更新。请重试或打开官方下载页面。')).toBeInTheDocument();
+  expect(screen.getByText('无法确认是否有新版本')).toBeInTheDocument();
   expect(screen.queryByText(/已是.*最新版本|发现新版本/)).not.toBeInTheDocument();
   refresh.mockResolvedValueOnce(verifiedCatalog('2.0.0', [signedTarget('2.0.0')]));
   await h.check();
-  expect(screen.getByText('已是当前系统可用的最新版本（v2.0.0）')).toBeInTheDocument();
+  expect(screen.getByText('已是最新版本')).toBeInTheDocument();
 });
