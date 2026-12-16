@@ -207,16 +207,19 @@ describe('SettingsModal', () => {
     expect(mockOnClose).toHaveBeenCalled();
   });
 
-  it('应该在点击保存按钮时保存设置', async () => {
+  it('关于与法律仅在其他分类有待保存修改时提供保存操作', async () => {
     const mockOnClose = vi.fn();
     render(<SettingsModal onClose={mockOnClose} />);
 
     await screen.findByText('设置');
-    const saveButton = screen.getByText('保存');
-    expect(saveButton).toBeDisabled();
+    expect(screen.getByText('保存')).toBeDisabled();
+    fireEvent.click(screen.getByText('关于与法律'));
+    expect(screen.queryByText('保存')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '关闭' })).toBeEnabled();
     fireEvent.click(screen.getByText('通用与外观'));
     fireEvent.change(screen.getByLabelText('主题'), { target: { value: 'dark' } });
     fireEvent.click(screen.getByText('关于与法律'));
+    const saveButton = screen.getByText('保存');
     expect(saveButton).toBeEnabled();
     await act(async () => { fireEvent.click(saveButton); });
 
