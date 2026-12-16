@@ -234,7 +234,8 @@ class PDFProcessor:
 
     @staticmethod
     def _fits_ocr_budget(page: fitz.Page, dpi: int) -> bool:
-        width, height = page.rect.width * dpi / 72, page.rect.height * dpi / 72
+        width: float = page.rect.width * dpi / 72
+        height: float = page.rect.height * dpi / 72
         return (0 < width <= MAX_OCR_PIXELS and 0 < height <= MAX_OCR_PIXELS
                 and math.ceil(width) * math.ceil(height) <= MAX_OCR_PIXELS)
 
