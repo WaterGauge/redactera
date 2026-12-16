@@ -255,3 +255,21 @@ def test_real_local_scan_line_ends_and_paragraph_boundaries(processor, tmp_path)
                 assert all((image[area][ink] <= 30).all() for image in after[1:]), word
             else:
                 assert all(np.array_equal(a[area], b[area]) for a, b in zip(before, after)), (word, rect)
+
+
+@pytest.mark.parametrize("scope", ["strict", "normal", "loose", "line", "paragraph"])
+def test_baidu_substring_covers_and_reports_the_line_only(processor, scope):
+    response = Mock(status_code=200)
+    response.json.return_value = {"words_result": [
+        {"words": "PUBLIC SECRET", "location": {"left": 40, "top": 50, "width": 160, "height": 20}},
+        {"words": "KEEP", "location": {"left": 40, "top": 90, "width": 60, "height": 20}},
+    ]}
+    with fitz.open() as doc, patch.object(processor, "_get_baidu_token", return_value="synthetic"), \
+            patch("pdf_processor.requests.post", return_value=response), patch("pdf_processor.wait_for"):
+        data = processor._get_page_ocr_data_baidu(doc.new_page(), "synthetic", "synthetic", dpi=72)
+    rects, warnings = find(processor, data["tokens"], scope)
+    rect, = rects
+    assert rect.contains(fitz.Rect(40, 50, 200, 70)) and rect.y1 < 90
+    warning, = warnings
+    assert warning["type"] == "coarse_location"
+    assert warning["affectedRegions"] == [{"kind": "line", "text": "PUBLIC SECRET", "id": "line-0"}]

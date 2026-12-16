@@ -23,7 +23,10 @@ describe('actionable error messages', () => {
   });
   it('explains timeout and unconfirmed cancellation as different states', () => {
     expect(userError(new Error('Request deadline exceeded'), 'process')).toContain('处理时间过长');
-    expect(userError(new Error('Cannot confirm backend termination'), 'process')).toContain('尚未确认处理已停止');
+    expect(userError(new Error('Cannot confirm backend termination'), 'process')).toContain('无法正常停止处理');
+  });
+  it('distinguishes an oversized scan from an unreadable PDF', () => {
+    expect(userError(new Error('OCR page too large'), 'process')).toContain('缩小页面尺寸');
   });
   it('explains bounded IPC failure without exposing content', () => {
     expect(userError(new Error('Backend response exceeds IPC byte limit'), 'process')).toContain('拆分文档');

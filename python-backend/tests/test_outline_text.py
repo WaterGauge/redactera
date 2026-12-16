@@ -58,7 +58,7 @@ def test_second_keyword_appearance_is_removed_locally(processor, tmp_path, monke
     assert [region["page"] for region in result["review"]["regions"]] == [1, 1]
     warning, = result["warnings"]
     assert (warning["type"], warning["page"]) == ("outline_text", 1)
-    assert "可能仍留在导出文件中" in warning["message"]
+    assert "可能未被识别" in warning["message"]
     shutil.copyfile(result["output_path"], output)
     outline.verify_result(source, output)
     assert source.read_bytes() == before
@@ -126,13 +126,13 @@ def test_compact_fills_enter_local_outline_review(processor, grouped):
 def test_out_of_budget_outline_page_keeps_an_explicit_warning(processor, tmp_path, monkeypatch):
     source = tmp_path / "outline.pdf"
     outline.generate(source, rotation=90)
-    monkeypatch.setattr("pdf_processor.MAX_OUTLINE_OCR_PIXELS", 1)
+    monkeypatch.setattr("pdf_processor.MAX_OCR_PIXELS", 1)
     with patch.object(processor, "_get_page_ocr_data") as ocr:
         result = processor.desensitize(str(source), ["SECRET"])
     ocr.assert_not_called()
     assert len(result["review"]["regions"]) == 1
     warning, = result["warnings"]
     assert warning["type"] == "outline_text" and warning["page"] == 1
-    assert "超出" in warning["message"]
+    assert "尺寸过大" in warning["message"]
     with fitz.open(result["output_path"]) as output:
         assert output[0].rotation == 90

@@ -214,7 +214,7 @@ class TestPDFProcessor:
 
     @patch("pdf_processor.read_ocr_data", return_value={"tokens": []})
     def test_get_page_ocr_data_scales_local_pixels(self, read):
-        page = Mock()
+        page = Mock(rect=fitz.Rect(0, 0, 600, 800))
         page.get_pixmap.return_value.tobytes.return_value = b"fake-png"
         result = PDFProcessor()._get_page_ocr_data(page, dpi=144)
         page.get_pixmap.assert_called_once_with(dpi=144)
@@ -389,7 +389,7 @@ class TestPDFProcessor:
         assert rects[0].x1 == pytest.approx(102.0)
         assert len(warnings) == 1
         assert warnings[0]["keyword"] == "SECRET"
-        assert "PaddleOCR" in warnings[0]["message"]
+        assert "整行" in warnings[0]["message"]
 
     def test_find_ocr_rects_paddle_paragraph_scope_expands_to_block_with_warning(self):
         processor = PDFProcessor()
@@ -480,3 +480,36 @@ class TestPDFProcessor:
 
         with zipfile.ZipFile(zip_result["zip_path"], "r") as archive:
             assert sorted(archive.namelist()) == ["page_1.png", "page_2.png"]
+
+
+@pytest.mark.parametrize("mode", ["local", "baidu"])
+@pytest.mark.parametrize("dpi", [150, 300])
+def test_oversize_scan_is_rejected_before_rendering_or_upload(mode, dpi):
+    from diagnostics import UserFacingError
+
+    processor = PDFProcessor()
+    with fitz.open() as doc, patch("pdf_processor.requests.post") as post:
+        page = doc.new_page(width=3600, height=3600)
+        settings = normalize_settings({"ocr_mode": mode, "export_dpi": dpi,
+                                       "baidu_api_key": "synthetic", "baidu_secret_key": "synthetic"})
+        with patch.object(page, "get_pixmap") as render, pytest.raises(UserFacingError, match="OCR page too large"):
+            processor._get_page_ocr_data_by_mode(page, settings, "scan")
+        render.assert_not_called()
+        post.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["local", "baidu"])
+def test_large_scan_uses_actual_render_scale(mode):
+    processor = PDFProcessor()
+    page = Mock(rect=fitz.Rect(0, 0, 1200, 1400))
+    page.get_pixmap.return_value.tobytes.return_value = b"synthetic"
+    settings = normalize_settings({"ocr_mode": mode, "export_dpi": 300,
+                                   "baidu_api_key": "synthetic", "baidu_secret_key": "synthetic"})
+    with patch("pdf_processor.read_ocr_data", return_value={"tokens": []}), \
+            patch.object(processor, "_get_baidu_token", return_value="synthetic"), \
+            patch("pdf_processor.requests.post", return_value=Mock(status_code=200)) as post, \
+            patch("pdf_processor.wait_for"):
+        post.return_value.json.return_value = {"words_result": []}
+        data = processor._get_page_ocr_data_by_mode(page, settings, "scan")
+    assert page.get_pixmap.call_args.kwargs["dpi"] == 200
+    assert data["scale_to_pdf"] == 72 / 200

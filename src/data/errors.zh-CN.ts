@@ -25,9 +25,9 @@ export const errorMessages = {
   'settings-save': '设置保存失败，请重试。',
   'log-folder': '无法选择日志文件夹，请换一个位置后重试。',
   reviewPositions: '无法读取遮盖位置，请重新处理后再检查结果。',
-  responseTooLarge: '处理结果超过安全通信容量，请拆分文档或减少本次处理的关键词后重试。',
+  responseTooLarge: '处理结果过大，请拆分文档或减少关键词后重试。',
   communication: '处理服务通信异常，请重试；若仍失败，请重启应用。',
-  termination: '尚未确认处理已停止，请重启应用后再试。',
+  termination: '无法正常停止处理，请重启页隐。',
   startup: '处理组件无法启动，请重新安装应用后再试。',
   backendStopped: '处理服务无法使用，请重启应用后再试。',
   fileTooLarge: '拖入文件超过 512 MB，请通过文件选择窗口打开。',
@@ -55,9 +55,10 @@ export const errorMessages = {
   ocrCredentials: '文字识别服务拒绝了请求，请检查服务凭证和可用额度后重试。',
   cloudOcr: '文字识别服务未能完成请求，请检查网络和服务配置后重试。',
   wrongFileType: '请拖入 PDF 文件',
+  ocrPageTooLarge: '页面尺寸过大，无法识别。请缩小页面尺寸后重试。',
   emptyDrop: '拖入的文件没有可读取的 PDF 内容。请从文件夹中选择原文件。',
   crash: '处理服务意外停止，请重启应用',
-  pageCount: '预览页数与处理报告不一致，请重新处理',
+  pageCount: '无法确认预览结果，请重新处理。',
 };
 
 export type ErrorCode = Exclude<keyof typeof errorMessages, 'available'>;
