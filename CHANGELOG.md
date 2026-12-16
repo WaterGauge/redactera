@@ -4,43 +4,77 @@
 
 ### 简体中文
 
-界面全面焕新，整体设计更加美观、现代。
+界面全面焕新，本地 OCR 引擎由 Tesseract 更换为 RapidOCR，大幅提升中文识别能力。
 
-#### 新增
+#### 升级前须知
 
-- 原件已有的遮盖可逐处查看，也可输入序号直接跳转。导出前可与本次打码结果分别核对。
-- 可在“通用与外观”中选择浅色或深色主题，或跟随系统。
-- 可选择“不再提示此版本”。仍可手动检查更新，后续新版本的提醒不受影响。
-- 升级后首次打开页隐时，自动显示本次更新的完整日志。
+- 本版 macOS 最低支持版本调整为 macOS 14.0，且仅支持 Apple Silicon 芯片的 Mac。升级前请确认设备符合要求。
 
 #### 变更
 
-- 重新设计工作台和设置界面。左侧集中显示当前文档、要打码的文字和打码结果，右侧可切换查看原件和打码结果。
-- 工作台顶部的新版本提醒会显示本次更新的主要变化。点击“查看更新”即可阅读完整说明。
+**界面更新**
+
+- 重新设计应用主界面和设置界面，更新整体布局、控件及视觉样式。
+- 调整文档预览、关键词列表和结果面板的布局，让文档处理和结果查看更加直观。
+- 整理设置选项，按功能重新分类，支持浅色、深色和跟随系统的外观模式。
+
+**文字识别**
+
+- 将本地文字识别引擎由 Tesseract 更换为 RapidOCR，大幅改善扫描文档中中文印刷文字的识别效果。
+
+**更新管理**
+
+- 新版本发布后，可在工作台查看更新提醒，选择查看更新、稍后处理或忽略此版本更新提示。
+- 升级后首次启动时，自动显示本次更新日志。
+
+#### 新增
+
+**文档复核**
+
+- 点击关键词即可跳转到文档中的对应位置。
+- 同一关键词有多处匹配时，可以逐处查看，也可以输入序号直接跳转。
+- 原件已有的遮盖与本次打码结果分别显示，方便核对处理前后的差异。
 
 #### 修复
 
-- 修复了编辑关键词时原件预览反复加载的问题。
+- 修复部分 PDF 文件因内部对象编号不连续而导致处理异常中断的问题。
 
 ### English
 
-A redesigned interface gives Redactera a more polished, modern look.
+A completely redesigned interface and a new local OCR engine, replacing Tesseract with RapidOCR, bring substantially improved Chinese text recognition.
 
-#### Added
+#### Before upgrading
 
-- Review redactions already marked in the original separately from new matches before exporting. Step through them or jump to a specific redaction by number.
-- Choose a light or dark theme in Settings, or follow your system settings.
-- Turn off reminders for a specific version. You can still check for updates manually and receive notifications about later versions.
-- The full release notes appear the first time you open Redactera after an upgrade.
+- macOS 14.0 or later is required. This release supports Apple Silicon Macs only.
 
 #### Changed
 
-- Redesigned the workspace and Settings. The left panel brings together the current document, keywords and results. On the right, switch between the original and the redacted PDF.
-- The update notice at the top of the workspace now highlights the main change. Open the update details to read the full release notes.
+**Interface**
+
+- Redesigned the main window and Settings, including their layouts, controls, and visual styles.
+- Refined the document preview, keyword list, and results panel for a clearer workflow.
+- Reorganized Settings by function and added Light, Dark, and System appearance modes.
+
+**Text recognition**
+
+- Replaced Tesseract with RapidOCR as the local OCR engine, substantially improving Chinese printed-text recognition in scanned documents.
+
+**Update management**
+
+- New releases appear as notifications in the workspace. You can view the update, dismiss the notification, or choose not to be notified about that version again.
+- Release notes are displayed automatically the first time you launch the app after upgrading.
+
+#### Added
+
+**Document review**
+
+- Select a keyword to jump to its corresponding location in the document.
+- Review multiple matches one at a time or enter an occurrence number to jump directly to it.
+- View existing redactions in the original document separately from redactions made in the current session.
 
 #### Fixed
 
-- Fixed an issue that caused the original PDF preview to reload repeatedly while editing keywords.
+- Fixed an issue that could interrupt processing of certain PDFs with non-contiguous internal object numbers.
 
 ## [2.2.0] - 2026-12-13
 

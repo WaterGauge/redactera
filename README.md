@@ -2,37 +2,31 @@
 
 # 页隐 · Redactera
 
-**PDF Redaction & Document Sanitization**
+页隐可以按关键词移除 PDF 中的敏感内容。无论是文字版、扫描件，还是两者混排的文档，都可以先逐处核对，再导出副本。默认在本机识别，文档留在设备上。
 
-页隐可以按关键词移除 PDF 中的敏感内容，支持文本、扫描件和混合页面。处理后保存一份新文件。
-
-[下载安装包](https://github.com/WaterGauge/redactera/releases)
-
-页隐 2.0.0 是本仓库的首个公开发行版。旧版应用使用 PDF Desensitization 名称。
+[从 GitHub 下载](https://github.com/WaterGauge/redactera/releases) · [从腾讯源下载](https://cnb.cool/redactera/mirror/-/releases) · [English](#english)
 
 ## 使用
 
-1. 选择或拖入 PDF。
-2. 在「要打码的文字」里输入关键词，每行一项。
-3. 点击「导出 PDF」，选择保存位置。
+1. 选择或拖入一个 PDF，在「要打码的文字」中每行输入一个关键词。
+2. 选择「预览打码」，点击关键词查看匹配位置。同一个词出现多次时，可以逐处查看，也可以输入序号跳转。
+3. 在「原件」和「打码结果」之间切换，分别核对原件已有的遮盖和本次打码的内容。
+4. 点击「导出 PDF」保存副本。需要图片时，在旁边的菜单中选择「导出为图片…」，将各页 PNG 打包成 ZIP。
 
-可以先点「查看打码效果」，按关键词定位处理位置。需要图片时，在导出菜单选择「导出为图片」，应用会将 PNG 文件打包成 ZIP。
-
-![页隐显示合成 PDF 的打码结果和两个关键词的命中位置](docs/public/images/redactera.png)
-
-*开发候选界面，使用合成 PDF。*
+![页隐工作台显示合成文档的打码结果](docs/public/images/redactera.png)
 
 ## 处理范围
 
-- 支持跨行文字和扫描页面的识别。导出 PDF 时会清理附件、书签和元数据等内容，并将表单、批注等交互内容转为静态页面。
-- 默认在本机识别，文档留在设备上。启用云识别前须授权所选服务。PaddleOCR 接收含打码前原文的静态 PDF 副本，百度 OCR 接收打码前需要识别的页面图像。 [隐私说明](docs/legal/PRIVACY.zh-CN.md)
-- 识别结果受页面结构和图像质量影响。共享前请核对关键文字和扫描页。没有找到关键词时，另存的副本仍会保留原文。
+- 页隐使用 RapidOCR 在本地识别扫描内容。启用云识别前须授权所选服务。PaddleOCR 服务接收含打码前原文的静态 PDF 副本，百度 OCR 接收需要识别的页面图像。详见[隐私说明](docs/legal/PRIVACY.zh-CN.md)。
+- 导出时会移除文件属性、附件和书签，表单和批注不能再编辑，链接不能点击。
+- 扫描质量和版面会影响识别及遮盖范围。未识别或未匹配的敏感内容可能仍在副本中。分享前请核对需要移除和保留的内容。
 
-## 安装
+## 安装与更新
 
-从官方发行页面选择适合系统和处理器的安装包。需要核对下载时，可对照 GitHub 同版附件的原生摘要。 [安装与升级指南](docs/public/installation.md)
+- **Windows 11 x64** 使用离线安装程序，默认仅为当前账户安装。
+- **macOS 14.0 及以上版本** 支持 Apple Silicon 芯片的 Mac。打开 arm64 DMG，将页隐拖入「应用程序」。应用采用临时签名，首次打开请参阅 [macOS 安装说明](docs/handbook/mac-signing-notarization.md)。
 
-旧版用户可下载当前发行版手动升级。Windows 11 x64 使用离线 Setup，默认仅为当前账户安装。macOS 发行采用临时签名（ad hoc），首次打开及旧名应用迁移见 [macOS 安装说明](docs/handbook/mac-signing-notarization.md)。
+从 2.2.0 起，桌面版默认在启动时检查更新。也可以在「设置」的「更新」页手动检查。选择下载后，页隐会核验更新信息的签名和安装包的完整性。Windows 上可确认退出并安装，Mac 上请点击「显示安装文件」后手动安装。手动下载、旧版迁移和文件校验见[安装与升级指南](docs/public/installation.md)。
 
 ## 文档
 
@@ -42,8 +36,13 @@
 
 ## English
 
-Redactera is a desktop app for removing sensitive PDF content by keyword. Open a PDF, enter one term per line, and export a copy. You can preview matches before exporting to PDF or PNG ZIP.
+Redactera removes sensitive content from PDFs by keyword. It handles text, scanned pages and mixed documents. The interface is in Simplified Chinese.
 
-OCR runs locally by default. Cloud OCR requires approval for the selected service. PaddleOCR receives a static PDF copy with the original content. Baidu OCR receives images of pages that need recognition before redaction. Check the exported copy before sharing, especially for scanned documents. [Privacy Notice](docs/legal/PRIVACY.en.md)
+1. Open or drop a PDF and enter one keyword per line.
+2. Select **预览打码** to preview redactions. Select a keyword to review its matches one by one or jump to an occurrence by number.
+3. Switch between the original and the result to compare existing redactions with the new ones.
+4. Select **导出 PDF** to save a copy, or use the adjacent menu to export a ZIP of PNG images.
 
-The screenshot shows the development build. Download the installer for your platform from the official release pages. The installation guide covers optional download verification and upgrades from earlier versions. [GitHub releases](https://github.com/WaterGauge/redactera/releases) · [Installation and upgrades](docs/public/installation.md)
+RapidOCR runs locally by default. Cloud OCR requires approval for the selected service. PaddleOCR receives a static copy of the original PDF. Baidu OCR receives images of pages that need recognition. Sensitive text that goes undetected or unmatched may remain in the output. Check the exported copy before sharing. [Privacy Notice](docs/legal/PRIVACY.en.md) · [Terms of Use](docs/legal/TERMS_OF_USE.en.md)
+
+Download the installer for Windows 11 x64 or macOS 14.0 and later on Apple Silicon from [GitHub](https://github.com/WaterGauge/redactera/releases) or the [Tencent mirror](https://cnb.cool/redactera/mirror/-/releases). Since version 2.2.0, the desktop app checks for updates at startup by default. It verifies signed update information and checks the integrity of the installer you choose to download. On Windows, confirm to quit and install. On Mac, reveal the downloaded disk image and install manually. See [Installation and upgrades](docs/public/installation.md).
