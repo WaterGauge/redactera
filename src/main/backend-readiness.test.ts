@@ -7,22 +7,22 @@ const identity = { protocol: 1, appVersion: '1.2.1-beta.3', sourceSha256: 'a'.re
 function harness() {
   const child = Object.assign(new EventEmitter(), { pid: 48012, stdout: new EventEmitter(), stderr: new EventEmitter(),
     stdin: Object.assign(new EventEmitter(), { write: vi.fn<(chunk: string | Buffer) => boolean>(() => true), end: vi.fn(() => { child.emit('exit', 0); child.emit('close', 0); }) }) });
-  const spawn = vi.fn(() => child), failed = vi.fn();
+  const spawn = vi.fn(() => child);
   const manager = createPythonProcessManager({ app: { isPackaged: false, getAppPath: () => '/app', getPath: () => '/temp' },
     logger: { log: vi.fn() }, readSettings: () => DEFAULT_SETTINGS, childProcessImpl: { spawn } as never,
-    expectedContract: identity, startupTimeoutMs: 100, onFailedToStart: failed });
+    expectedContract: identity, startupTimeoutMs: 100 });
   manager.start();
   const emit = (value: unknown) => child.stdout.emit('data', Buffer.from(JSON.stringify(value) + '\n'));
-  return { manager, child, spawn, failed, emit };
+  return { manager, child, spawn, emit };
 }
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 it('withholds documents until the actual worker proves its build identity', async () => {
-  const h = harness(), request = h.manager.send('upload', { file_path: '/synthetic.pdf' });
+  const h = harness(), request = h.manager.send('desensitize', { file_path: '/synthetic.pdf' });
   expect(h.child.stdin.write).not.toHaveBeenCalled();
   h.emit({ type: 'result', requestId: 'forged', success: true, data: 'premature' });
-  await expect(h.manager.send('upload', {})).rejects.toThrow('busy');
+  await expect(h.manager.send('desensitize', {})).rejects.toThrow('busy');
   await vi.advanceTimersByTimeAsync(50);
   h.emit({ type: 'ready', ...identity });
   expect(h.child.stdin.write).toHaveBeenCalledOnce();
@@ -35,18 +35,18 @@ it.each([
   { ...identity, protocol: 0 }, { ...identity, appVersion: 'old-version' },
   { ...identity, sourceSha256: 'b'.repeat(64) }, { ...identity, sourceSha256: '' },
 ])('refuses an incompatible worker before it sees a document: %j', async mismatch => {
-  const h = harness(), request = h.manager.send('upload', {}); request.catch(() => undefined);
+  const h = harness(), request = h.manager.send('desensitize', {}); request.catch(() => undefined);
   h.emit({ type: 'ready', ...mismatch });
   await expect(request).rejects.toThrow('版本不一致');
   expect(h.child.stdin.write).not.toHaveBeenCalled(); expect(h.child.stdin.end).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(60000);
-  expect(h.spawn).toHaveBeenCalledOnce(); expect(h.failed).toHaveBeenCalledOnce();
-  await expect(h.manager.send('upload', {})).rejects.toThrow('unavailable');
+  expect(h.spawn).toHaveBeenCalledOnce();
+  await expect(h.manager.send('desensitize', {})).rejects.toThrow('unavailable');
   await expect(h.manager.stop()).resolves.toEqual({ confirmed: true });
 });
 
 it('bounds missing startup acknowledgement and ignores a late ready event', async () => {
-  const h = harness(), request = h.manager.send('upload', {}); request.catch(() => undefined);
+  const h = harness(), request = h.manager.send('desensitize', {}); request.catch(() => undefined);
   await vi.advanceTimersByTimeAsync(100);
   await expect(request).rejects.toThrow('启动超时');
   h.emit({ type: 'ready', ...identity });

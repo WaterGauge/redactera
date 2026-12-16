@@ -31,7 +31,7 @@ def run(args):
         supplied = json.load(sys.stdin)
         settings.update(paddle_api_url=supplied.pop("url"), paddle_token=supplied.pop("token"))
         supplied.clear()
-    report = {"mode": args.mode, "model": "PaddleOCR-VL-1.5" if args.mode == "paddle" else "Tesseract",
+    report = {"mode": args.mode, "model": "PaddleOCR-VL-1.5" if args.mode == "paddle" else "RapidOCR",
               "network": [], "sourceControls": [], "results": [], "verified": False}
     request = pdf_processor.paddle_request
 

@@ -22,6 +22,11 @@ const importFile = (file: unknown) => (bridge.api.importDroppedFile as (file: un
 beforeEach(() => { bridge.invoke.mockReset().mockResolvedValue('/owned/import.pdf'); bridge.paths = new WeakMap(); });
 
 describe('File-only preload import', () => {
+  it('distinguishes an empty drag from a failed disk copy', async () => {
+    await expect(importFile(new File([], 'empty.pdf'))).rejects.toThrow(PDF_IMPORT_ERRORS.empty);
+    expect(bridge.invoke).not.toHaveBeenCalled();
+  });
+
   it('keeps native paths inside preload and avoids reading disk Files into memory', async () => {
     const file = new File([PDF], 'source.pdf');
     bridge.paths.set(file, '/synthetic/native.pdf');

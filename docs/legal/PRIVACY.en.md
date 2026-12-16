@@ -1,6 +1,9 @@
 # Redactera Privacy Notice
 
-**Applicable version:** 2.1.2  
+**Last Updated:** 2026-12-17  
+**Effective Date:** 2026-12-05  
+**Scope:** This Notice first applied to Redactera 2.1.2. The disclosures concerning automatic update checks and the trusted update mechanism apply from Redactera 2.2.0. This Notice continues to apply to subsequent software versions that continue to use it.
+
 **Maintainer:** Jonann  
 **Contact email:** jonannlei731@gmail.com
 
@@ -23,7 +26,9 @@ The Software processes and stores the following data on the user's device as nee
 | Original documents, redaction keywords, recognition results and preview content | Used to complete document processing tasks; processed in local memory and temporary workspaces. |
 | Temporary files and intermediate results | Used for document preview, recognition, redaction and export; normally cleaned up when a task ends or the Software exits normally. |
 | Exported files | Saved to locations specified by the user and managed by the user. |
-| Software settings and preferences | Stored in the local application settings directory for subsequent use. |
+| Software settings and preferences | Stored in the local application settings directory for subsequent use, including OCR mode, automatic update check preferences and other user settings. |
+| Legal acknowledgement records and reading-language preference | Records the acknowledgement status of the Terms of Use and Privacy Notice, as well as the user's selected legal-document reading language; stored in local application settings to avoid repeated prompts and provide the selected reading language. |
+| Trusted update metadata and installer files | Signed update metadata is stored in the local application data directory to verify update information. Full update installer files are also stored there after the user initiates a download. On startup, the Software removes downloaded installer files whose versions are no greater than the currently installed version. |
 | Third-party service addresses and access credentials | Used to connect to the cloud OCR service selected by the user; credentials are protected using the operating system's secure storage mechanisms. |
 | Diagnostic logs | Generated when the user actively enables the relevant feature; stored locally for troubleshooting. |
 
@@ -72,11 +77,19 @@ Data already transmitted to third-party services is managed in accordance with t
 
 ## 4. Version checks, software updates and external links
 
-The Software uses GitHub and Tencent Mirror for version checks, release information and access to software update files. Tencent Mirror is a software distribution mirror established by the maintainer using Tencent Cloud Native Build (CNB).
+The Software's standalone desktop distribution uses GitHub and Tencent Mirror to obtain signed update metadata, official release information and update installer files. Tencent Mirror is a software distribution mirror established by the maintainer using Tencent Cloud Native Build (CNB).
 
-To improve the availability of version checks and software updates, the Software may select or switch between these sources based on operating system region settings, version information and network connectivity.
+Starting with Redactera 2.2.0, the standalone desktop distribution checks for updates at startup by default. Users may disable automatic checks in Settings or check manually at any time. Automatic checks begin only after the user has acknowledged the legal documents. Users can continue local document processing while updates are checked or downloaded.
 
-Version checks and retrieval of update files involve necessary network requests. The relevant service providers may thereby obtain the user's IP address, access time and related network request information. These operations do not transmit user documents, redaction keywords, recognition results, exported files or access credentials for cloud OCR services.
+When checking for updates, the Software requests signed update metadata and release information from the relevant sources. When a stable release compatible with the user's device is available, the user may choose whether to download it. The Software retrieves the full update installer and verifies its integrity only after the user initiates the download.
+
+Windows users can confirm in the Software to quit and start the update installer. macOS users can open the downloaded installer and complete installation manually. The Software does not download or install updates without user confirmation.
+
+To improve the availability of version checks and update downloads, the Software may select or switch between sources based on operating system region settings, version compatibility information and network connectivity. Source preference uses the region setting supplied by the operating system; the Software does not infer the user's location from their public IP address.
+
+Version checks, retrieval of signed update metadata and downloads of update installer files involve necessary network requests. The relevant service providers may thereby obtain the user's IP address, access time and related network request information.
+
+These operations do not transmit user documents, redaction keywords, recognition results, exported files or access credentials for cloud OCR services.
 
 The Software's local document processing features do not depend on the network availability of these services.
 
@@ -105,7 +118,9 @@ For personal information processed by third-party services, users may exercise r
 
 ## 7. Changes to this Notice
 
-The maintainer may update this Privacy Notice in light of changes to the Software's features, data processing methods and applicable law. Updated notices will be published through the Software or official project channels, identifying the applicable version and effective date.
+The maintainer may update this Privacy Notice in light of changes to the Software's features, data processing methods and applicable law. Updated notices will be published through the Software or official project channels and will identify their update date, effective date and scope.
+
+Updated notices apply according to their stated effective dates and scopes and do not retroactively alter the legal treatment of data processing that occurred before their effective dates.
 
 ## 8. Contact
 
@@ -117,4 +132,4 @@ Project: https://github.com/WaterGauge/redactera
 
 ---
 
-This Notice takes effect on the date of the official release of Redactera 2.1.2.
+This Notice takes effect on the effective date stated above and first applies to Redactera 2.1.2. The disclosures concerning automatic startup update checks, signed update metadata and update installer files apply from Redactera 2.2.0. This Notice continues to apply to subsequent software versions that use the same Notice, until a new Privacy Notice applies according to its stated effective date and scope.

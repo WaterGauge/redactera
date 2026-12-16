@@ -37,9 +37,7 @@ export interface ReviewReport {
   readonly regions: readonly ReviewRegion[];
 }
 
-/** Missing legacy metadata is distinct from a valid report with zero masks. */
-export function parseReviewReport(value: unknown): ReviewReport | null {
-  if (value === undefined) return null;
+export function parseReviewReport(value: unknown): ReviewReport {
   const invalid = () => { throw new Error('无法读取遮盖位置，请重新处理；仍失败时请检查应用版本。'); };
   if (!value || typeof value !== 'object') return invalid();
   const report = value as Record<string, unknown>;

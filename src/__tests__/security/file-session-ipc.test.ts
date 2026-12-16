@@ -22,7 +22,7 @@ function harness() {
   const showSaveDialog = vi.fn(async () => ({ canceled: false, filePath: destination }));
   const writeSettings = vi.fn();
   const showOpenDialog = vi.fn(async () => ({ canceled: false, filePaths: [original] }));
-  const send = vi.fn(async () => ({ output_path: generated }));
+  const send = vi.fn(async () => ({ review: { version: 1, pageCount: 1, regions: [] }, output_path: generated }));
   const frame = { url: 'file:///synthetic/index.html' };
   const sender = { mainFrame: frame, isDestroyed: () => false };
   const open = vi.fn(fs.promises.open.bind(fs.promises));
@@ -43,7 +43,7 @@ function harness() {
 
 it('retains a completed PDF independently of Python EOF cleanup', async () => {
   const h = harness(); await h.call('dialog:openFile');
-  const result = await h.call('pdf:process', { action: 'desensitize', payload: { file_path: h.original, keywords: ['SECRET'] } }) as { output_path: string };
+  const result = await h.call('pdf:process', { operationId: 'ui-1', action: 'desensitize', payload: { file_path: h.original, keywords: ['SECRET'] } }) as { output_path: string };
   expect(result.output_path).not.toBe(h.generated);
   fs.unlinkSync(h.generated); // Closing an old worker must not delete the published result.
   expect(fs.readFileSync(result.output_path, 'utf8')).toBe('PROCESSED');
@@ -58,7 +58,7 @@ it('drains an actual retained-result copy before stopping its Python source owne
   h.copyFile.mockImplementationOnce((...args) => new Promise((resolve, reject) => {
     finish = () => { fs.promises.copyFile(...args).then(resolve, reject); };
   }));
-  const processing = h.call('pdf:process', { action: 'desensitize', payload: { file_path: h.original, keywords: ['SECRET'] } });
+  const processing = h.call('pdf:process', { operationId: 'ui-1', action: 'desensitize', payload: { file_path: h.original, keywords: ['SECRET'] } });
   await vi.waitFor(() => expect(h.copyFile).toHaveBeenCalledOnce());
   const stop = vi.fn(async () => { fs.unlinkSync(h.generated); });
   const shutdown = finishFileShutdown({ lifecycle: h.lifecycle, closeWindows: vi.fn(), stopBackend: stop,
@@ -75,12 +75,12 @@ it('places dragged originals in the owned root, not the global temporary directo
 });
 it('uses the owned generation boundary for returned files', async () => {
   const h = harness(); await h.call('dialog:openFile');
-  const result = await h.call('pdf:process', { action: 'desensitize', payload: { file_path: h.original, keywords: ['TARGET'] } }) as { output_path: string };
+  const result = await h.call('pdf:process', { operationId: 'ui-1', action: 'desensitize', payload: { file_path: h.original, keywords: ['TARGET'] } }) as { output_path: string };
   expect(h.validators.isResolvedPathAllowed(result.output_path)).toBe(true);
   expect(h.validators.isResolvedPathAllowed(h.generated)).toBe(false);
   const outside = path.join(h.root, 'outside.pdf'); fs.writeFileSync(outside, 'PRIVATE');
-  h.send.mockResolvedValueOnce({ output_path: outside });
-  await expect(h.call('pdf:process', { action: 'desensitize', payload: { file_path: h.original, keywords: ['TARGET'] } })).rejects.toThrow();
+  h.send.mockResolvedValueOnce({ review: { version: 1, pageCount: 1, regions: [] }, output_path: outside });
+  await expect(h.call('pdf:process', { operationId: 'ui-1', action: 'desensitize', payload: { file_path: h.original, keywords: ['TARGET'] } })).rejects.toThrow();
   expect(h.validators.isResolvedPathAllowed(outside)).toBe(false);
 });
 it('refuses final exports inside session storage or an owned external staging directory', async () => {

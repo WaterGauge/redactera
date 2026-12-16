@@ -1,44 +1,36 @@
+import { labels, pages, OCR_OPTIONS, REDACTION_SCOPE_OPTIONS } from '../data/settings.zh-CN';
+import { Icon } from './Icon';
 import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
+import { workbench } from '../data/workbench.zh-CN';
 import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
 import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
-import { RELEASES_PAGE_URL, type VersionInfo } from '../types/updates';
+import type { VersionInfo } from '../types/updates';
 import type { useDesktopUpdates } from '../utils/useDesktopUpdates';
 import { validateSettings } from '../utils/validation';
 import { userError } from '../utils/userError';
+// eslint-disable-next-line import/no-unresolved
+import license from '../../LICENSE?raw';
 import { ModalDialog } from './ModalDialog';
-import { MarkdownContent } from './MarkdownContent';
+import { UpdateSettings } from './UpdateSettings';
 import { LegalDocumentDialog, LegalLanguagePreferenceSelect, type LegalDocument } from './LegalDocuments';
-import { systemLegalLanguage, type LegalLanguagePreference, type LegalStartupState } from '../types/legal';
-import type { MotionPreference } from '../utils/uiPreferences';
+import type { LegalLanguagePreference, LegalStartupState } from '../types/legal';
+import { readThemePreference, saveThemePreference, type ThemePreference, type MotionPreference } from '../utils/uiPreferences';
 
-interface Props { onClose: (credentialsEdited?: boolean) => void; onInstallUpdate?: () => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; updates: ReturnType<typeof useDesktopUpdates>; }
+export type SettingsPage = keyof typeof pages;
 
-const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
-  { value: 'local', label: '本地识别', desc: '在本机识别，不上传文档' },
-  { value: 'paddle', label: 'PaddleOCR 服务', desc: '将含打码前原文的 PDF 副本上传至配置的服务' },
-  { value: 'baidu', label: '百度 OCR', desc: '将打码前的页面图像上传至百度 OCR' },
-];
-
-const REDACTION_SCOPE_OPTIONS: { value: RedactionScope; label: string; desc: string }[] = [
-  { value: 'strict', label: '严格', desc: '遮盖范围较小。扫描页只在单个识别词内匹配。' },
-  { value: 'normal', label: '常规', desc: '按匹配到的文字遮盖，支持部分跨行文字。' },
-  { value: 'line', label: '整行', desc: '找到要遮盖的文字后，遮盖所在整行。' },
-  { value: 'paragraph', label: '整段', desc: '找到要遮盖的文字后，遮盖所在段落；以识别到的文本块为准。' },
-];
-
-function withVersionPrefix(version: string): string {
-  return version.startsWith('v') ? version : `v${version}`;
-}
+interface Props { initialPage?: SettingsPage; onClose: (credentialsEdited?: boolean) => void; onInstallUpdate?: () => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; updates: ReturnType<typeof useDesktopUpdates>; }
 
 function findScopeIndex(scope: RedactionScope): number {
   const idx = REDACTION_SCOPE_OPTIONS.findIndex((option) => option.value === scope);
   return idx === -1 ? 1 : idx;
 }
 
-export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'system', onMotionPreferenceChange, updates }: Props) {
-  const { updateFeedback, checkingUpdates, downloadingUpdate, installingUpdate, sourceNames,
-    handleOpenReleases, handleCheckUpdates, handleDownloadUpdate } = updates;
+export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, motionPreference = 'system', onMotionPreferenceChange, updates }: Props) {
+  const { installingUpdate } = updates;
+  const [page, setPage] = useState<SettingsPage>(initialPage);
+  const [initialTheme] = useState(readThemePreference);
+  const [theme, setTheme] = useState(initialTheme);
   const [draftMotion, setDraftMotion] = useState(motionPreference);
   const mountedRef = useRef(false);
   const settingsReadSequence = useRef(0);
@@ -54,7 +46,7 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
-  const savedOcr = useRef(DEFAULT_SETTINGS);
+  const savedSettings = useRef(DEFAULT_SETTINGS);
   const [legal, setLegal] = useState<LegalDocument | null>(null);
   const [legalState, setLegalState] = useState<LegalStartupState>();
   const [savingLanguage, setSavingLanguage] = useState(false);
@@ -64,9 +56,6 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
   const [validating, setValidating] = useState(false);
   const [validateMsg, setValidateMsg] = useState('');
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>();
-  const currentChangelog = versionInfo?.entries.find(entry =>
-    withVersionPrefix(entry.version) === withVersionPrefix(versionInfo.currentVersion));
-  const changelogHistory = versionInfo?.entries.filter(entry => entry !== currentChangelog).reverse() ?? [];
   const loadSettings = async (preserveDraft: boolean, includeCredentials = false) => {
     const sequence = ++settingsReadSequence.current;
     loadingSettingsRef.current = true;
@@ -75,7 +64,7 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
       const loaded = await window.electronAPI.getSettings(includeCredentials);
       if (!mountedRef.current || sequence !== settingsReadSequence.current) return;
       if (!validateSettings(loaded)) throw new Error('Invalid settings response');
-      savedOcr.current = loaded;
+      savedSettings.current = loaded;
       const preserveCredentials = preserveDraft && !credentialStorageBlocked(loaded.credential_storage_status);
       setCredentialsLoaded(includeCredentials && !credentialStorageBlocked(loaded.credential_storage_status));
       if (!preserveCredentials) editedCredentials.current.clear();
@@ -92,7 +81,7 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
     } catch {
       if (!mountedRef.current || sequence !== settingsReadSequence.current) return;
       setSettingsLoaded(false);
-      setSettingsReadError('无法读取设置，请重试。当前不会保存或覆盖原设置。');
+      setSettingsReadError(labels.readFailed);
     } finally {
       if (mountedRef.current && sequence === settingsReadSequence.current) {
         loadingSettingsRef.current = false;
@@ -105,7 +94,7 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
     mountedRef.current = true;
     void loadSettings(false);
     window.electronAPI.getVersionInfo().then(setVersionInfo).catch(() => setVersionInfo(null));
-    window.electronAPI.getLegalState().then(setLegalState, () => setLanguageError('无法读取法律文件的语言偏好。'));
+    window.electronAPI.getLegalState().then(setLegalState, () => setLanguageError(labels.languageReadFailed));
     return () => { mountedRef.current = false; };
   }, []);
 
@@ -117,7 +106,7 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
       if (!await window.electronAPI.saveLegalLanguagePreference(languagePreference)) throw new Error();
       setLegalState({ ...legalState, languagePreference });
     } catch {
-      setLanguageError('无法保存语言偏好，请重试。');
+      setLanguageError(labels.languageSaveFailed);
     } finally {
       setSavingLanguage(false);
     }
@@ -136,7 +125,8 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
         ? await window.electronAPI.saveSettings(settings, includeCredentials, true)
         : await window.electronAPI.saveSettings(settings, includeCredentials);
       if (result?.cancelled) return;
-      if (result?.success !== true) throw new Error('设置保存失败');
+      if (result?.success !== true) throw new Error(labels.saveFailed);
+      saveThemePreference(theme);
       onMotionPreferenceChange?.(draftMotion);
       onClose(editedCredentials.current.size > 0);
     } catch (error) {
@@ -148,8 +138,8 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
     setValidating(true); setValidateMsg('');
     try {
       const { valid } = await window.electronAPI.validateBaidu({ apiKey: settings.baidu_api_key, secretKey: settings.baidu_secret_key });
-      setValidateMsg(valid ? '验证成功' : '验证失败，请检查 API Key 和 Secret Key');
-    } catch { setValidateMsg('无法验证，请检查网络后重试'); }
+      setValidateMsg(valid ? labels.valid : labels.invalid);
+    } catch { setValidateMsg(labels.validationFailed); }
     finally { setValidating(false); }
   };
 
@@ -163,326 +153,269 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
   const historicalThreshold = settings.fuzzy_match_threshold < 0.5 ||
     Math.abs(settings.fuzzy_match_threshold * 20 - Math.round(settings.fuzzy_match_threshold * 20)) > 1e-8;
   const recipient = cloudOcrRecipient(settings);
-  const changingCloudRecipient = !!recipient && recipient !== cloudOcrRecipient(savedOcr.current);
-  const cloudNeedsConsent = !!recipient && (changingCloudRecipient || !savedOcr.current.cloud_ocr_authorized);
+  const changingCloudRecipient = !!recipient && recipient !== cloudOcrRecipient(savedSettings.current);
+  const cloudNeedsConsent = !!recipient && (changingCloudRecipient || !savedSettings.current.cloud_ocr_authorized);
+  const changed = draftMotion !== motionPreference || theme !== initialTheme ||
+    (credentialsLoaded && settings.credential_storage_status === 'legacy') ||
+    (Object.keys(DEFAULT_SETTINGS) as (keyof AppSettings)[]).some(key => settings[key] !== savedSettings.current[key]);
+  const closeOnly = !changed && (page === 'update' || page === 'about');
   const saveDisabled = saving || pickingFolder || loadingSettings || !settingsLoaded || settings.credential_storage_status === 'read-error' ||
     (editedCredentials.current.size > 0 && credentialStorageBlocked(settings.credential_storage_status));
   const selectedScopeIndex = findScopeIndex(settings.redaction_scope);
   const selectedScope = REDACTION_SCOPE_OPTIONS[selectedScopeIndex] ?? REDACTION_SCOPE_OPTIONS[1];
-  const displayCurrentVersion = versionInfo
-    ? `${pkg.branding.nameZh} ${withVersionPrefix(versionInfo.currentVersion).slice(1)}`
-    : versionInfo === null ? '未知' : '加载中...';
-  const updateResult = updateFeedback.release;
+  const credentialFieldsDisabled = loadingSettings || credentialStorageBlocked(settings.credential_storage_status) ||
+    (!!settings.has_saved_credentials && !credentialsLoaded);
+  const displayCurrentVersion = versionInfo ? `${pkg.branding.nameZh} ${versionInfo.currentVersion}` : pkg.branding.nameZh;
 
   return <>
-    <ModalDialog className="drawer" labelledBy="settings-title" onDismiss={handleClose}>
+    <ModalDialog className="drawer settings-dialog" labelledBy="settings-title" onDismiss={handleClose}>
         <div className="drawer-header">
-          <h2 id="settings-title" className="drawer-title">设置</h2>
-          <button type="button" className="drawer-close" aria-label="关闭设置" onClick={handleClose} disabled={saving || pickingFolder}>×</button>
+          <h2 id="settings-title" tabIndex={-1} className="drawer-title">{workbench.settings}</h2>
+          <button type="button" className="drawer-close" aria-label={labels.close} onClick={handleClose} disabled={saving || pickingFolder}><Icon name="close"/></button>
         </div>
 
-        <div className="drawer-body" inert={saving || pickingFolder}>
-          <div className="form-section">
-            <h3 className="form-section-title">文字识别</h3>
-            <div className="radio-group" role="radiogroup" aria-label="文字识别" aria-describedby={settings.ocr_mode === 'local' ? undefined : 'cloud-ocr-data'}>
-              {OCR_OPTIONS.map(opt => (
-                <label key={opt.value} className={`radio-option${settings.ocr_mode === opt.value ? ' selected' : ''}`}>
-                  <input type="radio" name="ocr_mode" value={opt.value} checked={settings.ocr_mode === opt.value} onChange={() => set('ocr_mode', opt.value)} />
-                  <div>
-                    <div className="radio-label-text">{opt.label}</div>
-                    <div className="radio-label-desc">{opt.desc}</div>
-                  </div>
-                </label>
-              ))}
-            </div>
-            {settings.ocr_mode !== 'local' && (
-              <div>
-                <p className="form-help-text"><span id="cloud-ocr-data">云端识别发生在打码前。数据如何使用、保存和删除，由服务方决定。</span>{' '}
-                  <button type="button" className="btn-link-inline" onClick={() => setLegal('privacy')}>阅读隐私说明</button>
-                </p>
-                {cloudNeedsConsent && !changingCloudRecipient && <div className="form-inline">
-                  <span className="form-help-text">云识别尚未授权，当前使用本地识别。</span>
-                  <button type="button" className="btn-validate" disabled={saveDisabled} onClick={() => void handleSave(true)}>授权云识别…</button>
-                </div>}
-              </div>
-            )}
-          </div>
-
-          {settings.ocr_mode === 'paddle' && (
-            <div className="form-section">
-              <h3 className="form-section-title">PaddleOCR 配置</h3>
-              {settings.has_saved_credentials && !credentialsLoaded && (
-                <button type="button" className="btn-validate" disabled={loadingSettings}
-                  onClick={() => void loadSettings(true, true)}>编辑已保存的凭据</button>
-              )}
+        <div className="settings-layout" inert={saving || pickingFolder}>
+          <nav className="settings-nav" aria-label={labels.categories}>
+            {(Object.keys(pages) as SettingsPage[]).map(key =>
+              <button key={key} type="button" aria-current={page === key ? 'page' : undefined}
+                onClick={() => setPage(key)}>{pages[key]}</button>)}
+          </nav>
+          <div className={page === 'update' ? 'drawer-body update-page' : 'drawer-body'} key={page} aria-label={pages[page]} role="region">
+            {page === 'ocr' && <>
+              <div className="form-section">
               <div className="form-field">
-                <label className="form-label" htmlFor="paddle-url">服务地址（HTTPS）</label>
-                <input id="paddle-url" className="form-input" value={settings.paddle_api_url} onChange={e => set('paddle_api_url', e.target.value)} placeholder="填写服务提供方给出的 HTTPS 地址" />
+                <label className="form-label" htmlFor="ocr-mode">{labels.ocrMode}</label>
+                <select id="ocr-mode" className="form-select" value={settings.ocr_mode}
+                  aria-describedby={settings.ocr_mode === 'local' ? 'provider-description' : 'provider-description cloud-ocr-data'}
+                  onChange={e => set('ocr_mode', e.target.value as OcrMode)}>
+                  {OCR_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                </select>
+                <p className="form-help-text" id="provider-description">{OCR_OPTIONS.find(opt => opt.value === settings.ocr_mode)?.desc}</p>
               </div>
-              <div className="form-field">
-                <label className="form-label" htmlFor="paddle-token">访问令牌（Token）</label>
-                <input id="paddle-token" className="form-input" type="password" value={settings.paddle_token} onChange={e => set('paddle_token', e.target.value)} disabled={loadingSettings || credentialStorageBlocked(settings.credential_storage_status) || (settings.has_saved_credentials && !credentialsLoaded)} placeholder={settings.has_saved_credentials && !credentialsLoaded ? '已保存' : undefined} />
-              </div>
-            </div>
-          )}
-
-          {settings.ocr_mode === 'baidu' && (
-            <div className="form-section">
-              <h3 className="form-section-title">百度 OCR 配置</h3>
-              {settings.has_saved_credentials && !credentialsLoaded && (
-                <button type="button" className="btn-validate" disabled={loadingSettings}
-                  onClick={() => void loadSettings(true, true)}>编辑已保存的凭据</button>
-              )}
-              <div className="form-field">
-                <label className="form-label" htmlFor="baidu-key">API Key</label>
-                <input id="baidu-key" className="form-input" value={settings.baidu_api_key} onChange={e => set('baidu_api_key', e.target.value)} disabled={loadingSettings || credentialStorageBlocked(settings.credential_storage_status) || (settings.has_saved_credentials && !credentialsLoaded)} placeholder={settings.has_saved_credentials && !credentialsLoaded ? '已保存' : undefined} />
-              </div>
-              <div className="form-field">
-                <label className="form-label" htmlFor="baidu-secret">Secret Key</label>
-                <input id="baidu-secret" className="form-input" type="password" value={settings.baidu_secret_key} onChange={e => set('baidu_secret_key', e.target.value)} disabled={loadingSettings || credentialStorageBlocked(settings.credential_storage_status) || (settings.has_saved_credentials && !credentialsLoaded)} placeholder={settings.has_saved_credentials && !credentialsLoaded ? '已保存' : undefined} />
-              </div>
-              <div className="validate-row">
-                <button className="btn-validate" onClick={handleValidateBaidu} disabled={validating || loadingSettings || (settings.has_saved_credentials && !credentialsLoaded)}>
-                  {validating ? '验证中...' : '验证配置'}
-                </button>
-                {validateMsg && <span role="status" className="validate-msg">{validateMsg}</span>}
-              </div>
-              <p className="form-help-text">验证仅将密钥发送给百度，用于获取访问令牌。</p>
-            </div>
-          )}
-
-          <div className="form-section">
-            <h3 className="form-section-title">基础设置</h3>
-            <div className="form-field">
-              <label className="form-label" htmlFor="ui-motion">动态效果</label>
-              <select id="ui-motion" className="form-select" value={draftMotion} onChange={event => setDraftMotion(event.target.value as MotionPreference)}>
-                <option value="system">跟随系统</option><option value="off">关闭</option>
-              </select>
-            </div>
-            <div className="form-field">
-              <label className="form-label" htmlFor="ocr-language">识别语言（仅本地）</label>
-              <select id="ocr-language" className="form-select" value={settings.ocr_language} disabled={settings.ocr_mode !== 'local' && !cloudNeedsConsent} onChange={e => set('ocr_language', e.target.value as AppSettings['ocr_language'])}>
-                <option value="chi_sim+eng">简体中文 + 英文</option>
-                <option value="chi_tra+eng">繁体中文 + 英文</option>
-                <option value="eng">仅英文</option>
-              </select>
-            </div>
-            <div className="form-field">
-              <label className="form-label" htmlFor="export-dpi">识别图像分辨率（DPI）</label>
-              <select id="export-dpi" className="form-select" value={settings.export_dpi} onChange={e => set('export_dpi', Number(e.target.value) as AppSettings['export_dpi'])}>
-                <option value={150}>150 DPI</option>
-                <option value={200}>200 DPI</option>
-                <option value={300}>300 DPI</option>
-              </select>
-              <p className="form-help-text">本地和百度文字识别时使用，也作为 PNG 导出的默认值。</p>
-            </div>
-            <div className="form-field">
-              <label className="form-label">
-                <input
-                  type="checkbox"
-                  checked={settings.fuzzy_match_enabled}
-                  onChange={(e) => set('fuzzy_match_enabled', e.target.checked)}
-                  style={{ marginRight: '8px' }}
-                />
-                匹配相似文字
-              </label>
-              <p className="form-help-text">
-                仅对至少 4 个字符的关键词查找相似文字，可能扩大打码范围。
-              </p>
-            </div>
-            {settings.fuzzy_match_enabled && (
-              <div className="form-field">
-                <label className="form-label" htmlFor="fuzzy-threshold">最低相似度</label>
-                <div className="form-inline">
-                  <input id="fuzzy-threshold"
-                    type="range"
-                    min={historicalThreshold ? Math.min(0.5, settings.fuzzy_match_threshold) : 0.5}
-                    max="1.0"
-                    step={historicalThreshold ? "any" : "0.05"}
-                    aria-valuetext={`${Math.round(settings.fuzzy_match_threshold * 100)}%`}
-                    value={settings.fuzzy_match_threshold}
-                    onChange={(e) => set('fuzzy_match_threshold', Math.max(0.5, Math.min(1, Math.round(Number(e.target.value) * 20) / 20)))}
-                    style={{ flex: 1 }}
-                  />
-                  <span className="threshold-value">{(settings.fuzzy_match_threshold * 100).toFixed(0)}%</span>
+              {settings.ocr_mode !== 'local' && (
+                <div>
+                  <p className="form-help-text"><span id="cloud-ocr-data">{labels.cloudInfo}</span>{' '}
+                    <button type="button" className="btn-link-inline" onClick={() => setLegal('privacy')}>{labels.privacyLink}</button>
+                  </p>
+                  {cloudNeedsConsent && !changingCloudRecipient && <div className="form-inline">
+                    <span className="form-help-text">{labels.localFallback}</span>
+                    <button type="button" className="btn-validate" disabled={saveDisabled} onClick={() => void handleSave(true)}>{labels.authorize}</button>
+                  </div>}
                 </div>
-                {historicalThreshold && <p className="form-help">已保留历史相似度；主动调整滑块时采用 50%–100% 的常用范围。</p>}
+              )}
               </div>
-            )}
-            <div className="form-field">
-              <label className="form-label" htmlFor="redaction-scope-slider">遮盖范围</label>
-              <input
-                id="redaction-scope-slider"
-                type="range"
-                min="0"
-                max={String(REDACTION_SCOPE_OPTIONS.length - 1)}
-                step="1"
-                aria-valuetext={selectedScope.label}
-                value={selectedScopeIndex}
-                onChange={(e) => {
-                  const index = Number(e.target.value);
-                  const option = REDACTION_SCOPE_OPTIONS[index];
-                  if (option) {
-                    set('redaction_scope', option.value);
-                  }
-                }}
-              />
-              <div className="scope-label-row">
-                {REDACTION_SCOPE_OPTIONS.map((option, index) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={index === selectedScopeIndex}
-                    className={`scope-label-btn${index === selectedScopeIndex ? ' active' : ''}`}
-                    onClick={() => set('redaction_scope', option.value)}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-              <p className="form-help-text">
-                <strong>{selectedScope.label}：</strong>{selectedScope.desc}
-              </p>
-            </div>
-          </div>
 
-          <details className="form-section optional-settings" open={updateResult ? true : undefined}>
-            <summary>更新与版本</summary>
-            <label className="form-label">
-              <input type="checkbox" checked={settings.automatic_update_checks}
-                onChange={event => set('automatic_update_checks', event.target.checked)} /> 自动检查更新
-            </label>
-            <div className="form-field">
-              <span className="form-label">当前版本</span>
-              <div className="version-chip">{displayCurrentVersion}</div>
-            </div>
-            <div className="validate-row">
-              <button className="btn-validate" onClick={handleCheckUpdates} disabled={checkingUpdates || downloadingUpdate || installingUpdate}>
-                {checkingUpdates ? '检查中...' : '检查更新'}
-              </button>
-              <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases()}>
-                打开下载页面
-              </button>
-              <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases({ source: 'tencent' })}>
-                打开 {sourceNames.tencent} 下载页面
-              </button>
-            </div>
-            {updateFeedback.message && <p role="status" className="form-help-text">{updateFeedback.message}</p>}
-            {updateResult && (
-              <div className="update-result-card">
-                <div role="status" className="update-result-title">发现新版本：{withVersionPrefix(updateResult.latestVersion)}</div>
-                <div className="update-result-meta">当前版本：{withVersionPrefix(updateResult.currentVersion)}</div>
-                {updateResult.download && (
-                  <div className="update-result-meta">推荐从 {sourceNames[updateResult.download.source]} 下载</div>
+              {settings.ocr_mode === 'paddle' && (
+              <div className="form-section">
+                <h3 className="form-section-title">{labels.paddle}</h3>
+                {settings.has_saved_credentials && !credentialsLoaded && (
+                  <button type="button" className="btn-validate" disabled={loadingSettings}
+                    onClick={() => void loadSettings(true, true)}>{labels.editCredentials}</button>
                 )}
-                {updateResult.releaseNotes && <div className="update-result-notes">
-                  <MarkdownContent markdown={updateResult.releaseNotes} />
-                </div>}
+                <div className="form-field">
+                  <label className="form-label" htmlFor="paddle-url">{labels.address}</label>
+                  <input id="paddle-url" className="form-input" value={settings.paddle_api_url} onChange={e => set('paddle_api_url', e.target.value)} placeholder={labels.addressHint} />
+                </div>
+                <div className="form-field">
+                  <label className="form-label" htmlFor="paddle-token">{labels.token}</label>
+                  <input id="paddle-token" className="form-input" type="password" value={settings.paddle_token} onChange={e => set('paddle_token', e.target.value)} disabled={credentialFieldsDisabled} placeholder={settings.has_saved_credentials && !credentialsLoaded ? labels.saved : undefined} />
+                </div>
+              </div>
+              )}
+
+              {settings.ocr_mode === 'baidu' && (
+              <div className="form-section">
+                <h3 className="form-section-title">{labels.baidu}</h3>
+                {settings.has_saved_credentials && !credentialsLoaded && (
+                  <button type="button" className="btn-validate" disabled={loadingSettings}
+                    onClick={() => void loadSettings(true, true)}>{labels.editCredentials}</button>
+                )}
+                <div className="form-field">
+                  <label className="form-label" htmlFor="baidu-key">API Key</label>
+                  <input id="baidu-key" className="form-input" value={settings.baidu_api_key} onChange={e => set('baidu_api_key', e.target.value)} disabled={credentialFieldsDisabled} placeholder={settings.has_saved_credentials && !credentialsLoaded ? labels.saved : undefined} />
+                </div>
+                <div className="form-field">
+                  <label className="form-label" htmlFor="baidu-secret">Secret Key</label>
+                  <input id="baidu-secret" className="form-input" type="password" value={settings.baidu_secret_key} onChange={e => set('baidu_secret_key', e.target.value)} disabled={credentialFieldsDisabled} placeholder={settings.has_saved_credentials && !credentialsLoaded ? labels.saved : undefined} />
+                </div>
                 <div className="validate-row">
-                  {downloadingUpdate ?
-                    <button type="button" className="btn-validate" onClick={() => void window.electronAPI.cancelUpdateDownload()}>
-                      取消下载
-                    </button> : updateFeedback.downloaded ? <>
-                      {versionInfo?.canInstallUpdate && onInstallUpdate &&
-                        <button type="button" className="btn-validate" disabled={installingUpdate || saving || pickingFolder}
-                          onClick={onInstallUpdate}>安装更新</button>}
-                      <button type="button" className="btn-validate" onClick={() => void window.electronAPI.revealUpdateDownload()}>
-                        显示安装文件
-                      </button>
-                    </> :
-                      <button type="button" className="btn-validate" onClick={() => void handleDownloadUpdate()}>
-                        下载更新
-                    </button>}
-                  <button type="button" className="btn-validate" onClick={() => void handleOpenReleases(updateResult.download)}>
-                    在浏览器中下载
+                  <button className="btn-validate" onClick={handleValidateBaidu} disabled={validating || credentialFieldsDisabled}>
+                    {validating ? labels.validating : labels.validate}
                   </button>
-                  {updateResult.alternativeDownload && (
-                    <button type="button" className="btn-link-inline" onClick={() => void handleOpenReleases(updateResult.alternativeDownload)}>
-                      从 {sourceNames[updateResult.alternativeDownload.source]} 下载
-                    </button>
-                  )}
+                  {validateMsg && <span role="status" className="validate-msg">{validateMsg}</span>}
                 </div>
+                <p className="form-help-text">{labels.validationHelp}</p>
               </div>
-            )}
-            <p className="form-help-text">下载页面：{updateFeedback.manualDownload ?? RELEASES_PAGE_URL}</p>
-            <div className="changelog-wrapper">
-              <h3 className="form-label">更新日志</h3>
-              {currentChangelog ? <MarkdownContent markdown={currentChangelog.markdown} /> :
-                versionInfo && <p className="form-help-text">此版本暂无已发行更新日志。</p>}
-              {changelogHistory.length > 0 && <details className="changelog-history">
-                <summary>历史版本</summary>
-                {changelogHistory.map(entry => <details key={entry.version}>
-                  <summary>{withVersionPrefix(entry.version)}{entry.publishedAt && ` · ${entry.publishedAt}`}</summary>
-                  <MarkdownContent markdown={entry.markdown} />
-                </details>)}
-              </details>}
-            </div>
-          </details>
+              )}
 
-          <details className="form-section optional-settings">
-            <summary>开发者选项</summary>
-            <div className="form-field">
-              <label className="form-label">
-                <input
-                  type="checkbox"
-                  checked={settings.developer_mode}
-                  onChange={(e) => set('developer_mode', e.target.checked)}
-                  style={{ marginRight: '8px' }}
-                />
-                开发者模式
-              </label>
-              <p className="form-help-text">日志设置在保存后应用；处理服务的日志需重启应用后切换。</p>
-            </div>
-            {settings.developer_mode && (
+              {(settings.ocr_mode !== 'paddle' || cloudNeedsConsent) && (
               <div className="form-field">
-                <label className="form-label" htmlFor="log-folder">日志文件夹</label>
-                <div className="form-inline">
-                  <input id="log-folder"
-                    type="text"
-                    className="form-input"
-                    value={settings.log_folder_path}
-                    readOnly
-                    placeholder="未选择文件夹"
-                    style={{ flex: 1 }}
-                  />
-                  <button
-                    className="btn-validate"
-                    onClick={async () => {
-                      if (savingRef.current || pickingFolderRef.current) return;
-                      pickingFolderRef.current = true; setPickingFolder(true); setSaveError('');
-                      try {
-                        const result = await window.electronAPI.selectLogFolder();
-                        if (result.success) {
-                          if (!result.path) throw new Error('未获取到日志目录');
-                          set('log_folder_path', result.path);
-                        }
-                      } catch (error) { setSaveError(userError(error, 'log-folder')); }
-                      finally { pickingFolderRef.current = false; setPickingFolder(false); }
-                    }}
-                  >
-                    选择文件夹
-                  </button>
-                </div>
+                <label className="form-label" htmlFor="export-dpi">{labels.dpi}</label>
+                <select id="export-dpi" className="form-select" value={settings.export_dpi} onChange={e => set('export_dpi', Number(e.target.value) as AppSettings['export_dpi'])}>
+                  <option value={150}>150 DPI</option>
+                  <option value={200}>200 DPI</option>
+                  <option value={300}>300 DPI</option>
+                </select>
+                <p className="form-help-text">{labels.dpiHelp}</p>
               </div>
-            )}
-          </details>
-
-          <details className="form-section optional-settings">
-            <summary>使用条款与隐私</summary>
-            <div className="form-field">
-              <LegalLanguagePreferenceSelect preference={legalPreference} disabled={!legalState || savingLanguage}
-                onChange={preference => void saveLegalLanguage(preference)} />
-              {languageError && <p role="alert">{languageError}</p>}
-            </div>
-            <div className="form-inline">
-              <button type="button" className="btn-link-inline" onClick={() => setLegal('terms')}>使用条款</button>
-              <button type="button" className="btn-link-inline" onClick={() => setLegal('privacy')}>隐私说明</button>
-            </div>
-          </details>
+              )}
+            </>}
+            {page === 'rules' && <>
+              <div className="form-field">
+                <label className="form-label">
+                  <input
+                    type="checkbox"
+                    checked={settings.fuzzy_match_enabled}
+                    onChange={(e) => set('fuzzy_match_enabled', e.target.checked)}
+                    style={{ marginRight: '8px' }}
+                  />
+                  {labels.fuzzy}
+                </label>
+                <p className="form-help-text">
+                  {labels.fuzzyHelp}
+                </p>
+              </div>
+              {settings.fuzzy_match_enabled && (
+                <div className="form-field">
+                  <label className="form-label" htmlFor="fuzzy-threshold">{labels.threshold}</label>
+                  <div className="form-inline">
+                    <input id="fuzzy-threshold"
+                      type="range"
+                      min={historicalThreshold ? Math.min(0.5, settings.fuzzy_match_threshold) : 0.5}
+                      max="1.0"
+                      step={historicalThreshold ? "any" : "0.05"}
+                      aria-valuetext={`${Math.round(settings.fuzzy_match_threshold * 100)}%`}
+                      value={settings.fuzzy_match_threshold}
+                      onChange={(e) => set('fuzzy_match_threshold', Math.max(0.5, Math.min(1, Math.round(Number(e.target.value) * 20) / 20)))}
+                      style={{ flex: 1 }}
+                    />
+                    <span className="threshold-value">{(settings.fuzzy_match_threshold * 100).toFixed(0)}%</span>
+                  </div>
+                  {historicalThreshold && <p className="form-help">{labels.historicalThreshold}</p>}
+                </div>
+              )}
+              <div className="form-field">
+                <label className="form-label" htmlFor="redaction-scope-slider">{labels.scope}</label>
+                <input
+                  id="redaction-scope-slider"
+                  type="range"
+                  min="0"
+                  max={String(REDACTION_SCOPE_OPTIONS.length - 1)}
+                  step="1"
+                  aria-valuetext={selectedScope.label}
+                  value={selectedScopeIndex}
+                  onChange={(e) => {
+                    const index = Number(e.target.value);
+                    const option = REDACTION_SCOPE_OPTIONS[index];
+                    if (option) {
+                      set('redaction_scope', option.value);
+                    }
+                  }}
+                />
+                <div className="scope-label-row">
+                  {REDACTION_SCOPE_OPTIONS.map((option, index) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={index === selectedScopeIndex}
+                      className={`scope-label-btn${index === selectedScopeIndex ? ' active' : ''}`}
+                      onClick={() => set('redaction_scope', option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="form-help-text">
+                  <strong>{selectedScope.label}：</strong>{selectedScope.desc}
+                </p>
+              </div>
+            </>}
+            {page === 'appearance' && <>
+              <div className="form-field">
+                <label className="form-label" htmlFor="ui-theme">{labels.theme}</label>
+                <select id="ui-theme" className="form-select" value={theme} onChange={event => setTheme(event.target.value as ThemePreference)}>
+                  <option value="system">{labels.system}</option><option value="light">{labels.light}</option><option value="dark">{labels.dark}</option>
+                </select>
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="ui-motion">{labels.motion}</label>
+                <select id="ui-motion" className="form-select" value={draftMotion} onChange={event => setDraftMotion(event.target.value as MotionPreference)}>
+                  <option value="system">{labels.system}</option><option value="off">{labels.off}</option>
+                </select>
+              </div>
+              <div className="form-field">
+                <LegalLanguagePreferenceSelect preference={legalPreference} disabled={!legalState || savingLanguage}
+                  onChange={preference => void saveLegalLanguage(preference)} />
+                {languageError && <p role="alert">{languageError}</p>}
+              </div>
+            </>}
+            {page === 'update' && <UpdateSettings updates={updates} versionInfo={versionInfo}
+              onInstallUpdate={onInstallUpdate} busy={saving || pickingFolder}>
+              <label className="form-label">
+                <input type="checkbox" checked={settings.automatic_update_checks}
+                  onChange={event => set('automatic_update_checks', event.target.checked)} /> {labels.automaticUpdates}
+              </label>
+            </UpdateSettings>}
+            {page === 'advanced' && <>
+              <div className="form-field">
+                <label className="form-label">
+                  <input
+                    type="checkbox"
+                    checked={settings.developer_mode}
+                    onChange={(e) => set('developer_mode', e.target.checked)}
+                    style={{ marginRight: '8px' }}
+                  />
+                  {labels.developer}
+                </label>
+                <p className="form-help-text">{labels.loggingHelp}</p>
+              </div>
+              {settings.developer_mode && (
+                <div className="form-field">
+                  <label className="form-label" htmlFor="log-folder">{labels.folder}</label>
+                  <div className="form-inline">
+                    <input id="log-folder"
+                      type="text"
+                      className="form-input"
+                      value={settings.log_folder_path}
+                      readOnly
+                      placeholder={labels.noFolder}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      className="btn-validate"
+                      onClick={async () => {
+                        if (savingRef.current || pickingFolderRef.current) return;
+                        pickingFolderRef.current = true; setPickingFolder(true); setSaveError('');
+                        try {
+                          const result = await window.electronAPI.selectLogFolder();
+                          if (result.success) {
+                            if (!result.path) throw new Error(labels.folderFailed);
+                            set('log_folder_path', result.path);
+                          }
+                        } catch (error) { setSaveError(userError(error, 'log-folder')); }
+                        finally { pickingFolderRef.current = false; setPickingFolder(false); }
+                      }}
+                    >
+                      {labels.chooseFolder}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>}
+            {page === 'about' && <>
+              <h3>{displayCurrentVersion}</h3>
+              <p>Redactera · {pkg.license}</p>
+              <details className="license-text"><summary>{labels.license}</summary><pre lang="en">{license}</pre></details>
+              <div className="form-inline">
+                <button type="button" className="btn-link-inline" onClick={() => setLegal('terms')}>{labels.terms}</button>
+                <button type="button" className="btn-link-inline" onClick={() => setLegal('privacy')}>{labels.privacy}</button>
+              </div>
+            </>}
+          </div>
         </div>
 
         <div className="drawer-footer">
-          {loadingSettings && <div role="status">正在读取设置...</div>}
+          {loadingSettings && <div role="status">{labels.reading}</div>}
           {settingsReadError && <div role="alert">{settingsReadError}</div>}
           {settings.credential_storage_status && settings.credential_storage_status !== 'available' &&
             saveError !== CREDENTIAL_STORAGE_MESSAGES[settings.credential_storage_status] && (
@@ -490,12 +423,14 @@ export function SettingsModal({ onClose, onInstallUpdate, motionPreference = 'sy
           )}
           {(settingsReadError || saveError || (settings.credential_storage_status && settings.credential_storage_status !== 'available')) && (
             <button type="button" className="btn-drawer-cancel" onClick={() => void loadSettings(settingsLoaded, Boolean(settings.credential_storage_status && settings.credential_storage_status !== 'read-error'))}
-              disabled={loadingSettings || saving || pickingFolder}>重试读取</button>
+              disabled={loadingSettings || saving || pickingFolder}>{labels.retry}</button>
           )}
           {saveError && <div role="alert">{saveError}</div>}
-          <button className="btn-drawer-cancel" onClick={handleClose} disabled={installingUpdate || saving || pickingFolder}>取消</button>
-          <button className="btn-drawer-save" onClick={() => void handleSave(changingCloudRecipient)}
-            disabled={installingUpdate || saveDisabled}>{saving ? '正在保存...' : '保存'}</button>
+          <button className="btn-drawer-cancel" onClick={handleClose} disabled={installingUpdate || saving || pickingFolder}>
+            {closeOnly ? workbench.close : labels.cancel}
+          </button>
+          {!closeOnly && <button className="btn-drawer-save" onClick={() => void handleSave(changingCloudRecipient)}
+            disabled={!changed || installingUpdate || saveDisabled}>{saving ? labels.saving : labels.save}</button>}
         </div>
     </ModalDialog>
     {legal && <LegalDocumentDialog kind={legal} defaultLanguage={legalLanguage} onClose={() => setLegal(null)} />}

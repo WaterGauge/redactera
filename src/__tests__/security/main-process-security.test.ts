@@ -1,30 +1,9 @@
 import path from 'path';
 import { describe, it, expect } from 'vitest';
-import {
-  createPathValidator,
-  resolvePdfSafePathFromRequest,
-} from '../../main/pathValidator';
+import { createPathValidator } from '../../main/pathValidator';
 import { getPythonRestartDelayMs } from '../../main/pythonProcessManager';
 
 describe('Main process security helpers', () => {
-  it('normalizes pdf-safe request paths before allowlist checks', () => {
-    const rawPath = '/tmp/safe/../safe/document.pdf';
-    const requestUrl = `pdf-safe://${encodeURIComponent(rawPath)}`;
-
-    expect(resolvePdfSafePathFromRequest(requestUrl)).toBe(path.resolve('/tmp/safe/document.pdf'));
-  });
-
-  it('blocks pdf-safe requests when resolved path is not allowlisted', () => {
-    const validator = createPathValidator();
-    validator.addAllowedPath('/tmp/allowed.pdf');
-
-    const requestUrl = `pdf-safe://${encodeURIComponent('/tmp/blocked.pdf')}`;
-    const resolvedPath = resolvePdfSafePathFromRequest(requestUrl);
-
-    expect(resolvedPath).toBe(path.resolve('/tmp/blocked.pdf'));
-    expect(validator.isResolvedPathAllowed(resolvedPath)).toBe(false);
-  });
-
   it('only accepts paths that stay inside allowed directories', () => {
     const validator = createPathValidator();
     const baseDir = path.resolve('/tmp/export');

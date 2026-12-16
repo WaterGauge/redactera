@@ -15,7 +15,7 @@ export function ModalDialog({ children, className, labelledBy, describedBy, lang
     const opener = document.activeElement;
     const dialog = ref.current;
     dialog?.showModal();
-    dialog?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    dialog?.querySelector<HTMLElement>('.drawer-title[tabindex], button:not(:disabled)')?.focus();
     return () => {
       dialog?.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();

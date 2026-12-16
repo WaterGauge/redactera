@@ -50,7 +50,7 @@ const config: ForgeConfig = {
       ignore: (file: string) => file.split(path.sep).join('/').includes('/Contents/Resources/dist/'),
       optionsForFile: () => ({ hardenedRuntime: false, entitlements: [] as string[], timestamp: 'none' }),
     } } : {}),
-    extendInfo: { CFBundleDevelopmentRegion: 'en' },
+    extendInfo: { CFBundleDevelopmentRegion: 'en', LSMinimumSystemVersion: '14.0' },
     // This hook runs after Packager writes Info.plist and before signing.
     afterCopyExtraResources: [({ buildPath, platform }) => {
       if (platform !== 'darwin') return;
@@ -116,9 +116,8 @@ const config: ForgeConfig = {
   plugins: [
     new WebpackPlugin({
       mainConfig,
-      // Keep in sync with index.html. Only development source maps need eval;
-      // the preview handler still authorizes each pdf-safe file separately.
-      devContentSecurityPolicy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' pdf-safe: ws://localhost:* ws://127.0.0.1:*; worker-src 'self' blob:; frame-src pdf-safe:; object-src 'none'; base-uri 'none'; form-action 'none';",
+      // Keep in sync with index.html. Only development source maps need eval.
+      devContentSecurityPolicy: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';",
       renderer: {
         config: rendererConfig,
         entryPoints: [

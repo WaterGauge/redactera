@@ -81,7 +81,8 @@ describe('Native startup and preview observations', () => {
         expect(unselectedReadBlocked).toBe(true);
       }
       for (const zoom of ['1', 'fit']) {
-        await $('select[aria-label="预览缩放"]').selectByAttribute('value', zoom);
+        if (zoom === 'fit') await $('button[aria-label="适合宽度"]').click();
+        else await $('select[aria-label="预览缩放"]').selectByAttribute('value', zoom);
         await browser.waitUntil(async () => browser.execute((expectedZoom) => {
           const canvas = document.querySelector<HTMLCanvasElement>('.pdf-page-frame canvas');
           const viewport = document.querySelector<HTMLElement>('.pdf-viewport');
@@ -146,12 +147,12 @@ describe('Native startup and preview observations', () => {
     const started = Date.now();
     await selectFile('preview-large.pdf');
     await browser.waitUntil(async () => (await previewText()).includes('PUBLIC LARGE PAGE 1'), { timeout: 60000 });
-    expect(await $('.pdf-status').getText()).toContain('共 250 页');
+    expect(await $('.pdf-status').getProperty('textContent')).toContain('共 250 页');
     const firstPageMs = Date.now() - started;
     await browser.saveScreenshot(path.join(run, 'large-preview-first.png'));
     await $('input[aria-label="预览页码"]').setValue('250');
     await browser.waitUntil(async () => (await previewText()).includes('PUBLIC LARGE PAGE 250'), { timeout: 60000 });
-    expect(await $('.pdf-status').getText()).toContain('第 250 页');
+    expect(await $('.pdf-status').getProperty('textContent')).toContain('第 250 页');
     expect(await $('canvas[aria-label="PDF 第 250 页"]').isDisplayed()).toBe(true);
     await browser.saveScreenshot(path.join(run, 'large-preview-last.png'));
     const mainRssAfter = await browser.electron.execute(() => process.memoryUsage().rss);

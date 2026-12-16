@@ -89,10 +89,6 @@ function execute(command, args, options = {}) {
     PDF_E2E_SUITE: suite,
     PDF_E2E_NATIVE_DIALOGS: suite === 'native-dialogs' ? 'true' : 'false',
     PDF_E2E_NEGATIVE_CONTROL: negativeControl, PDF_E2E_OVERLAY_HELPER_SHA256: overlayHelperSha256 };
-  if (!appBinary) {
-    env.PATH = path.dirname(ocr.executable) + path.delimiter + (process.env.PATH || '');
-    env.TESSDATA_PREFIX = ocr.tessdataDirectory;
-  }
   let overlayRequestHandled = false;
   const overlayWorker = negativeControl === 'ocr-overlay' ? setInterval(() => {
     const requestFile = path.join(run, 'overlay-request.json');

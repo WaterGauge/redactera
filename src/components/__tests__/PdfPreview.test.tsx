@@ -17,6 +17,8 @@ const paint = () => ({
     controller.enqueue({ items: [{ str: 'CURRENT FILE TEXT', hasEOL: true }] }); controller.close();
   } })),
 });
+let resize: () => void;
+let viewportHeight: number;
 let source: ReturnType<typeof paint>;
 let pdf: { numPages: number; getPage: ReturnType<typeof vi.fn> };
 let destroy: ReturnType<typeof vi.fn>;
@@ -29,8 +31,10 @@ beforeEach(() => {
   vi.stubGlobal('Worker', class { addEventListener() { /* PDFWorker is mocked in unit tests. */ } terminate() { /* Native worker shutdown is checked in Electron. */ } });
   const OriginalURL = URL;
   vi.stubGlobal('URL', class extends OriginalURL { static createObjectURL() { return 'blob:unit-worker'; } static revokeObjectURL() { /* No native URL in jsdom. */ } });
-  vi.stubGlobal('ResizeObserver', class { observe() { /* Width is sampled on mount as well. */ } disconnect() { /* No observer survives unmount. */ } });
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resize = callback; } observe() { /* Measured on mount. */ } disconnect() { /* No observer survives unmount. */ } });
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+  viewportHeight = 432;
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => viewportHeight);
   HTMLElement.prototype.scrollTo = vi.fn();
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -146,15 +150,24 @@ it('bounds auxiliary text and still reports the successfully painted page', asyn
   }, cancel }));
   const rendered = vi.fn(), failed = vi.fn();
   render(<PdfPreview filePath="/result.pdf" location={null} disabled={false} onPageRendered={rendered} onPreviewError={failed} />);
-  await screen.findByText(/本页文字量超过辅助阅读容量/);
+  await screen.findByText(/本页文字过多/);
   expect(cancel).toHaveBeenCalledOnce(); expect(rendered).toHaveBeenCalledWith(1, 2, undefined);
   expect(failed).not.toHaveBeenCalled(); expect(document.body).not.toHaveTextContent('PRIVATE PARTIAL');
 });
 
-it('cancels an obsolete auxiliary stream on page change', async () => {
+it('paints without waiting for text and keeps one stream across zoom changes until navigation', async () => {
   const cancel = vi.fn();
   source.streamTextContent.mockReturnValueOnce(new ReadableStream({ cancel }));
   mount(); await waitFor(() => expect(source.streamTextContent).toHaveBeenCalled());
+  const canvas = screen.getByRole('img', { name: 'PDF 第 1 页' });
+  expect(canvas).toBeVisible();
+  expect(canvas.style.width).toBe('300px');
+  act(() => { viewportHeight = 632; resize(); });
+  await waitFor(() => expect(screen.getByRole('img').style.width).toBe('450px'));
+  fireEvent.click(screen.getByRole('button', { name: '适合宽度' }));
+  await waitFor(() => expect(screen.getByRole('img').style.width).toBe('568px'));
+  expect(source.streamTextContent).toHaveBeenCalledOnce();
+  expect(cancel).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '下一页' }));
   await loaded(); expect(cancel).toHaveBeenCalledOnce();
 });
@@ -163,4 +176,13 @@ it('rejects nonfinite preview geometry before canvas rendering', async () => {
   source.getViewport = () => ({ width: Infinity, height: 800 });
   mount(); await screen.findByText(/无法预览 PDF/);
   expect(source.render).not.toHaveBeenCalled();
+});
+
+it('keeps the page visible when auxiliary reading fails', async () => {
+  source.streamTextContent.mockReturnValueOnce(new ReadableStream({ start(controller) {
+    controller.error(new Error('PRIVATE TEXT ERROR'));
+  } }));
+  mount(); await screen.findByText(/无法读取本页文字/);
+  expect(screen.getByRole('img')).toBeVisible();
+  expect(document.body).not.toHaveTextContent('PRIVATE TEXT ERROR');
 });

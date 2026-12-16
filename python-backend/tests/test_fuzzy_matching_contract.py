@@ -70,12 +70,12 @@ def test_approximate_matching_does_not_join_public_next_line(processor, layer, s
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_strict_ocr_keeps_single_token_boundary(processor, scope):
+def test_ocr_matches_across_tokens_in_all_scopes(processor, scope):
     settings = normalize_settings({"redaction_scope": scope, "fuzzy_match_enabled": True})
     tokens = [{"text": "SEC", "x": 40, "y": 55, "w": 30, "h": 20, "line_id": "a"},
               {"text": "RE7", "x": 70, "y": 55, "w": 30, "h": 20, "line_id": "a"}]
     rects = processor._find_ocr_rects_with_warnings(tokens, "SECRET", 400, 500, 1, settings)[0]
-    assert bool(rects) == (scope != "strict")
+    assert rects
 
 
 @pytest.mark.parametrize("scope", SCOPES)

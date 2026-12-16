@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import queue
 import signal
-import shutil
 import stat
 import subprocess
 import sys
@@ -27,21 +26,16 @@ def worker_environment(directory: Path, generation: str):
     environment = dict(os.environ, PDF_DESENSITIZATION_TEMP_ROOT=str(directory),
                        PDF_DESENSITIZATION_SESSION="synthetic", PDF_DESENSITIZATION_GENERATION=generation,
                        TMPDIR=str(directory), TEMP=str(directory), TMP=str(directory), LOG_ENABLED="0")
-    environment.pop("TESSDATA_PREFIX", None)
     environment["PATH"] = "/usr/bin:/bin"
     return environment
 
 
-def source_ocr_identity(environment):
-    command = shutil.which("tesseract", path=environment["PATH"])
-    if command is None:
-        raise RuntimeError("Source worker OCR unavailable")
-    version = subprocess.run([command, "--version"], env=environment, capture_output=True, text=True, check=True, timeout=20).stdout.splitlines()
-    languages = subprocess.run([command, "--list-langs"], env=environment, capture_output=True, text=True, check=True, timeout=20).stdout.splitlines()
-    if not version or not languages:
-        raise RuntimeError("Source worker OCR identity unavailable")
-    return {"version": version[0], "languages": languages[1:],
-            "executableSha256": hashlib.sha256(Path(command).read_bytes()).hexdigest()}
+def source_ocr_identity(python, directory, environment):
+    check = subprocess.run([str(python), str(directory / "main.py"), "--self-check"],
+                           env=environment, capture_output=True, text=True, check=True, timeout=90)
+    report = json.loads(check.stdout)
+    return {"onnxruntime": report["onnxruntime"], "languages": report["ocrLanguages"],
+            "smoke": report["ocrSmoke"]}
 
 
 def sampled_rss(snapshot, exited):
@@ -92,7 +86,7 @@ class FrozenWorker:
         self.closed = False
         self.sampling = threading.Event()
         environment = worker_environment(self.directory, self.generation)
-        self.source_ocr = source_ocr_identity(environment) if self.mode == "source" else None
+        self.source_ocr = source_ocr_identity(self.binary, directory_path, environment) if self.mode == "source" else None
         started = time.monotonic()
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, text=True, encoding="utf-8", env=environment, start_new_session=os.name != "nt")

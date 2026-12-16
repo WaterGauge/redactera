@@ -1,11 +1,6 @@
+import { warningText } from '../data/document.zh-CN';
 import React from 'react';
 import type { DesensitizationWarning } from '../types/settings';
-
-const LABELS = new Map([
-  ['cross_line', '跨行匹配'], ['coarse_location', '遮盖范围较大'],
-  ['low_confidence', '文字可能识别不准'], ['no_match', '未找到要打码的文字'],
-  ['outline_text', '请核对轮廓文字'],
-]);
 
 export function ProcessingWarnings({ warnings, onPreviewPage, disabled }: {
   warnings: readonly DesensitizationWarning[];
@@ -13,28 +8,37 @@ export function ProcessingWarnings({ warnings, onPreviewPage, disabled }: {
   disabled: boolean;
 }) {
   if (!warnings.length) return null;
-  return <section data-testid="processing-warnings" aria-label="处理提示" className="warning-box">
-    <h3>处理提示（{warnings.length}）</h3>
-    {warnings.map((warning, index) => {
-      const kind = warning.type ?? '', page = warning.page;
+  const items = warnings.filter(warning => warning.type !== 'no_match');
+  const missing = items.length < warnings.length;
+  return <section data-testid="processing-warnings" aria-label={warningText.title} className="warning-box">
+    <h3>{warningText.count(items.length + Number(missing))}</h3>
+    {missing && <article className="warning-item">{warningText.missing}</article>}
+    {items.map((warning, index) => {
+      const { type, keyword, page, affectedRegions = [] } = warning;
       const knownPage = typeof page === 'number' && Number.isSafeInteger(page) && page > 0;
-      const regions = Array.isArray(warning.affectedRegions) ? warning.affectedRegions : [];
-      const regionText = regions.map(region => region?.text).filter((text): text is string => typeof text === 'string' && !!text);
-      const lines = regionText.length ? regionText : LABELS.has(kind) && Array.isArray(warning.lines)
-        ? warning.lines.filter(text => typeof text === 'string' && !!text) : [];
-      const title = kind === 'no_match' && warning.keyword ? `未找到“${warning.keyword}”` : LABELS.get(kind) ?? '处理提示';
+      const uncertain = type === 'low_confidence';
+      const regions = affectedRegions.map(region => region.text).filter((text): text is string => !!text);
+      const lines = regions.length ? regions : uncertain || type === 'cross_line' || type === 'coarse_location' ? warning.lines : [];
+      const label = uncertain ? warningText.recognized : warningText.related;
+      const known = uncertain || type === 'outline_text' || type === 'cross_line' || type === 'coarse_location';
+      const title = uncertain ? warningText.uncertain
+        : type === 'cross_line' ? warningText.crossLine(keyword)
+        : type === 'coarse_location' ? warningText.coarse(keyword, affectedRegions[0]?.kind === 'block')
+        : type === 'outline_text' ? warning.message : warningText.title;
       return <article key={index} className="warning-item">
-        <strong>{title}</strong>
         {knownPage && <button type="button" className="warning-page" disabled={disabled}
-          aria-label={`查看第 ${page} 页`} onClick={() => onPreviewPage(page)}>第 {page} 页</button>}
-        {!LABELS.has(kind) && warning.message && <p>{warning.message}</p>}
-        <details className="warning-details"><summary>详情</summary>
-          {LABELS.has(kind) && warning.message && <p>{warning.message}</p>}
-          {kind !== 'no_match' && warning.keyword && <p>文字：{warning.keyword}</p>}
+          aria-label={warningText.viewPage(page)} onClick={() => onPreviewPage(page)}>{warningText.page(page)}</button>}
+        <strong>{title}</strong>
+        {type === 'outline_text' && <p>{warningText.risk}</p>}
+        {!known && <>
+          {keyword && <strong>{keyword}</strong>}
+          <p>{warning.message}</p>
           {warning.reason && <p>{warning.reason}</p>}
-          {!!lines.length && <ul aria-label="相关文本">{lines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
           {warning.suggestedAction && <p>{warning.suggestedAction}</p>}
-        </details>
+        </>}
+        {!!lines.length && <details className="warning-details"><summary>{label}</summary>
+          <ul aria-label={label}>{lines.map((line, i) => <li key={i}>{line}</li>)}</ul>
+        </details>}
       </article>;
     })}
   </section>;

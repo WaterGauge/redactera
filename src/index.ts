@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, safeStorage, shell } from 'electron';
 import path from 'path';
 import pkg from '../package.json';
 import { logger } from './logger';
@@ -8,8 +8,9 @@ import { createPathValidator } from './main/pathValidator';
 import { createPythonProcessManager } from './main/pythonProcessManager';
 import { createFileSession, type FileSession } from './main/sessionFiles';
 import { createFileLifecycle, installFileShutdown } from './main/fileLifecycle';
+import { changelogEntries } from './data/changelog';
 import { createSettingsManager } from './main/settingsManager';
-import { createPdfPreviewHandler, registerPdfPreviewReader, registerPdfPreviewScheme } from './main/pdfPreview';
+import { registerPdfPreviewReader } from './main/pdfPreview';
 import { diagnosticErrorKind } from './main/diagnostics';
 import { macApplicationMenu } from './main/applicationMenu';
 import { createWindowsRecoveryProbe } from './main/windowsRecovery';
@@ -62,9 +63,6 @@ if (shouldBootstrapApp && process.platform === 'win32' && app.isPackaged &&
   app.setAppUserModelId(`com.squirrel.${pkg.installIdentity.squirrelName}.${pkg.branding.name}`);
 }
 
-// Electron requires scheme privileges before app.ready, exactly once.
-if (shouldBootstrapApp) registerPdfPreviewScheme(protocol);
-
 const pathValidator = createPathValidator();
 const settingsManager = createSettingsManager({
   app,
@@ -96,16 +94,12 @@ const pythonProcessManager = createPythonProcessManager({
       mainWindow.webContents.send('python:crashed', { code });
     }
   },
-  onFailedToStart: ({ error }) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('python:failed-to-start', { error });
-    }
-  },
 });
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     title: pkg.branding.nameZh,
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 25 } } : {}),
     width: 1440,
     height: 900,
     minWidth: 1024,
@@ -124,7 +118,7 @@ if (shouldBootstrapApp && distribution && profile) {
   app.whenReady().then(() => {
     if (process.platform === 'darwin') {
       if (!app.isPackaged) app.dock?.setIcon(path.join(app.getAppPath(), 'assets', 'redactera-macos.png'));
-      Menu.setApplicationMenu(Menu.buildFromTemplate(macApplicationMenu(app.getPreferredSystemLanguages())));
+      Menu.setApplicationMenu(Menu.buildFromTemplate(macApplicationMenu(app.getPreferredSystemLanguages(), !app.isPackaged)));
     } else if (process.platform === 'win32') {
       Menu.setApplicationMenu(null);
     }
@@ -150,25 +144,23 @@ if (shouldBootstrapApp && distribution && profile) {
     logger.initialize(settings.log_folder_path, settings.developer_mode && !temporaryLogFolder);
     logger.log('Electron app ready');
     let commitUpdate: (() => Promise<void>) | undefined;
-    const previewHandler = createPdfPreviewHandler({
-      pathValidator, isClosing: () => fileLifecycle.closing,
-      fetchFile: fileUrl => net.fetch(fileUrl),
-    });
-    protocol.handle('pdf-safe', previewHandler);
     const applicationIpc = fileLifecycle.wrap(ipcMain);
     registerPdfPreviewReader({ ipcMain: applicationIpc, mainWindowProvider: () => mainWindow,
-      pageUrl: MAIN_WINDOW_WEBPACK_ENTRY, handler: previewHandler });
+      pageUrl: MAIN_WINDOW_WEBPACK_ENTRY, pathValidator, fetchFile: fileUrl => net.fetch(fileUrl) });
 
     let acknowledgedThisLaunch = false;
     const systemLanguage = systemLegalLanguage(app.getPreferredSystemLanguages());
+    const version = app.getVersion();
+    const installedEntry = changelogEntries.find(entry => entry.version === version);
     applicationIpc.handle('legal:state', () => {
       const state = settingsManager.readLegalStatus();
-      return { ...state, acknowledged: acknowledgedThisLaunch || state.acknowledged, systemLanguage };
+      const upgrade = installedEntry && settingsManager.shouldShowChangelog(version) ? installedEntry : undefined;
+      return { ...state, upgrade, acknowledged: acknowledgedThisLaunch || state.acknowledged, systemLanguage };
     });
     applicationIpc.handle('legal:acknowledge', (_event, preference: unknown) => {
       if (preference !== 'system' && !isLegalLanguage(preference)) throw new Error('Invalid language preference');
       acknowledgedThisLaunch = true;
-      return settingsManager.acknowledgeLegalDocuments(preference);
+      return settingsManager.acknowledgeLegalDocuments(preference, version);
     });
     applicationIpc.handle('legal:saveLanguage', (_event, preference: unknown) => {
       if (preference !== 'system' && !isLegalLanguage(preference)) throw new Error('Invalid language preference');

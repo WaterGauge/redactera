@@ -1,3 +1,5 @@
+import type { ChangelogEntry } from './updates';
+
 export interface LegalDocumentRevisions {
   terms: number;
   privacy: number;
@@ -16,6 +18,7 @@ export interface LegalStatus {
 
 export interface LegalStartupState extends LegalStatus {
   systemLanguage: LegalLanguage;
+  upgrade?: ChangelogEntry;
 }
 
 export function isLegalLanguage(value: unknown): value is LegalLanguage {

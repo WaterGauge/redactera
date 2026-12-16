@@ -26,7 +26,9 @@ const bytes = 'fixture';
 function publication(version: number, payload?: string) {
   const describe = (data: string) => ({ length: Buffer.byteLength(data), hashes: { sha256: hash(data) } });
   const targets = signed('targets', version, {
-    redactera: { latestVersion: '2.3.0' },
+    redactera: { latestVersion: '2.3.0', releaseNotes: {
+      '2.3.0': "## 2.3.0 更新日志 / What's New\n\n### 简体中文\n\n新版工作台。\n\n#### 变更\n\n- 布局调整\n\n### English\n\nNew workspace.\n\n#### Changed\n\n- Updated layout",
+    } },
     targets: payload ? { [name]: { ...describe(payload), custom: {
       version: '2.3.0', channel: 'stable', platform: 'win32', arch: 'x64', minimumSystemVersion: '10.0.22000',
     } } } : {},
@@ -44,7 +46,7 @@ afterEach(() => {
   fs.rmSync(stateDirectory, { recursive: true, force: true });
 });
 
-async function downloadedUpdate() {
+function updateHost(ignoredVersion?: string) {
   const old = publication(1, bytes);
   let available = old;
   vi.stubGlobal('fetch', async (url: URL | string) => {
@@ -57,7 +59,14 @@ async function downloadedUpdate() {
   const page = { sender: owner, senderFrame: owner.mainFrame };
   const prepareUpdateInstall = vi.fn().mockResolvedValue(vi.fn());
   const showMessageBox = vi.fn().mockResolvedValue({ response: 1 });
+  const saveUpdateNotice = vi.fn().mockReturnValue(true);
   registerIpcHandlers({
+    settingsManager: {
+      readLegalStatus: () => ({ acknowledged: true }),
+      readPreferences: () => ({ automatic_update_checks: true }),
+      isUpdateIgnored: (version: string) => version === ignoredVersion,
+      saveUpdateNotice,
+    },
     ipcMain: { handle: (name: string, handler: () => void) => handlers.set(name, handler) },
     app: { getVersion: () => '2.2.0' }, pageUrl, updateAuthority: 'desktop',
     mainWindowProvider: () => ({ webContents: owner, isDestroyed: () => false }),
@@ -67,10 +76,26 @@ async function downloadedUpdate() {
     dialog: { showMessageBox }, prepareUpdateInstall, quitForUpdate: vi.fn(),
   } as unknown as Parameters<typeof registerIpcHandlers>[0]);
   const invoke = (name: string) => handlers.get('updates:' + name)?.(page, { active: true });
-  await invoke('check');
-  expect(await invoke('download')).toBe('downloaded');
-  return { invoke, prepareUpdateInstall, showMessageBox, publish: (files: typeof old) => { available = files; }, old };
+  return { invoke, prepareUpdateInstall, showMessageBox, publish: (files: typeof old) => { available = files; }, old, saveUpdateNotice };
 }
+
+async function downloadedUpdate() {
+  const host = updateHost();
+  await host.invoke('check');
+  expect(await host.invoke('download')).toBe('downloaded');
+  return host;
+}
+
+it('only ignores the offered signed version and leaves manual checks and downloads available', async () => {
+  const first = updateHost('2.2.1');
+  expect(await first.invoke('checkOnStartup')).toMatchObject({ latestVersion: '2.3.0', releaseNotes: '新版工作台。\n\n#### 变更\n\n- 布局调整' });
+  expect(await first.invoke('ignore')).toBe(true);
+  expect(first.saveUpdateNotice).toHaveBeenCalledWith('_ignored_update', '2.3.0');
+  const next = updateHost('2.3.0');
+  expect(await next.invoke('checkOnStartup')).toBeUndefined();
+  expect(await next.invoke('check')).toMatchObject({ latestVersion: '2.3.0', releaseNotes: '新版工作台。\n\n#### 变更\n\n- 布局调整' });
+  expect(await next.invoke('download')).toBe('downloaded');
+});
 
 it('confirms active work and binds the signed installer before shutdown', async () => {
   const { invoke, prepareUpdateInstall, showMessageBox } = await downloadedUpdate();

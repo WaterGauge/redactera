@@ -29,7 +29,7 @@ def assert_contract(warning, kind):
     assert isinstance(warning["affectedRegions"], list)
 
 
-@pytest.mark.parametrize("scope", ["normal", "loose", "line", "paragraph"])
+@pytest.mark.parametrize("scope", ["strict", "normal", "loose", "line", "paragraph"])
 def test_text_cross_line_has_a_typed_readable_explanation(processor, scope):
     with fitz.open() as document:
         page = document.new_page(width=200, height=200)
@@ -79,16 +79,12 @@ def scanned_file(tmp_path):
     return source
 
 
-@pytest.mark.parametrize("score,low,matched", [
-    (79.9, True, True), (80, False, True), (95, False, True), (0, True, False),
-    (-1, False, False), ("invalid", False, False), (float("nan"), False, False),
-    (float("inf"), False, False), (100, False, True),
-])
-def test_local_ocr_score_warning_is_per_page_not_a_matching_threshold(processor, tmp_path, monkeypatch, score, low, matched):
+@pytest.mark.parametrize("low,matched", [(True, True), (False, True), (False, False)])
+def test_local_ocr_warning_is_per_page_not_a_matching_threshold(processor, tmp_path, monkeypatch, low, matched):
     source = scanned_file(tmp_path)
     original = source.read_bytes()
-    data = {"text": ["SECRET"], "conf": [score], "left": [20], "top": [20], "width": [80], "height": [20],
-            "block_num": [1], "par_num": [1], "line_num": [1]}
+    data = {"tokens": [dict(text="SECRET", x=20, y=20, w=80, h=20)] if matched else [],
+            "low_confidence_lines": ["SECRET"] if low else []}
     monkeypatch.setattr("pdf_processor.read_ocr_data", lambda *a, **k: data)
     result = processor.desensitize(str(source), ["SECRET"], {"export_dpi": 150})
     warnings = result.get("warnings", [])

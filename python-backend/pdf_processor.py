@@ -8,7 +8,6 @@ import io
 import math
 import os
 import shutil
-import sys
 import tempfile
 import time
 import zipfile
@@ -18,14 +17,13 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequenc
 from urllib.parse import quote
 
 import pymupdf as fitz
-import pytesseract
 import requests
 from fontTools.cffLib import CFFFontSet
 from fontTools.ttLib import TTFont
 
 from request_context import check_deadline, report_progress, request_timeout, wait_for
 from diagnostics import UserFacingError, log_event
-from local_ocr import read_ocr_data
+from local_ocr import fit_local_span, read_ocr_data
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
 
 ProgressCallback = Callable[[str], None]
@@ -34,11 +32,9 @@ WarningDict = dict[str, Any]
 
 ALLOWED_OCR_MODES = {"local", "paddle", "baidu"}
 ALLOWED_REDACTION_SCOPES = {"strict", "normal", "loose", "line", "paragraph"}
-ALLOWED_OCR_LANGUAGES = {"chi_sim+eng", "chi_tra+eng", "eng"}
 ALLOWED_EXPORT_DPI = {150, 200, 300}
 DEFAULT_FUZZY_THRESHOLD = 0.7
-LOCAL_OCR_REVIEW_SCORE = 80.0  # Tesseract score out of 100, not a probability.
-MAX_OUTLINE_OCR_PIXELS = 20_000_000
+MAX_OCR_PIXELS = 20_000_000
 OUTLINE_COMPACT_RECTANGLE_COUNT = 6
 OUTLINE_COMPACT_RECTANGLE_ASPECT = 2.0
 
@@ -68,7 +64,6 @@ class RedactionSettings:
     paddle_token: str = ""
     baidu_api_key: str = ""
     baidu_secret_key: str = ""
-    ocr_language: str = "chi_sim+eng"
     export_dpi: int = 150
     fuzzy_match_enabled: bool = False
     fuzzy_match_threshold: float = DEFAULT_FUZZY_THRESHOLD
@@ -170,10 +165,6 @@ def normalize_settings(settings: Optional[Mapping[str, object]]) -> RedactionSet
     if export_dpi not in ALLOWED_EXPORT_DPI:
         raise ValueError(f"export_dpi must be one of {sorted(ALLOWED_EXPORT_DPI)}")
 
-    ocr_language = _coerce_string(raw.get("ocr_language", "chi_sim+eng"), "ocr_language")
-    if ocr_language not in ALLOWED_OCR_LANGUAGES:
-        raise ValueError(f"ocr_language must be one of {sorted(ALLOWED_OCR_LANGUAGES)}")
-
     fuzzy_match_enabled = _coerce_bool(raw.get("fuzzy_match_enabled", False), "fuzzy_match_enabled")
     fuzzy_match_threshold = _coerce_float(raw.get("fuzzy_match_threshold", DEFAULT_FUZZY_THRESHOLD), "fuzzy_match_threshold")
     if not 0 <= fuzzy_match_threshold <= 1:
@@ -198,7 +189,6 @@ def normalize_settings(settings: Optional[Mapping[str, object]]) -> RedactionSet
         paddle_token=paddle_token,
         baidu_api_key=baidu_api_key,
         baidu_secret_key=baidu_secret_key,
-        ocr_language=ocr_language,
         export_dpi=export_dpi,
         fuzzy_match_enabled=fuzzy_match_enabled,
         fuzzy_match_threshold=fuzzy_match_threshold,
@@ -218,7 +208,6 @@ class PDFProcessor:
         self._ocr_cache: dict[str, dict[str, Any]] = {}
         self._temp_files: list[str] = []
         self._baidu_token_cache: dict[str, Any] = {}
-        self._tesseract_configured = False
 
     def cleanup(self) -> None:
         """Delete tracked temporary files and directories."""
@@ -243,63 +232,30 @@ class PDFProcessor:
 
         return len(page.get_text().strip()) == 0
 
-    def _get_page_ocr_data(self, page: fitz.Page, dpi: int = 300, lang: str = "chi_sim+eng",
+    @staticmethod
+    def _fits_ocr_budget(page: fitz.Page, dpi: int) -> bool:
+        width: float = page.rect.width * dpi / 72
+        height: float = page.rect.height * dpi / 72
+        return (0 < width <= MAX_OCR_PIXELS and 0 < height <= MAX_OCR_PIXELS
+                and math.ceil(width) * math.ceil(height) <= MAX_OCR_PIXELS)
+
+    @classmethod
+    def _scan_dpi(cls, page: fitz.Page, requested: int) -> int:
+        """Use the highest supported resolution within budget, never below 150 DPI."""
+        for dpi in sorted(ALLOWED_EXPORT_DPI | {requested}, reverse=True):
+            if dpi <= requested and cls._fits_ocr_budget(page, dpi):
+                return dpi
+        raise UserFacingError("OCR page too large")
+
+    def _get_page_ocr_data(self, page: fitz.Page, dpi: int = 300,
                            *, png: bytes | None = None) -> dict[str, Any]:
         """Run local OCR for a page and return normalized token metadata."""
 
-        if getattr(sys, "frozen", False) and not self._tesseract_configured:
-            base_path = sys._MEIPASS  # type: ignore[attr-defined]
-            if sys.platform == "darwin":
-                pytesseract.pytesseract.tesseract_cmd = os.path.join(base_path, "tesseract", "tesseract")
-                os.environ["TESSDATA_PREFIX"] = os.path.join(base_path, "tesseract", "tessdata")
-            elif sys.platform == "win32":
-                pytesseract.pytesseract.tesseract_cmd = os.path.join(base_path, "tesseract", "tesseract.exe")
-                os.environ["TESSDATA_PREFIX"] = os.path.join(base_path, "tesseract", "tessdata")
-            self._tesseract_configured = True
-
-        scale_to_pdf = 72.0 / dpi
-        if png is None:
-            png = page.get_pixmap(dpi=dpi).tobytes("png")
         check_deadline()
-        data = read_ocr_data(png, lang, timeout=request_timeout())
-
-        tokens: list[dict[str, Any]] = []
-        low_score_text: list[str] = []
-        for index in range(len(data["text"])):
-            text = str(data["text"][index]).strip()
-            if not text:
-                continue
-            try:
-                confidence = float(data["conf"][index])
-            except (TypeError, ValueError):
-                confidence = -1
-            if not math.isfinite(confidence):
-                confidence = -1
-            if 0 <= confidence < LOCAL_OCR_REVIEW_SCORE:
-                low_score_text.append(text)
-            if confidence <= 0:
-                continue
-            block_num = int(data.get("block_num", [0])[index])
-            par_num = int(data.get("par_num", [0])[index])
-            line_num = int(data.get("line_num", [index])[index])
-            tokens.append(
-                {
-                    "text": text,
-                    "x": float(data["left"][index]),
-                    "y": float(data["top"][index]),
-                    "w": float(data["width"][index]),
-                    "h": float(data["height"][index]),
-                    "line_id": f"block-{block_num}-par-{par_num}-line-{line_num}",
-                    "block_id": f"block-{block_num}-par-{par_num}",
-                    "source": "local",
-                    "coarse": False,
-                }
-            )
-
-        result: dict[str, Any] = {"tokens": tokens, "scale_to_pdf": scale_to_pdf}
-        if low_score_text:
-            result["low_confidence_lines"] = _unique_in_order(low_score_text)
-        return result
+        if png is None:
+            dpi = self._scan_dpi(page, dpi)
+            png = page.get_pixmap(dpi=dpi).tobytes("png")
+        return {**read_ocr_data(png), "scale_to_pdf": 72.0 / dpi}
 
     @staticmethod
     def _has_outline_candidates(page: fitz.Page) -> bool:
@@ -353,9 +309,7 @@ class PDFProcessor:
     def _render_outline_ocr_image(page: fitz.Page, dpi: int) -> bytes | None:
         """Render non-text paint in the unrotated visible page coordinates."""
 
-        width, height = page.rect.width * dpi / 72, page.rect.height * dpi / 72
-        if not (0 < width <= MAX_OUTLINE_OCR_PIXELS and 0 < height <= MAX_OUTLINE_OCR_PIXELS
-                and math.ceil(width) * math.ceil(height) <= MAX_OUTLINE_OCR_PIXELS):
+        if not PDFProcessor._fits_ocr_budget(page, dpi):
             return None
         mupdf = fitz.mupdf
         native_page = mupdf.fz_load_page(page.parent.this, page.number)
@@ -388,13 +342,13 @@ class PDFProcessor:
             if rotation:
                 page.set_rotation(rotation)
         if png is None:
-            warning = _warning("outline_text", "", [], "本页可能含有轮廓文字，页面尺寸超出本机补识别范围。",
+            warning = _warning("outline_text", "", [], "本页尺寸过大，部分文字可能未被识别。请降低识别分辨率后重试。",
                 "可见文字可能以图形保存，原生文字搜索可能遗漏。",
                 "请对照原件核对本页，或降低识别分辨率后重试。", "page")
             data = None
         else:
-            data = self._get_page_ocr_data(page, dpi=settings.export_dpi, lang=settings.ocr_language, png=png)
-            warning = _warning("outline_text", "", [], "本页含有疑似轮廓文字。识别遗漏的文字可能仍留在导出文件中。",
+            data = self._get_page_ocr_data(page, dpi=settings.export_dpi, png=png)
+            warning = _warning("outline_text", "", [], "本页部分文字可能未被识别，请核对原件。",
                 "同一关键词在本页其他位置的命中只覆盖报告标出的区域。",
                 "请对照原件核对本页的轮廓文字。", "page")
         warning["page"] = page.number + 1
@@ -446,8 +400,8 @@ class PDFProcessor:
 
         if not api_key or not secret_key:
             raise ValueError("api_key and secret_key cannot be empty")
-        matrix = fitz.Matrix(dpi / 72, dpi / 72)
-        pix = page.get_pixmap(matrix=matrix, alpha=False)
+        dpi = self._scan_dpi(page, dpi)
+        pix = page.get_pixmap(dpi=dpi, alpha=False)
         image_b64 = base64.b64encode(pix.tobytes("png")).decode()
         token = self._get_baidu_token(api_key, secret_key)
         url = f"https://aip.baidubce.com/rest/2.0/ocr/v1/general?access_token={token}"
@@ -484,7 +438,7 @@ class PDFProcessor:
                         "line_id": f"line-{index}",
                         "block_id": "",  # This response identifies lines, not paragraphs.
                         "source": "baidu",
-                        "coarse": False,
+                        "coarse": True,
                     }
                 )
             wait_for(0.15)
@@ -634,11 +588,7 @@ class PDFProcessor:
                 return cached
             raise RuntimeError(f"PaddleOCR cache miss for page_key={page_key}. 请确保已调用预取。")
 
-        if page_key in self._ocr_cache:
-            return self._ocr_cache[page_key]
-        result = self._get_page_ocr_data(page, dpi=settings.export_dpi, lang=settings.ocr_language)
-        self._ocr_cache[page_key] = result
-        return result
+        return self._get_page_ocr_data(page, dpi=settings.export_dpi)
 
     def _normalize_for_match(self, text: str) -> str:
         """Normalize text for matching by removing all whitespace."""
@@ -804,7 +754,7 @@ class PDFProcessor:
     def _padding_for_scope(self, scope: str) -> float:
         """Return the configured padding for a redaction scope."""
 
-        return 1.0 if scope == "strict" else 2.0
+        return {"strict": 1.0, "loose": 3.0}.get(scope, 2.0)
 
     def _page_derotation_matrix(self, page: Any) -> fitz.Matrix:
         """Map displayed points to the unrotated visible page origin."""
@@ -876,8 +826,6 @@ class PDFProcessor:
 
         exact_stream_matches = self._search_text_stream(page, keyword, approximate=False)
         for match in exact_stream_matches:
-            if len(match.line_ids) > 1 and settings.redaction_scope == "strict":
-                continue
             self._append_unique_rect(raw_matches, fitz.Rect(match.rect))
             details.append((fitz.Rect(match.rect), False))
             if len(match.line_ids) > 1:
@@ -1002,17 +950,48 @@ class PDFProcessor:
                 result[key] = rect
         return result
 
-    def _match_is_unstable_for_paddle(self, match: OCRMatch, tokens: Sequence[OCRToken], keyword: str) -> bool:
-        """Detect Paddle matches that need line-level fallback to avoid false precision."""
+    @staticmethod
+    def _horizontal_rules(gray: Any, left: int, right: int, top: int, bottom: int) -> Any:
+        return ((gray[top:bottom, left:right] < 160).mean(axis=1) > 0.9).nonzero()[0] + top
+
+    @classmethod
+    def _local_paragraphs(cls, lines: dict[str, fitz.Rect], gray: Any) -> dict[str, fitz.Rect]:
+        """Map lines to shared bounds for expansion only, preserving OCR reading order."""
+        blocks: list[tuple[fitz.Rect, fitz.Rect]] = []
+        by_line: dict[str, fitz.Rect] = {}
+        for key, line in sorted(lines.items(), key=lambda item: item[1].y0):
+            for i in reversed(range(len(blocks))):
+                block, previous = blocks[i]
+                gap = line.y0 - previous.y1
+                height = min(previous.height, line.height)
+                if (-0.25 * height <= gap <= 0.75 * height
+                        and abs(line.x0 - block.x0) <= 2 * line.height
+                        and line.x0 < block.x1 and block.x0 < line.x1):
+                    # A horizontal rule separating cells breaks a column of aligned text.
+                    top = round((previous.y0 + previous.y1) / 2)
+                    bottom = round((line.y0 + line.y1) / 2)
+                    left, right = round(min(previous.x0, line.x0)), round(max(previous.x1, line.x1))
+                    if cls._horizontal_rules(gray, left, right, top, bottom).size:
+                        continue
+                    block.include_rect(line)
+                    blocks[i] = (block, line)
+                    by_line[key] = block
+                    break
+            else:
+                by_line[key] = fitz.Rect(line)
+                blocks.append((by_line[key], line))
+        return by_line
+
+    def _needs_coarse_location(self, match: OCRMatch, tokens: Sequence[OCRToken], keyword: str) -> bool:
+        """A partial hit in a coarse OCR box cannot isolate the matched characters."""
 
         normalized_keyword = self._normalize_for_match(keyword)
-        if not any(tokens[index].source == "paddle" for index in match.token_indexes):
-            return False
-        return any(self._normalize_for_match(tokens[index].text) != normalized_keyword for index in match.token_indexes)
+        return any(tokens[index].coarse and self._normalize_for_match(tokens[index].text) != normalized_keyword
+                   for index in match.token_indexes)
 
     def _build_ocr_warning(self, keyword: str, line_ids: Sequence[str], scope: str,
                            tokens: Sequence[OCRToken]) -> WarningDict:
-        """Create a warning for coarse Paddle OCR fallback expansion."""
+        """Describe the actual area covered by a coarse OCR box."""
 
         target = "文本块" if scope == "paragraph" else "整行"
 
@@ -1025,7 +1004,7 @@ class PDFProcessor:
             groups.setdefault(key, []).append(token.text)
         lines = [" ".join(parts) for parts in groups.values()]
         warning = _warning("coarse_location", keyword, lines,
-                        f'PaddleOCR 无法稳定定位关键词"{keyword}"的细粒度位置，已退化为{target}打码。',
+                        f'无法准确定位“{keyword}”，已遮盖{target}。',
                         "OCR仅提供粗粒度坐标，无法可靠定位到单字。",
                         "请检查该行或文本块是否覆盖完整敏感内容，同时确认公开文字是否被误遮盖。",
                         "block" if scope == "paragraph" else "line")
@@ -1033,7 +1012,7 @@ class PDFProcessor:
             region["id"] = group_id
         return warning
 
-    def _find_ocr_exact_matches(self, tokens: Sequence[OCRToken], keyword: str, allow_multi_token: bool) -> list[OCRMatch]:
+    def _find_ocr_exact_matches(self, tokens: Sequence[OCRToken], keyword: str) -> list[OCRMatch]:
         """Find exact OCR matches either within a token or across contiguous tokens in a line."""
 
         normalized_keyword = self._normalize_for_match(keyword)
@@ -1041,22 +1020,6 @@ class PDFProcessor:
             return []
 
         matches: list[OCRMatch] = []
-        if not allow_multi_token:
-            for index, token in enumerate(tokens):
-                normalized_text = self._normalize_for_match(token.text)
-                if normalized_keyword not in normalized_text:
-                    continue
-                rect = fitz.Rect(token.x, token.y, token.x + token.w, token.y + token.h)
-                matches.append(
-                    OCRMatch(
-                        rect=rect,
-                        token_indexes=(index,),
-                        line_ids=(token.line_id,),
-                        block_ids=(token.block_id,),
-                    )
-                )
-            return matches
-
         tokens_by_line: dict[str, list[int]] = {}
         for index, token in enumerate(tokens):
             tokens_by_line.setdefault(token.line_id, []).append(index)
@@ -1157,7 +1120,7 @@ class PDFProcessor:
         return matches, warnings
 
     def _find_ocr_approximate_matches(
-        self, tokens: Sequence[OCRToken], keyword: str, threshold: float, allow_multi_token: bool = True,
+        self, tokens: Sequence[OCRToken], keyword: str, threshold: float,
     ) -> list[OCRMatch]:
         """Find approximate OCR matches inside a single line."""
 
@@ -1168,8 +1131,7 @@ class PDFProcessor:
         matches: list[OCRMatch] = []
         tokens_by_line: dict[str, list[int]] = {}
         for index, token in enumerate(tokens):
-            group = token.line_id if allow_multi_token else f"token-{index}"
-            tokens_by_line.setdefault(group, []).append(index)
+            tokens_by_line.setdefault(token.line_id, []).append(index)
 
         for line_indexes in tokens_by_line.values():
             line_tokens = [tokens[index] for index in line_indexes]
@@ -1209,6 +1171,7 @@ class PDFProcessor:
         settings: RedactionSettings,
         scale_y_to_pdf: Optional[float] = None,
         match_details: Optional[list[tuple[fitz.Rect, bool]]] = None,
+        gray: Any = None,
     ) -> tuple[list[fitz.Rect], list[WarningDict]]:
         """Find OCR redaction rectangles and warnings under the configured scope."""
 
@@ -1217,19 +1180,20 @@ class PDFProcessor:
             return [], []
         scale_y = scale_to_pdf if scale_y_to_pdf is None else scale_y_to_pdf
 
-        allow_multi_token = settings.redaction_scope != "strict"
-        matches = self._find_ocr_exact_matches(normalized_tokens, keyword, allow_multi_token=allow_multi_token)
-        warnings: list[WarningDict] = []
-        if allow_multi_token:
-            cross_matches, warnings = self._find_ocr_cross_line_matches(normalized_tokens, keyword)
-            matches.extend(cross_matches)
+        matches = self._find_ocr_exact_matches(normalized_tokens, keyword)
+        cross_matches, warnings = self._find_ocr_cross_line_matches(normalized_tokens, keyword)
+        matches.extend(cross_matches)
         if settings.fuzzy_match_enabled:
             matches.extend(self._find_ocr_approximate_matches(
-                normalized_tokens, keyword, settings.fuzzy_match_threshold, allow_multi_token=allow_multi_token,
+                normalized_tokens, keyword, settings.fuzzy_match_threshold,
             ))
 
+        if not matches:
+            return [], warnings
+
         line_rects = self._build_ocr_group_rects(normalized_tokens, group="line")
-        block_rects = self._build_ocr_group_rects(normalized_tokens, group="block")
+        block_rects = (self._local_paragraphs(line_rects, gray) if gray is not None and settings.redaction_scope == "paragraph"
+                       else self._build_ocr_group_rects(normalized_tokens, group="block"))
         rects: list[fitz.Rect] = []
 
         def append_rect(rect: fitz.Rect, approximate: bool) -> None:
@@ -1239,66 +1203,42 @@ class PDFProcessor:
 
         for match in matches:
             raw_rect = fitz.Rect(match.rect)
-            if self._match_is_unstable_for_paddle(match, normalized_tokens, keyword):
-                if settings.redaction_scope == "paragraph":
-                    fallback_rects = [block_rects[block_id] for block_id in match.block_ids if block_id in block_rects]
-                else:
-                    fallback_rects = [line_rects[line_id] for line_id in match.line_ids if line_id in line_rects]
-                if not fallback_rects:
-                    fallback_rects = [raw_rect]
+            scope = settings.redaction_scope
+            if self._needs_coarse_location(match, normalized_tokens, keyword):
+                # A line-only response cannot identify or expand to a paragraph.
+                if scope != "paragraph" or any(normalized_tokens[i].block_inferred for i in match.token_indexes):
+                    scope = "line"
+                warnings.append(self._build_ocr_warning(keyword, match.line_ids, scope, normalized_tokens))
 
-                for fallback_rect in fallback_rects:
-                    append_rect(
-                        self._pad_rect(
-                            fitz.Rect(
-                                fallback_rect.x0 * scale_to_pdf,
-                                fallback_rect.y0 * scale_y,
-                                fallback_rect.x1 * scale_to_pdf,
-                                fallback_rect.y1 * scale_y,
-                            ),
-                            self._padding_for_scope(settings.redaction_scope),
-                            page_width,
-                            page_height,
-                        ),
-                        match.approximate,
-                    )
-                warnings.append(self._build_ocr_warning(keyword, match.line_ids, settings.redaction_scope, normalized_tokens))
-                continue
-
-            if settings.redaction_scope == "line":
+            if scope == "line":
                 group_rects = [line_rects[line_id] for line_id in match.line_ids if line_id in line_rects]
-            elif settings.redaction_scope == "paragraph":
+            elif scope == "paragraph":
                 group_rects = [block_rects[block_id] for block_id in match.block_ids if block_id in block_rects]
             else:
                 group_rects = [raw_rect]
 
+            padding = self._padding_for_scope(settings.redaction_scope)
             for group_rect in group_rects:
-                scaled_rect = fitz.Rect(
-                    group_rect.x0 * scale_to_pdf,
-                    group_rect.y0 * scale_y,
-                    group_rect.x1 * scale_to_pdf,
-                    group_rect.y1 * scale_y,
-                )
-                append_rect(
-                    self._pad_rect(scaled_rect, self._padding_for_scope(settings.redaction_scope), page_width, page_height),
-                    match.approximate,
-                )
+                scaled_rect = group_rect * fitz.Matrix(scale_to_pdf, scale_y)
+                padded = self._pad_rect(scaled_rect, padding, page_width, page_height)
+                if gray is not None:
+                    target = (padded if group_rect is raw_rect else
+                              self._pad_rect(raw_rect * scale_to_pdf, padding, page_width, page_height))
+                    fit_local_span(gray, normalized_tokens, match.token_indexes, raw_rect,
+                                   target, scale_to_pdf, settings.redaction_scope == "loose")
+                    padded = (padded | target) & fitz.Rect(0, 0, page_width, page_height)
+                    if settings.redaction_scope == "paragraph":
+                        # Stop extra padding before a cell border, never inside the text box.
+                        left, right = round(group_rect.x0), round(group_rect.x1)
+                        above = self._horizontal_rules(gray, left, right, int(padded.y0 / scale_y), round(group_rect.y0))
+                        below = self._horizontal_rules(gray, left, right, round(group_rect.y1), math.ceil(padded.y1 / scale_y))
+                        if above.size:
+                            padded.y0 = min(scaled_rect.y0, (above[-1] + 2) * scale_y)
+                        if below.size:
+                            padded.y1 = max(scaled_rect.y1, (below[0] - 1) * scale_y)
+                append_rect(padded, match.approximate)
 
         return rects, warnings
-
-    def extract_text(self, file_path: str) -> dict[str, list[dict[str, Any]]]:
-        """Extract text for every page of a PDF."""
-
-        normalized_path = os.path.normpath(file_path)
-        with fitz.open(normalized_path) as document:
-            if document.needs_pass:
-                raise UserFacingError("PDF password required")
-            pages: list[dict[str, Any]] = []
-            for page_num in range(len(document)):
-                check_deadline()
-                page = document[page_num]
-                pages.append({"page_num": page_num + 1, "text": page.get_text()})
-        return {"pages": pages}
 
     @staticmethod
     def _page_has_inline_images(page: fitz.Page) -> bool:
@@ -1336,7 +1276,11 @@ class PDFProcessor:
             raise UserFacingError("PDF password required")
         if source.xref_get_key(source.pdf_catalog(), "AcroForm/XFA")[0] != "null":
             raise UserFacingError("暂不支持XFA动态表单，请先生成静态PDF副本")
+        pdf = fitz._as_pdf_document(source)
         for xref in range(1, source.xref_length()):
+            # Sparse cross-reference tables can leave object numbers unassigned.
+            if not fitz.mupdf.pdf_object_exists(pdf, xref):
+                continue
             kind = source.xref_get_key(xref, "Type")[1]
             field_type = source.xref_get_key(xref, "FT")[1]
             if (
@@ -1357,7 +1301,7 @@ class PDFProcessor:
                                    "annotations": 0, "applied_redactions": 0}
         for page in source.pages():
             mupdf = fitz.mupdf
-            page_object = mupdf.pdf_lookup_page_obj(fitz._as_pdf_document(source), page.number)
+            page_object = mupdf.pdf_lookup_page_obj(pdf, page.number)
             unit_object = mupdf.pdf_dict_gets(page_object, "UserUnit")
             if mupdf.pdf_is_null(unit_object):
                 unit = 1.0
@@ -1807,8 +1751,8 @@ class PDFProcessor:
                     low_score_text = ocr_data.get("low_confidence_lines", [])
                     if low_score_text:
                         warning = _warning("low_confidence", "", low_score_text,
-                            "本地 OCR 存在识别评分低于80/100的文字。",
-                            "低分文字可能出现漏字或错字，关键词匹配可能遗漏。",
+                            "本页有些字可能识别不准。",
+                            "漏字或错字可能导致关键词没有被遮盖。",
                             "请对照原件逐页核对识别内容与打码结果。", "page")
                         warning["page"] = page_num + 1
                         warnings.append(warning)
@@ -1832,11 +1776,21 @@ class PDFProcessor:
                             settings=normalized_settings,
                             scale_y_to_pdf=ocr_data.get("scale_y_to_pdf"),
                             match_details=ocr_details,
+                            gray=ocr_data.get("gray"),
                         )
                         keyword_details.extend((keyword, rect * ocr_to_pdf, method)
                                                for rect, method in ocr_details)
                         for rect in ocr_rects:
-                            self._append_unique_rect(rects, rect * ocr_to_pdf)
+                            area = rect * ocr_to_pdf
+                            # Full-page OCR also sees native text on mixed pages.
+                            # Count the same keyword once while covering both boxes.
+                            if normalized_settings.ocr_mode == "local":
+                                for native, _ in text_details:
+                                    if ((native.tl + native.br) / 2 in area
+                                            and (area.tl + area.br) / 2 in native):
+                                        area |= native
+                                        break
+                            self._append_unique_rect(rects, area)
                         keyword_warnings.extend(ocr_warnings)
 
                     for warning in keyword_warnings:
@@ -1879,7 +1833,7 @@ class PDFProcessor:
                 warnings.append(_warning("no_match", keyword, [],
                     f'未找到“{keyword}”。',
                     "未找到不代表文件中没有敏感内容，可能有文字未被识别。",
-                    "请检查原件、输入的文字和遮盖范围，必要时更换识别方式重试。", "document"))
+                    "请核对原件和输入内容，必要时更换识别方式重试。", "document"))
         review = {"version": 1, "pageCount": len(existing_redactions), "regions": review_regions}
         report_progress('validating', '正在检查输出文件…')
         self._validate_final_output(output_path, review)

@@ -1,6 +1,9 @@
 # Redactera Terms of Use
 
-**Applicable version:** 2.1.0  
+**Publication Date:** 2026-12-02  
+**Effective Date:** 2026-12-02  
+**Scope:** These Terms first applied to Redactera 2.1.0 and continue to apply to subsequent software versions that use the same Terms.
+
 **Maintainer:** Jonann  
 **Contact email:** jonannlei731@gmail.com
 
@@ -80,7 +83,9 @@ The relevant provisions of GNU AGPLv3 also apply to warranties and limitation of
 
 ## 7. Changes to these Terms and applicable law
 
-The maintainer may update these Terms in light of changes to the Software, laws and regulations, and project development. Updated Terms will be published through the Software or official project channels, identifying the applicable version and effective date.
+The maintainer may update these Terms in light of changes to the Software, applicable laws and regulations, or project development. Updated Terms will be published through the Software or official project channels and will state their effective date and scope.
+
+Updated Terms apply from their stated effective date within their stated scope. Except as required by applicable law, they do not retroactively alter the legal treatment of conduct that occurred before that date.
 
 The interpretation, validity and performance of these Terms, and the resolution of related disputes, shall be governed by applicable law.
 
@@ -100,4 +105,4 @@ Security reports: https://github.com/WaterGauge/redactera/security
 
 ---
 
-These Terms take effect on the date of the official release of Redactera 2.1.0.
+These Terms take effect on the effective date stated above, first apply to Redactera 2.1.0, and continue to apply to subsequent software versions that use the same Terms.

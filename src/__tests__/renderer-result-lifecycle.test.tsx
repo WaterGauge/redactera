@@ -21,7 +21,7 @@ vi.mock('../components/PdfPreview', () => ({ PdfPreview: (props: {
   previewEvents.render = props.onPageRendered ?? null; previewEvents.error = props.onPreviewError ?? null;
   const callback = React.useRef(props.onPageRendered); callback.current = props.onPageRendered;
   React.useEffect(() => { if (previewEvents.automatic) callback.current?.(props.location?.page ?? 1, 2, props.region?.id); }, [props.filePath, props.location?.page, props.location?.sequence, props.region?.id]);
-  return <iframe key={`${props.filePath}:${props.location?.sequence ?? 0}`} title="PDF 预览" src={`pdf-safe://${encodeURIComponent(props.filePath)}${props.location ? `#page=${props.location.page}` : ''}`} />;
+  return <div key={props.location?.sequence} title="PDF 预览" data-path={props.filePath} data-page={props.location?.page} />;
 }}));
 
 function deferred<T>() {
@@ -47,22 +47,42 @@ describe('CR-015 warning meaning and preview location through the real App', () 
   });
 
   it.each([
-    ['cross_line', '跨行匹配'], ['coarse_location', '遮盖范围较大'],
-    ['low_confidence', '文字可能识别不准'], ['no_match', '未找到“SECRET”'],
-  ])('keeps the %s meaning, backend explanation and suggested action', async (type, label) => {
-    const item = typed(type, type === 'no_match' ? null : 2);
+    ['cross_line', '“SECRET”跨越多行'],
+    ['coarse_location', '已遮盖整行'],
+  ])('shows the actual %s impact with related text and page navigation', async (type, label) => {
+    const item = typed(type);
     api.processAction.mockResolvedValueOnce({ ...output, warnings: [item] });
     await processed();
     const panel = within(screen.getByTestId('processing-warnings'));
-    expect(panel.getByText(label)).toBeInTheDocument();
-    expect(panel.getByText(item.message)).toBeInTheDocument();
-    expect(panel.getByText(item.reason)).toBeInTheDocument();
-    expect(panel.getByText(item.suggestedAction)).toBeInTheDocument();
+    expect(panel.getByText(label, { exact: false })).toBeVisible();
+    expect(panel.getByRole('button', { name: '查看第 2 页' })).toBeEnabled();
+    expect(panel.queryByText(item.message)).not.toBeInTheDocument();
     expect(panel.getByText('actual readable text')).toBeInTheDocument();
     expect(panel.queryByText('opaque-line-id')).not.toBeInTheDocument();
-    expect(panel.queryByText(/建议拆分/)).not.toBeInTheDocument();
-    expect(screen.getByTestId('processing-warnings')).toBeInTheDocument();
-    expect(status()).not.toContain('跨行警告');
+  });
+
+  it.each([false, true])('shows OCR risk alongside a same-page match (missing keywords: %s)', async missing => {
+    api.processAction.mockResolvedValueOnce({ ...output, warnings: [
+      { ...typed('low_confidence'), keyword: '', lines: ['123456'], affectedRegions: [{ kind: 'page' }] },
+      ...(missing ? ['FIRST', 'SECOND'].map(keyword => ({ ...typed('no_match', null), keyword })) : []),
+    ] });
+    await processed();
+    const panel = within(screen.getByTestId('processing-warnings'));
+    expect(panel.queryAllByText(/未找到的文字可能仍在文件中/)).toHaveLength(missing ? 1 : 0);
+    expect(panel.getByText(/敏感内容可能未被遮盖。请对照原件核对本页打码结果/)).toBeVisible();
+    expect(panel.getByText('123456')).not.toBeVisible();
+    fireEvent.click(panel.getByText('查看识别结果'));
+    expect(panel.getByText('123456')).toBeVisible();
+  });
+
+  it('shows the outline risk without requiring details to be expanded', async () => {
+    api.processAction.mockResolvedValueOnce({ ...output, warnings: [
+      { ...typed('outline_text'), keyword: '', message: '本页部分文字可能未被识别，请核对原件。', lines: [], affectedRegions: [{ kind: 'page' }] },
+    ] });
+    await processed();
+    const panel = within(screen.getByTestId('processing-warnings'));
+    expect(panel.getByText(/请核对原件/)).toBeVisible();
+    expect(panel.getByText(/可能仍在导出文件中/)).toBeVisible();
   });
 
   it('keeps legacy and future explanations without guessing a cross-line type', async () => {
@@ -83,7 +103,7 @@ describe('CR-015 warning meaning and preview location through the real App', () 
     api.processAction.mockResolvedValueOnce({ ...output, warnings: [typed('no_match', page)] });
     await processed();
     expect(within(screen.getByTestId('processing-warnings')).queryByRole('button')).not.toBeInTheDocument();
-    expect(preview()).not.toContain('#page=');
+    expect(screen.getByTitle('PDF 预览')).not.toHaveAttribute('data-page');
   });
 
   it('remounts the authorized preview at the requested page, including repeat navigation', async () => {
@@ -91,7 +111,8 @@ describe('CR-015 warning meaning and preview location through the real App', () 
     await processed();
     const first = screen.getByTitle('PDF 预览');
     fireEvent.click(screen.getByRole('button', { name: '查看第 2 页' }));
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf#page=2');
+    expect(preview()).toBe('/generated/A-redacted.pdf');
+    expect(screen.getByTitle('PDF 预览')).toHaveAttribute('data-page', '2');
     const second = screen.getByTitle('PDF 预览');
     expect(second).not.toBe(first);
     fireEvent.click(screen.getByRole('button', { name: '查看第 2 页' }));
@@ -107,9 +128,9 @@ describe('CR-015 warning meaning and preview location through the real App', () 
     fireEvent.click(screen.getByRole('button', { name: '查看第 2 页' }));
     add('NEW');
     noResult();
-    expect(preview()).toBe('pdf-safe://%2Ffixtures%2FA.pdf');
+    expect(preview()).toBe('/fixtures/A.pdf');
     await act(async () => { fireEvent.click(start()); });
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+    expect(preview()).toBe('/generated/A-redacted.pdf');
   });
 
   it('locks preview page changes while the final file is physically writing', async () => {
@@ -146,6 +167,9 @@ function makeAPI() {
     selectLogFolder: vi.fn().mockResolvedValue({ success: false }),
     validateBaidu: vi.fn().mockResolvedValue({ valid: true }),
     checkForUpdates: vi.fn().mockResolvedValue({ updateAvailable: false }),
+    acknowledgeLegalDocuments: vi.fn().mockResolvedValue(true),
+    acknowledgeUpgrade: vi.fn().mockResolvedValue(true),
+    ignoreStartupUpdate: vi.fn().mockResolvedValue(true),
     checkForUpdatesOnStartup: vi.fn().mockResolvedValue(undefined),
     downloadUpdate: vi.fn<Window['electronAPI']['downloadUpdate']>(),
     installUpdate: vi.fn<Window['electronAPI']['installUpdate']>(),
@@ -249,7 +273,7 @@ describe('CR-016 progress and cancellation through the real App', () => {
     await prepareExport('pdf');
     await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
     expect(screen.queryByTestId('cancel-processing-button')).not.toBeInTheDocument();
-    expect(start()).toBeDisabled(); await act(async () => { copy.resolve({ success: true }); });
+    expect(screen.queryByTestId('desensitize-button')).not.toBeInTheDocument(); await act(async () => { copy.resolve({ success: true }); });
     expect(status()).toContain('PDF 导出成功');
   });
   it('unsubscribes progress on unmount and ignores callbacks after unmount', async () => {
@@ -262,7 +286,7 @@ describe('CR-016 progress and cancellation through the real App', () => {
 let api: ReturnType<typeof makeAPI>;
 const start = () => screen.getByTestId('desensitize-button');
 const status = () => screen.getByTestId('status-bar').textContent;
-const preview = () => screen.getByTitle('PDF 预览').getAttribute('src');
+const preview = () => screen.getByTitle('PDF 预览').getAttribute('data-path');
 const exportCalls = () => api.processAction.mock.calls.filter(([action]) => action === 'export');
 const add = (word: string) => {
   const input = screen.getByTestId('keyword-input') as HTMLTextAreaElement;
@@ -379,15 +403,15 @@ describe('approved direct-export and optional-preview workflow', () => {
     ] }, warnings: [{ ...warning, type: 'no_match', page: null }] });
     await ready(); await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
     expect(api.saveFile).not.toHaveBeenCalled();
-    expect(screen.getByRole('heading', { name: '未找到要打码的文字' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '未找到匹配' })).toBeInTheDocument();
     await act(async () => { fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '另存为副本' })); });
     expect(api.saveFile.mock.calls[0][0].defaultPath).toBe('A_副本.pdf');
     expect(api.copyFile).toHaveBeenCalledOnce();
   });
-  it.each([undefined, { version: 2 }, { version: 1, pageCount: 0, regions: [] }])('refuses a missing or invalid position report: %s', async review => {
-    api.processAction.mockResolvedValueOnce({ ...output, review });
+  it('blocks export when Main rejects the position report', async () => {
+    api.processAction.mockRejectedValueOnce(new Error('无法读取遮盖位置，请重新处理'));
     await ready(); await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
-    noResult(); expect(api.saveFile).not.toHaveBeenCalled(); expect(status()).toContain('错误');
+    noResult(); expect(api.saveFile).not.toHaveBeenCalled(); expect(status()).toContain('无法读取遮盖位置');
   });
   it('permits saving a backend-validated result when only its display failed', async () => {
     await processed(); await act(async () => { previewEvents.error?.(); });
@@ -400,7 +424,7 @@ describe('approved direct-export and optional-preview workflow', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
     await act(async () => { previewEvents.render?.(1, 3); });
     await act(async () => { save.resolve('/exports/wrong.pdf'); });
-    noResult(); expect(api.copyFile).not.toHaveBeenCalled(); expect(status()).toContain('页数');
+    noResult(); expect(api.copyFile).not.toHaveBeenCalled(); expect(status()).toContain('无法确认预览结果');
   });
   it('ignores callbacks from the old result and from the original view', async () => {
     await processed(); const old = previewEvents.render;
@@ -421,10 +445,12 @@ describe('approved direct-export and optional-preview workflow', () => {
   it('applies motion only on settings save and reuses the same processing result', async () => {
     await processed();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('通用与外观'));
     fireEvent.change(screen.getByLabelText('动态效果'), { target: { value: 'off' } });
     await act(async () => { fireEvent.click(screen.getByText('取消')); });
     expect(document.querySelector('.app')).toHaveAttribute('data-motion', 'system');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('通用与外观'));
     fireEvent.change(screen.getByLabelText('动态效果'), { target: { value: 'off' } });
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
     expect(document.querySelector('.app')).toHaveAttribute('data-motion', 'off');
@@ -454,6 +480,7 @@ async function changeInput(kind: string) {
   if (kind === 'file') await select('/fixtures/B.pdf');
   if (kind === 'settings') {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('匹配与打码'));
     fireEvent.change(screen.getByLabelText('遮盖范围'), { target: { value: '3' } });
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
   }
@@ -492,7 +519,7 @@ describe('workbench keyboard semantics and visible input identity', () => {
     await mount();
     expect(screen.getByRole('button', { name: '选择 PDF 文件' })).toBe(screen.getByTestId('upload-zone'));
     expect(screen.getByLabelText('要打码的文字')).toBe(screen.getByTestId('keyword-input'));
-    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.getByRole('status')).toHaveTextContent('就绪');
   });
 
   it('bulk-adds one keyword per line, deduplicates without splitting punctuation, and invalidates a result', async () => {
@@ -518,14 +545,15 @@ describe('workbench keyboard semantics and visible input identity', () => {
   it('labels original versus result without changing the export source, and warning navigation restores the result', async () => {
     await processed();
     fireEvent.click(screen.getByRole('button', { name: '原件' }));
-    expect(preview()).toBe('pdf-safe://%2Ffixtures%2FA.pdf');
+    expect(preview()).toBe('/fixtures/A.pdf');
     expect(screen.getByRole('heading', { name: '原件' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '原件' })).toHaveAttribute('aria-pressed', 'true');
     await prepareExport('pdf');
     await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
     expect(api.copyFile).toHaveBeenCalledWith(output.output_path, '/exports/result.pdf');
     fireEvent.click(screen.getByRole('button', { name: '查看第 1 页' }));
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf#page=1');
+    expect(preview()).toBe('/generated/A-redacted.pdf');
+    expect(screen.getByTitle('PDF 预览')).toHaveAttribute('data-page', '1');
     expect(screen.getByRole('button', { name: '打码结果' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -534,8 +562,7 @@ describe('workbench keyboard semantics and visible input identity', () => {
     const opener = screen.getByRole('button', { name: '设置' }); opener.focus();
     await act(async () => { fireEvent.click(opener); });
     const dialog = screen.getByRole('dialog', { name: '设置' });
-    expect(screen.getByRole('button', { name: '关闭设置' })).toHaveFocus();
-    expect(within(dialog).getByLabelText('识别语言（仅本地）')).toHaveAttribute('id', 'ocr-language');
+    expect(screen.getByRole('heading', { name: '设置' })).toHaveFocus();
     fireEvent.change(within(dialog).getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
     await act(async () => { fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true })); });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -548,6 +575,7 @@ describe('workbench keyboard semantics and visible input identity', () => {
     const saved = deferred<{ success: boolean }>(); api.saveSettings.mockReturnValueOnce(saved.promise);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
     const dialog = screen.getByRole('dialog', { name: '设置' });
+    fireEvent.change(screen.getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })); });
     fireEvent(dialog, new Event('cancel', { cancelable: true }));
     expect(dialog).toBeInTheDocument();
@@ -560,7 +588,7 @@ describe('workbench keyboard semantics and visible input identity', () => {
 describe('CR-004 result lifecycle through the real App', () => {
   it('reuses valid PDF and ZIP results when only duplicate or blank input lines change', async () => {
     await processed();
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+    expect(preview()).toBe('/generated/A-redacted.pdf');
     add(' SECRET ');
     fireEvent.change(screen.getByTestId('keyword-input'), { target: { value: 'SECRET\n ' } });
     await prepareExport('pdf');
@@ -580,7 +608,17 @@ describe('CR-004 result lifecycle through the real App', () => {
     if (change === 'add') add('NEW');
     if (change === 'remove') fireEvent.change(screen.getByTestId('keyword-input'), { target: { value: '' } });
     if (change === 'clear') fireEvent.click(screen.getByText('清空全部'));
-    noResult(); expect(preview()).toBe('pdf-safe://%2Ffixtures%2FA.pdf');
+    noResult(); expect(preview()).toBe('/fixtures/A.pdf');
+  });
+
+  it('keeps the original preview mounted while composing and editing keywords', async () => {
+    await ready();
+    const preview = screen.getByTitle('PDF 预览');
+    const field = screen.getByTestId('keyword-input');
+    for (const value of ['w', 'wen', '文', '文档', '文', '']) {
+      fireEvent.change(field, { target: { value } });
+      expect(screen.getByTitle('PDF 预览')).toBe(preview);
+    }
   });
 
   it('invalidates even when keywords are changed and then restored', async () => {
@@ -591,9 +629,10 @@ describe('CR-004 result lifecycle through the real App', () => {
   it('invalidates after saving changed settings through the real SettingsModal', async () => {
     await processed();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('匹配与打码'));
     fireEvent.change(screen.getByLabelText('遮盖范围'), { target: { value: '3' } });
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
-    noResult(); expect(preview()).toBe('pdf-safe://%2Ffixtures%2FA.pdf');
+    noResult(); expect(preview()).toBe('/fixtures/A.pdf');
   });
 
   it('preserves valid results when settings are unchanged and file selection is cancelled', async () => {
@@ -601,7 +640,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     api.openFile.mockResolvedValueOnce([]);
     await act(async () => { fireEvent.click(screen.getByTestId('upload-zone')); });
     expect(screen.getByTestId('open-export-button')).toBeEnabled();
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+    expect(preview()).toBe('/generated/A-redacted.pdf');
   });
 
   it.each(['desensitize-button', 'open-export-button'])('allows a verified download during recognition started with %s', async (button) => {
@@ -613,28 +652,79 @@ describe('CR-004 result lifecycle through the real App', () => {
     api.downloadUpdate.mockReturnValueOnce(updateDownload.promise);
     fireEvent.click(screen.getByTestId(button));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('更新'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '关闭设置' })); });
     await act(async () => { recognition.resolve({ ...output, warnings: [] }); });
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+    expect(preview()).toBe('/generated/A-redacted.pdf');
     expect(api.saveFile).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('更新'));
     expect(screen.getByRole('button', { name: '取消下载' })).toBeEnabled();
+    const bar = screen.getByRole('progressbar', { name: '更新下载进度' });
+    expect(bar).not.toHaveAttribute('value');
+    act(() => api.onUpdateDownloadProgress.mock.calls[0][0]({ source: 'tencent', percent: 47 }));
+    expect(bar).toHaveAttribute('value', '47');
+    expect(screen.getByText('47%')).toBeInTheDocument();
     await act(async () => { updateDownload.resolve('downloaded'); });
-    expect(screen.getByText('更新已下载并通过校验。')).toBeInTheDocument();
+    expect(bar).not.toBeInTheDocument();
+    expect(screen.getByText('更新已下载')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '显示安装文件' })).toBeEnabled();
   });
 
-  it('withdraws the startup notice when a manual check finds no safe target', async () => {
+  it('orders legal acknowledgement, the installed log and the newer signed offer without another check', async () => {
+    api.getLegalState.mockResolvedValueOnce({ acknowledged: false, languagePreference: 'system', systemLanguage: 'zh-Hans',
+      upgrade: { version: '2.3.0', markdown: '新版工作台\n\n#### 预览\n\n- 逐处核对' } });
+    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0',
+      releaseNotes: '新增多语言\n\n#### 语言\n\n- 切换界面语言' });
+    await mount();
+    expect(screen.queryByText('新版工作台')).toBeNull();
+    expect(api.checkForUpdatesOnStartup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('legal-acknowledgement'));
+    await act(async () => { fireEvent.click(screen.getByTestId('legal-continue')); });
+    expect(screen.getByText('新版工作台')).toBeInTheDocument();
+    expect(screen.getByText('逐处核对')).toBeInTheDocument();
+    expect(screen.queryByText('查看更新')).toBeNull();
+    fireEvent.click(screen.getByText('知道了'));
+    expect(api.acknowledgeUpgrade).toHaveBeenCalledOnce();
+    expect(screen.getByText('新增多语言')).toBeInTheDocument();
+    expect(screen.queryByText('切换界面语言')).toBeNull();
+    fireEvent.click(screen.getByLabelText('不再提示此版本'));
+    await act(async () => { fireEvent.click(screen.getByText('查看更新')); });
+    expect(api.ignoreStartupUpdate).not.toHaveBeenCalled();
+    expect(screen.getByText('切换界面语言')).toBeInTheDocument();
+    expect(screen.getByText('下载更新')).toBeEnabled();
+    expect(api.checkForUpdatesOnStartup).toHaveBeenCalledOnce();
+    expect(api.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('commits the final checkbox only on 稍后处理 (ignore: %s)', async ignore => {
+    api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, latestVersion: '2.4.0' });
+    await mount();
+    const notice = within(screen.getByRole('region', { name: '新版本提醒' }));
+    expect(notice.getAllByRole('button').map(button => button.textContent)).toEqual(['稍后处理', '查看更新']);
+    const checkbox = notice.getByLabelText('不再提示此版本');
+    fireEvent.click(checkbox);
+    expect(api.ignoreStartupUpdate).not.toHaveBeenCalled();
+    if (!ignore) fireEvent.click(checkbox);
+    await act(async () => { fireEvent.click(notice.getByRole('button', { name: '稍后处理' })); });
+    expect(api.ignoreStartupUpdate).toHaveBeenCalledTimes(ignore ? 1 : 0);
+    expect(screen.queryByText('查看更新')).toBeNull();
+  });
+
+  it('restores the check button when the offered download changes and handles withdrawal', async () => {
     api.checkForUpdatesOnStartup.mockResolvedValueOnce({ updateAvailable: true, currentVersion: '2.2.0', latestVersion: '2.3.0' });
+    api.downloadUpdate.mockResolvedValueOnce('check-again');
     api.checkForUpdates.mockResolvedValueOnce({ updateAvailable: false, currentVersion: '2.2.0',
       latestVersion: '2.2.0', targetStatus: 'no-safe-target' });
     await mount();
-    await act(async () => { fireEvent.click(screen.getByText('查看更新 2.3.0')); });
+    await act(async () => { fireEvent.click(screen.getByText('查看更新')); });
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
-    expect(screen.getByText('暂时没有适用于当前设备的安全更新。')).toBeInTheDocument();
-    expect(screen.queryByText('查看更新 2.3.0')).not.toBeInTheDocument();
+    expect(screen.getByText('暂无适用于当前设备的更新。')).toBeInTheDocument();
+    expect(screen.queryByText('查看更新')).not.toBeInTheDocument();
   });
 
   it('reports active OCR and retains a newly completed result if installation is cancelled', async () => {
@@ -647,13 +737,13 @@ describe('CR-004 result lifecycle through the real App', () => {
     api.downloadUpdate.mockResolvedValueOnce('downloaded');
     api.installUpdate.mockReturnValueOnce(install.promise);
     fireEvent.click(start());
-    for (const name of ['设置', '检查更新', '下载更新', '安装更新']) {
+    for (const name of ['设置', '更新', '检查更新', '下载更新', '安装更新']) {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
     }
     expect(api.installUpdate).toHaveBeenCalledWith({ active: true, unsaved: false });
     await act(async () => { recognition.resolve({ ...output, warnings: [] }); });
     await act(async () => { install.resolve('cancelled'); });
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+    expect(preview()).toBe('/generated/A-redacted.pdf');
   });
 
   it('offers Windows installation without discarding an unsaved result when the user cancels', async () => {
@@ -663,12 +753,13 @@ describe('CR-004 result lifecycle through the real App', () => {
     api.downloadUpdate.mockResolvedValueOnce('downloaded');
     api.installUpdate.mockResolvedValueOnce('cancelled');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
+    fireEvent.click(screen.getByText('更新'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '下载更新' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '安装更新' })); });
     expect(api.installUpdate).toHaveBeenCalledWith({ active: false, unsaved: true });
     expect(screen.getByText('已取消安装。')).toBeInTheDocument();
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FA-redacted.pdf');
+    expect(preview()).toBe('/generated/A-redacted.pdf');
   });
 
   it('withdraws the old result when retry starts, keeps it withdrawn on failure, and permits a later retry', async () => {
@@ -690,16 +781,17 @@ describe('CR-004 result lifecycle through the real App', () => {
     fireEvent.click(start());
     await act(async () => { outcome === 'success' ? a.resolve(output) : a.reject(new Error('late A failure')); });
     noResult(); expect(status()).toContain('正在处理'); expect(start()).toBeDisabled();
-    expect(preview()).toBe('pdf-safe://%2Ffixtures%2FB.pdf');
+    expect(preview()).toBe('/fixtures/B.pdf');
     await act(async () => { b.resolve({ ...output, output_path: '/generated/B.pdf', warnings: [] }); });
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FB.pdf');
+    expect(preview()).toBe('/generated/B.pdf');
   });
 
   it('treats selecting the same path again as a new file version', async () => {
-    await ready(); const a = deferred<unknown>(); api.processAction.mockReturnValueOnce(a.promise);
+    await ready(); const original = screen.getByTitle('PDF 预览'); const a = deferred<unknown>(); api.processAction.mockReturnValueOnce(a.promise);
     fireEvent.click(start()); await select();
     await act(async () => { a.resolve(output); }); noResult();
-    expect(preview()).toBe('pdf-safe://%2Ffixtures%2FA.pdf');
+    expect(screen.getByTitle('PDF 预览')).not.toBe(original);
+    expect(preview()).toBe('/fixtures/A.pdf');
   });
 
   it('shows actionable loader guidance and invalidates the result after a dependency failure', async () => {
@@ -712,8 +804,13 @@ describe('CR-004 result lifecycle through the real App', () => {
   });
 
   it('revokes results and late responses when Python crashes', async () => {
-    await processed(); const a = deferred<unknown>(); api.processAction.mockReturnValueOnce(a.promise);
+    await processed();
+    expect(screen.queryByTestId('desensitize-button')).not.toBeInTheDocument();
+    act(() => { api.onPythonCrashed.mock.calls[0][0]({ code: 1 }); });
+    noResult();
+    const a = deferred<unknown>(); api.processAction.mockReturnValueOnce(a.promise);
     fireEvent.click(start());
+    expect(api.processAction).toHaveBeenCalledTimes(2);
     act(() => { api.onPythonCrashed.mock.calls[0][0]({ code: 1 }); });
     await act(async () => { a.resolve(output); }); noResult();
     expect(status()).not.toContain('处理完成');
@@ -787,6 +884,16 @@ describe('CR-004 result lifecycle through the real App', () => {
     expect(screen.getByTestId('file-name')).toHaveTextContent('B.pdf');
   });
 
+  it('keeps the current PDF and suggests opening from a folder when a dropped file cannot be read', async () => {
+    await mount();
+    await select('/fixtures/current.pdf');
+    api.importDroppedFile.mockRejectedValueOnce(new Error('NotReadableError: /private/incoming.pdf'));
+    await act(async () => { drop(); });
+    expect(status()).toContain('请从文件夹中选择已下载的 PDF');
+    expect(status()).not.toContain('incoming.pdf');
+    expect(screen.getByTestId('file-name')).toHaveTextContent('current.pdf');
+  });
+
   it('waits for a pending file import before dispatching a disk export', async () => {
     await processed(); const saved = deferred<string>();
     api.importDroppedFile.mockReturnValueOnce(saved.promise);
@@ -822,6 +929,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     await processed();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
     const saved = deferred<{ success: boolean }>(); api.saveSettings.mockReturnValueOnce(saved.promise);
+    fireEvent.change(screen.getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
     fireEvent.click(screen.getByText('保存')); fireEvent.click(screen.getByText('取消'));
     expect(screen.getByText('取消')).toBeDisabled();
     fireEvent.click(screen.getByTestId('open-export-button'));
@@ -837,7 +945,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     api.processAction.mockResolvedValueOnce({ ...output, output_path: '/generated/B.pdf', warnings: [] });
     await act(async () => { fireEvent.click(start()); });
     await act(async () => { a.resolve(output); });
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FB.pdf');
+    expect(preview()).toBe('/generated/B.pdf');
     expect(screen.queryByTestId('processing-warnings')).not.toBeInTheDocument();
     await prepareExport('pdf');
     await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
@@ -853,7 +961,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     await act(async () => { dialog.reject(new Error('old dialog failure')); });
     expect(start()).toBeDisabled(); expect(status()).toContain('正在处理');
     await act(async () => { b.resolve({ ...output, output_path: '/generated/B.pdf', warnings: [] }); });
-    expect(preview()).toBe('pdf-safe://%2Fgenerated%2FB.pdf');
+    expect(preview()).toBe('/generated/B.pdf');
   });
 
   it.each(['pdf', 'png'])('does not unlock an in-flight %s disk copy when Python crashes', async (format) => {
@@ -886,6 +994,7 @@ describe('CR-004 result lifecycle through the real App', () => {
     await processed();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置' })); });
     api.saveSettings.mockRejectedValueOnce(new Error('save failed'));
+    fireEvent.change(screen.getByLabelText('识别图像分辨率（DPI）'), { target: { value: '300' } });
     await act(async () => { fireEvent.click(screen.getByText('保存')); });
     expect(screen.getByRole('alert')).toHaveTextContent('设置保存失败');
     expect(screen.getByText('取消')).toBeEnabled();
@@ -972,7 +1081,8 @@ describe('export options bound to the current result', () => {
     expect(opener).toBeEnabled();
     const dialog = screen.getByRole('dialog', { name: '导出为图片' });
     expect(within(dialog).getByText('A.pdf')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '关闭导出窗口' })).toHaveFocus();
+    expect(within(dialog).getByRole('heading', { name: '导出为图片' })).toHaveFocus();
+    expect(within(dialog).getByRole('button', { name: '关闭导出窗口' })).toBeEnabled();
     expect(screen.getByRole('radio', { name: '150 DPI' })).toBeChecked();
     expect(exportCalls()).toHaveLength(0); expect(api.saveFile).not.toHaveBeenCalled();
     await act(async () => { fireEvent(dialog, new Event('cancel', { cancelable: true })); });

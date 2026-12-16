@@ -71,13 +71,20 @@ describe('Complete PDF Desensitization Workflow', () => {
     await selectFile('crossline-sample.pdf');
     await $('.clear-all-btn').click(); await addKeyword('SECRET');
     await processFile();
-    expect(await $('[data-testid=processing-warnings]').getText()).toContain('跨行匹配');
+    expect(await $('[data-testid=processing-warnings]').getText()).toContain('跨越多行');
     await exportFile('crossline.pdf', 'pdf');
     verifyOutput('crossline.pdf', 'crossline-sample.pdf', 'pdf');
   });
 
   it('uses real OCR to remove English and Chinese pixels from an image-only PDF', async () => {
     await selectFile('scanned.pdf');
+    // A scanned page has no text panel. Fitting the page must settle after paint.
+    await browser.waitUntil(() => browser.execute(async () => {
+      const page = document.querySelector('.pdf-viewport canvas:not([hidden])');
+      if (!page) return false;
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      return page === document.querySelector('.pdf-viewport canvas:not([hidden])');
+    }), { timeout: 15000, timeoutMsg: 'Fit-to-page preview did not stabilize' });
     await $('.clear-all-btn').click(); await addKeyword('SECRET'); await addKeyword('张三');
     await processFile();
     const records = (await observations()).requests.filter(item => item.action === 'desensitize');
@@ -115,6 +122,7 @@ describe('Complete PDF Desensitization Workflow', () => {
       return dialog && { name: getComputedStyle(dialog).animationName, duration: getComputedStyle(dialog).animationDuration, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches };
     });
     expect(motion).toEqual(motion?.reduced ? { name: 'none', duration: '0s', reduced: true } : { name: 'panel-enter', duration: '0.24s', reduced: false });
+    await $('button=通用与外观').click();
     await $('#ui-motion').selectByAttribute('value', 'off');
     await $('button=保存').click();
     await $('dialog.drawer').waitForExist({ reverse: true });
@@ -157,7 +165,7 @@ describe('Complete PDF Desensitization Workflow', () => {
     await $('.pending-export').waitForDisplayed();
     await $('[data-testid=open-export-button]').waitForEnabled();
     expect((await observations()).saveDialogs.started).toBe(saves);
-    expect(await $('.result-summary h2').getText()).toBe('未找到要打码的文字');
+    expect(await $('.result-summary h2').getText()).toBe('未找到匹配');
     await browser.electron.execute((_electron, name) => {
       (globalThis as typeof globalThis & { __pdfE2E: { save(name: string): void } }).__pdfE2E.save(name);
     }, 'no-match-copy.pdf');
@@ -266,6 +274,7 @@ describe('Complete PDF Desensitization Workflow', () => {
     const original = fs.readFileSync(source);
     await selectFile('fuzzy.pdf');
     await $('button=设置').click();
+    await $('button=匹配与打码').click();
     const fuzzy = await $('label*=匹配相似文字').$('input[type=checkbox]');
     if (!(await fuzzy.isSelected())) await fuzzy.click();
     await $('button=保存').click();
@@ -302,7 +311,7 @@ describe('Complete PDF Desensitization Workflow', () => {
     await $('[data-testid=open-export-button]').click();
     await $('.pending-export').waitForDisplayed();
     const warning = await $('[data-testid=processing-warnings]');
-    expect(await warning.getText()).toContain('请核对轮廓文字');
+    expect(await warning.getText()).toContain('本页部分文字可能未被识别');
     expect(await warning.$('button[aria-label="查看第 1 页"]').isExisting()).toBe(true);
     expect((await observations()).saveDialogs.started).toBe(saves);
     const last = (await observations()).requests.filter(item => item.action === 'desensitize').at(-1);

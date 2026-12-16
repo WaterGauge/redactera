@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { userError } from '../utils/userError';
+import { errorCode, userError } from '../utils/userError';
 
 describe('actionable error messages', () => {
   it('explains an actual Electron file permission rejection without its path or channel', () => {
     const error = new Error("Error invoking remote method 'pdf:process': Error: EPERM: operation not permitted, open '/private/customer.pdf'");
+    expect(errorCode(error, 'open')).toBe('openDenied');
+    expect(errorCode(error, 'export')).toBe('exportDenied');
     expect(userError(error, 'open')).toBe('无法读取文件，请检查文件权限，或将文件移到可访问的文件夹后重新选择。');
     expect(userError(error, 'export')).toBe('无法保存文件，请检查保存位置的权限，或换一个文件夹后重试。');
   });
@@ -21,7 +23,10 @@ describe('actionable error messages', () => {
   });
   it('explains timeout and unconfirmed cancellation as different states', () => {
     expect(userError(new Error('Request deadline exceeded'), 'process')).toContain('处理时间过长');
-    expect(userError(new Error('Cannot confirm backend termination'), 'process')).toContain('尚未确认处理已停止');
+    expect(userError(new Error('Cannot confirm backend termination'), 'process')).toContain('无法正常停止处理');
+  });
+  it('distinguishes an oversized scan from an unreadable PDF', () => {
+    expect(userError(new Error('OCR page too large'), 'process')).toContain('缩小页面尺寸');
   });
   it('explains bounded IPC failure without exposing content', () => {
     expect(userError(new Error('Backend response exceeds IPC byte limit'), 'process')).toContain('拆分文档');

@@ -69,13 +69,34 @@ function harness(initial?: unknown, available = true, platform = 'darwin') {
 }
 
 describe('real settings manager credential boundary', () => {
+  it('skips a fresh install and shows the log only on upgrade, including from an unmarked 2.2 profile', () => {
+    const fresh = harness().manager;
+    expect(fresh.shouldShowChangelog('2.3.0')).toBe(false);
+    fresh.acknowledgeLegalDocuments('system', '2.3.0');
+    expect(fresh.shouldShowChangelog('2.3.0')).toBe(false);
+    expect(fresh.shouldShowChangelog('2.4.0')).toBe(true);
+
+    const h = harness({ ...encrypted(), _legal_notice: LEGAL_DOCUMENT_REVISIONS });
+    const draft = h.manager.readSettings();
+    expect(h.manager.shouldShowChangelog('2.3.0')).toBe(true);
+    h.manager.saveUpdateNotice('_seen_changelog', '2.3.0');
+    h.manager.saveUpdateNotice('_ignored_update', '2.4.0');
+    h.manager.writeSettings(draft);
+    h.manager.writePreferences(h.manager.readPreferences());
+    expect(h.manager.shouldShowChangelog('2.3.0')).toBe(false);
+    expect(h.manager.shouldShowChangelog('2.2.0')).toBe(false);
+    expect(h.manager.isUpdateIgnored('2.4.0')).toBe(true);
+    expect(h.manager.isUpdateIgnored('2.4.1')).toBe(false);
+    expect(h.stored.paddle_token).toBe(encrypted().paddle_token);
+  });
+
   it('records only the current legal revisions without changing credentials or granting cloud access', () => {
     const initial = { ...encrypted(), ocr_mode: 'paddle', paddle_api_url: 'https://ocr.example.com',
       _legal_notice: { terms: 1, privacy: 1 } };
     const h = harness(initial, false);
     const preferences = h.manager.readPreferences();
     expect(h.manager.readLegalStatus().acknowledged).toBe(false);
-    expect(h.manager.acknowledgeLegalDocuments('en')).toBe(true);
+    expect(h.manager.acknowledgeLegalDocuments('en', '2.3.0')).toBe(true);
     expect(h.stored).toEqual({ ...initial, ui_language: 'en', _legal_notice: LEGAL_DOCUMENT_REVISIONS });
     expect(h.manager.readLegalStatus()).toEqual({ acknowledged: true, languagePreference: 'en' });
     expect(h.manager.readProcessingOcr({ ocr_mode: 'paddle', paddle_api_url: initial.paddle_api_url })).toEqual({ ocr_mode: 'local' });
@@ -92,7 +113,7 @@ describe('real settings manager credential boundary', () => {
   it.each(['terms', 'privacy'] as const)('requires acknowledgement again after a change to %s', document => {
     const h = harness({ _legal_notice: { ...LEGAL_DOCUMENT_REVISIONS, [document]: LEGAL_DOCUMENT_REVISIONS[document] - 1 } });
     expect(h.manager.readLegalStatus().acknowledged).toBe(false);
-    expect(h.manager.acknowledgeLegalDocuments('system')).toBe(true);
+    expect(h.manager.acknowledgeLegalDocuments('system', '2.3.0')).toBe(true);
     expect(h.manager.readLegalStatus().acknowledged).toBe(true);
     h.files.delete(location);
     expect(h.manager.readLegalStatus().acknowledged).toBe(false);
@@ -102,7 +123,7 @@ describe('real settings manager credential boundary', () => {
     const h = harness(encrypted());
     const original = h.raw;
     h.state.renameError = true;
-    expect(h.manager.acknowledgeLegalDocuments('system')).toBe(false);
+    expect(h.manager.acknowledgeLegalDocuments('system', '2.3.0')).toBe(false);
     expect(h.manager.readLegalStatus().acknowledged).toBe(false);
     expect([...h.files.values()]).toEqual([original]);
   });
@@ -177,10 +198,11 @@ describe('real settings manager credential boundary', () => {
     const h = harness(legacy, true, platform);
     const value = h.read();
     expect(value).toMatchObject({
-      ocr_mode: 'paddle', ocr_language: 'chi_tra+eng', export_dpi: 300, fuzzy_match_enabled: true,
+      ocr_mode: 'paddle', export_dpi: 300, fuzzy_match_enabled: true,
       redaction_scope: DEFAULT_SETTINGS.redaction_scope, credential_storage_status: 'available',
     });
     for (const key of keys) expect(value[key]).toBe(`${SECRET}-${key}`);
+    expect(value).not.toHaveProperty('ocr_language');
     expect(h.raw).toBe(JSON.stringify(legacy));
     expect(h.fsImpl.writeFileSync).not.toHaveBeenCalled();
   });

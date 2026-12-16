@@ -23,23 +23,15 @@ def test_normal_exit_and_valid_rss():
     assert protocol.sampled_rss(subprocess.CompletedProcess([], 0, '12\n 20\n'), False) == 32768
 
 
-def test_source_ocr_identity_uses_worker_path_and_environment(tmp_path, monkeypatch):
-    monkeypatch.setenv('PATH', '/synthetic/parent')
-    monkeypatch.setenv('TESSDATA_PREFIX', '/synthetic/parent-models')
-    environment = protocol.worker_environment(tmp_path, 'synthetic')
-    executable = tmp_path / 'tesseract'
-    executable.write_bytes(b'synthetic tool')
-    which = Mock(return_value=str(executable))
-    run = Mock(side_effect=[subprocess.CompletedProcess([], 0, 'tesseract synthetic\n'),
-                            subprocess.CompletedProcess([], 0, 'List of available languages:\neng\n')])
-    monkeypatch.setattr(protocol.shutil, 'which', which)
-    monkeypatch.setattr(protocol.subprocess, 'run', run)
-    assert protocol.source_ocr_identity(environment)['version'] == 'tesseract synthetic'
-    which.assert_called_once_with('tesseract', path='/usr/bin:/bin')
-    for call in run.call_args_list:
-        assert call.args[0][0] == str(executable)
-        assert call.kwargs['env'] is environment
-        assert 'TESSDATA_PREFIX' not in call.kwargs['env']
+def test_source_ocr_identity_uses_worker_python_and_environment(tmp_path, monkeypatch):
+    environment = protocol.worker_environment(tmp_path, "synthetic")
+    python = tmp_path / "python"
+    run = Mock(return_value=subprocess.CompletedProcess([], 0,
+        '{"onnxruntime":"synthetic","ocrLanguages":["eng"],"ocrSmoke":{"eng":"SECRET"}}'))
+    monkeypatch.setattr(protocol.subprocess, "run", run)
+    assert protocol.source_ocr_identity(python, tmp_path, environment)["smoke"] == {"eng": "SECRET"}
+    assert run.call_args.args[0] == [str(python), str(tmp_path / "main.py"), "--self-check"]
+    assert run.call_args.kwargs["env"] is environment
 
 
 def test_summary_distinguishes_no_data_partial_and_valid_samples():

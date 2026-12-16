@@ -1,8 +1,10 @@
+import { actionErrors } from '../data/errors.zh-CN';
 import fs from 'fs';
+import { parseReviewReport } from '../types/processing';
 import path from 'path';
 import type { App, BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent, Shell, WebContents } from 'electron';
 import { compare } from 'semver';
-import { changelogEntries } from '../data/changelog';
+import { changelogEntries, chineseReleaseNotes } from '../data/changelog';
 import type { PathValidator, WriteTarget } from './pathValidator';
 import { type FileExportResult, captureWriteTarget, writeExportFile } from './fileExport';
 import type { FileSession } from './sessionFiles';
@@ -30,17 +32,15 @@ interface LoggerLike {
 
 interface CoreIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>;
-  app: Pick<App, 'getPath'>;
   dialog: Pick<Dialog, 'showOpenDialog' | 'showSaveDialog' | 'showMessageBox'>;
   mainWindowProvider: () => BrowserWindow | null;
   pathValidator: PathValidator;
   settingsManager: SettingsManager;
   pythonProcessManager: PythonProcessManager;
   logger: LoggerLike;
-  session?: FileSession;
-  temporaryRoot?: () => string;
+  session: FileSession;
   pageUrl?: string;
-  trackWrite?: <T>(write: () => Promise<T>) => Promise<T>;
+  trackWrite: <T>(write: () => Promise<T>) => Promise<T>;
   exportFileImpl?: (sourcePath: string, target: WriteTarget) => Promise<void | FileExportResult>;
   revealFile?: (filePath: string) => void;
   fsImpl?: Pick<typeof fs, 'readFileSync' | 'promises' | 'existsSync'>;
@@ -73,7 +73,7 @@ function downloadPage({ source, tag }: UpdateDownload): string {
   return tag ? `${releases}/tag/${tag}` : releases;
 }
 
-type PdfAction = 'upload' | 'desensitize' | 'export';
+type PdfAction = 'desensitize' | 'export';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -92,21 +92,20 @@ function owningPage(event: IpcMainInvokeEvent, window: BrowserWindow | null, pag
 }
 
 function validateProcessingRequest(request: unknown, validator: PathValidator): {
-  action: PdfAction; payload: Record<string, unknown> & { file_path: string }; operationId?: string;
+  action: PdfAction; payload: Record<string, unknown> & { file_path: string }; operationId: string;
 } {
   if (!isRecord(request) || !isRecord(request.payload) ||
       Object.keys(request).some(key => !['action', 'payload', 'operationId'].includes(key))) {
     throw new Error('Invalid PDF request');
   }
   const { action, payload } = request;
-  if ('operationId' in request && (typeof request.operationId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(request.operationId))) {
+  if (typeof request.operationId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(request.operationId)) {
     throw new Error('Invalid operation identity');
   }
-  if (action !== 'upload' && action !== 'desensitize' && action !== 'export') {
+  if (action !== 'desensitize' && action !== 'export') {
     throw new Error('Unsupported PDF action');
   }
-  const fields = action === 'upload' ? ['file_path']
-    : action === 'desensitize' ? ['file_path', 'keywords', 'settings'] : ['file_path', 'format', 'dpi'];
+  const fields = action === 'desensitize' ? ['file_path', 'keywords', 'settings'] : ['file_path', 'format', 'dpi'];
   // Renderer-chosen output paths never reach Python. Final copies use the
   // separate Main file:copy operation and its save-dialog authorization.
   if (Object.keys(payload).some(key => !fields.includes(key))) {
@@ -127,7 +126,7 @@ function validateProcessingRequest(request: unknown, validator: PathValidator): 
     }
     forwarded.keywords = [...payload.keywords];
     forwarded.settings = payload.settings ?? {};
-  } else if (action === 'export') {
+  } else {
     if (payload.format !== 'png_zip') {
       throw new Error('Unsupported export format');
     }
@@ -139,12 +138,11 @@ function validateProcessingRequest(request: unknown, validator: PathValidator): 
       forwarded.dpi = payload.dpi;
     }
   }
-  return { action, payload: forwarded, operationId: request.operationId as string | undefined };
+  return { action, payload: forwarded, operationId: request.operationId };
 }
 
 export function registerCoreHandlers({
   ipcMain,
-  app,
   dialog,
   mainWindowProvider,
   pathValidator,
@@ -153,8 +151,7 @@ export function registerCoreHandlers({
   logger,
   fsImpl = fs,
   session,
-  temporaryRoot = () => session?.directory ?? app.getPath('temp'),
-  trackWrite = write => write(),
+  trackWrite,
   exportFileImpl = (source, target) => writeExportFile(source, target, fsImpl, session),
   revealFile,
   pageUrl,
@@ -163,7 +160,7 @@ export function registerCoreHandlers({
   let copying = false;
   let lastExport: { sender: WebContents; filePath: string } | null = null;
   const requirePersistentLogFolder = (folder: unknown): void => {
-    if (session && typeof folder === 'string' && folder.trim() &&
+    if (typeof folder === 'string' && folder.trim() &&
         session.isManagedPath(path.join(folder, 'application-log.txt'))) {
       throw new Error('Please choose a log folder outside application temporary storage');
     }
@@ -180,7 +177,7 @@ export function registerCoreHandlers({
       filters: [{ name: 'PDF 文件', extensions: ['pdf'] }],
     });
 
-    if (!result.canceled && result.filePaths.length > 1) throw new Error('请一次选择一个 PDF 文件。');
+    if (!result.canceled && result.filePaths.length > 1) throw new Error(actionErrors.onePdf);
     if (!result.canceled && result.filePaths.length === 1) {
       pathValidator.addAllowedPath(result.filePaths[0]);
     }
@@ -206,13 +203,13 @@ export function registerCoreHandlers({
     const selectedPath = pathValidator.resolveUserPath(result.filePath);
     if (!selectedPath) throw new Error('Invalid save destination');
     const target = await captureWriteTarget(selectedPath, fsImpl);
-    if (session?.isManagedPath(selectedPath)) throw new Error('Please save outside application temporary storage');
+    if (session.isManagedPath(selectedPath)) throw new Error('Please save outside application temporary storage');
     if (sequence !== saveSequence) return null;
     pathValidator.setWriteTarget(target);
     return selectedPath;
   });
 
-  type OwnedOperation = { id?: string; sender: WebContents; cloudRecipient?: string; cancelled: boolean; done: Promise<void>; settled: () => void };
+  type OwnedOperation = { id: string; sender: WebContents; cloudRecipient?: string; cancelled: boolean; done: Promise<void>; settled: () => void };
   let processing: OwnedOperation | null = null;
   let completed: OwnedOperation | null = null;
   ipcMain.handle('pdf:cancel', async (event, operationId: unknown) => {
@@ -231,13 +228,13 @@ export function registerCoreHandlers({
     if (processing) throw new Error('Python backend is busy');
     let cloudRecipient: string | undefined;
     if (action === 'desensitize') {
-      const { ocr_mode, paddle_api_url, ocr_language, export_dpi, fuzzy_match_enabled,
+      const { ocr_mode, paddle_api_url, export_dpi, fuzzy_match_enabled,
         fuzzy_match_threshold, redaction_scope } = payload.settings as Record<string, unknown>;
       const ocr = ocr_mode === 'paddle' || ocr_mode === 'baidu'
         ? settingsManager.readProcessingOcr({ ocr_mode, paddle_api_url: typeof paddle_api_url === 'string' ? paddle_api_url : '' })
         : { ocr_mode: 'local' as const };
       cloudRecipient = cloudOcrRecipient({ ocr_mode: ocr.ocr_mode, paddle_api_url: ocr.paddle_api_url ?? '' });
-      payload.settings = { ocr_language, export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope, ...ocr };
+      payload.settings = { export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope, ...ocr };
     }
     let settled!: () => void;
     const work = { id: operationId, sender: event.sender, cloudRecipient, cancelled: false,
@@ -248,40 +245,35 @@ export function registerCoreHandlers({
     try {
       logger.log(`Processing PDF action: ${action}`);
       logger.log(`PDF request accepted; keywords=${Array.isArray(payload.keywords) ? payload.keywords.length : 0}`, 'DEBUG');
-      const result = await (operationId === undefined ? pythonProcessManager.send(action, payload)
-        : pythonProcessManager.send(action, payload, { onProgress: progress => {
-          if (processing === work && !work.cancelled && !work.sender.isDestroyed()) {
-            work.sender.send('pdf:progress', { ...progress, operationId });
-          }
-        } }));
+      const result = await pythonProcessManager.send(action, payload, { onProgress: progress => {
+        if (processing === work && !work.cancelled && !work.sender.isDestroyed()) {
+          work.sender.send('pdf:progress', { ...progress, operationId });
+        }
+      } });
       if (work.cancelled) throw new Error('Request cancelled');
       if (!isRecord(result)) throw new Error('Invalid PDF response');
 
-      if (action === 'upload') return result;
+      if (action === 'desensitize') result.review = parseReviewReport(result.review);
       const field = action === 'desensitize' ? 'output_path' : 'zip_path';
       const output = result[field];
       if (typeof output !== 'string' || !path.isAbsolute(output) || output.includes('\0')) {
         throw new Error('Invalid generated path');
       }
-      const tempRoot = await fsImpl.promises.realpath(temporaryRoot());
+      const tempRoot = await fsImpl.promises.realpath(session.directory);
       const verified = await fsImpl.promises.realpath(output);
       const info = await fsImpl.promises.lstat(output);
       if (!info.isFile() || !pathValidator.isPathInsideDirectory(verified, tempRoot)) {
         throw new Error('Access denied: invalid generated file');
       }
       if (work.cancelled) throw new Error('Request cancelled');
-      let retained = verified;
-      if (session) {
-        // Python cleans its generation on EOF. Completed results must outlive
-        // cancellation of a later task that uses them as input.
-        retained = await trackWrite(async () => {
-          const directory = await fsImpl.promises.mkdtemp(path.join(tempRoot, 'result-'));
-          retainedDirectory = directory;
-          const target = path.join(directory, field === 'output_path' ? '0.pdf' : '0.zip');
-          await fsImpl.promises.copyFile(verified, target, fs.constants.COPYFILE_EXCL);
-          return target;
-        });
-      }
+      // Keep completed results outside the worker generation that cancellation removes.
+      const retained = await trackWrite(async () => {
+        const directory = await fsImpl.promises.mkdtemp(path.join(tempRoot, 'result-'));
+        retainedDirectory = directory;
+        const target = path.join(directory, field === 'output_path' ? '0.pdf' : '0.zip');
+        await fsImpl.promises.copyFile(verified, target, fs.constants.COPYFILE_EXCL);
+        return target;
+      });
       if (work.cancelled) throw new Error('Request cancelled');
       pathValidator.addAllowedPath(retained);
       published = true;
@@ -304,7 +296,7 @@ export function registerCoreHandlers({
   ipcMain.handle('settings:save', async (event, settings: unknown, includeCredentials?: boolean, requestCloudConsent?: boolean) => {
     if (!validateSettings(settings)) throw new Error('Invalid settings format');
     requirePersistentLogFolder(settings.log_folder_path);
-    if (confirmingCloud) throw new Error('设置已变更，请重新读取后再保存。');
+    if (confirmingCloud) throw new Error(actionErrors.staleSettings);
     const recipient = cloudOcrRecipient(settings);
     let approvedRecipient: string | undefined;
     if (requestCloudConsent === true && recipient) {
@@ -314,7 +306,7 @@ export function registerCoreHandlers({
         const address = isPaddle ? settings.paddle_api_url.trim() : BAIDU_OCR_ORIGIN;
         const parsed = URL.parse(address);
         if (!address.startsWith('https://') || /[\s\\?#]/u.test(address) || !parsed || parsed.username || parsed.password) {
-          throw new Error('文字识别服务地址不可用，请在设置中填写有效的 HTTPS 地址。');
+          throw new Error(actionErrors.ocrAddress);
         }
         const window = mainWindowProvider();
         if (!window || window.isDestroyed() || event.sender !== window.webContents ||
@@ -334,7 +326,7 @@ export function registerCoreHandlers({
       }
     }
     if (processing?.cloudRecipient && processing.cloudRecipient !== recipient) {
-      throw new Error('请先取消正在进行的云识别，再更改识别服务。');
+      throw new Error(actionErrors.cloudBusy);
     }
     if (includeCredentials === false) settingsManager.writePreferences(settings, approvedRecipient);
     else settingsManager.writeSettings(settings, approvedRecipient);
@@ -401,7 +393,10 @@ export function registerCoreHandlers({
     return { success: true };
   });
 
-  const importDropped = createDroppedPdfImporter({ temporaryRoot, pathValidator, fsImpl });
+  const importDropped = createDroppedPdfImporter({
+    temporaryRoot: () => session.directory, pathValidator, fsImpl,
+    onFailure: reason => logger.log(`Dropped PDF import failed: ${reason}`, 'WARN'),
+  });
   ipcMain.handle('file:saveDragged', async (event, payload: unknown) => {
     const isOwner = () => Boolean(owningPage(event, mainWindowProvider(), pageUrl));
     if (!isOwner()) return null;
@@ -414,11 +409,12 @@ export function registerCoreHandlers({
 }
 
 export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencies): () => void {
-  const { ipcMain, app, shell, updateAuthority } = dependencies;
+  const { ipcMain, app, shell, updateAuthority, settingsManager } = dependencies;
 
   const currentVersion = app.getVersion();
   const trustedUpdates = updateAuthority === 'desktop' ? dependencies.trustedUpdates : undefined;
   let checkedOnStartup = false;
+  let offeredVersion: string | undefined;
   let trustedCheck: Promise<UpdateCheckResult> | undefined;
   let checkedInstaller: TrustedInstaller | undefined;
   let updateDownload: AbortController | undefined;
@@ -461,26 +457,35 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         currentVersion, timeoutMs: UPDATE_TIMEOUT_MS, region: dependencies.getUpdateRegion?.(),
       }).then(checked => {
         checkedInstaller = checked.installer;
-        return checked.result;
+        const { releaseNotes } = checked.result;
+        return releaseNotes ? { ...checked.result, releaseNotes: chineseReleaseNotes(releaseNotes) } : checked.result;
       }).finally(() => { trustedCheck = undefined; });
     }
     return trustedCheck;
   }
 
   ipcMain.handle('updates:checkOnStartup', async (event): Promise<UpdateCheckResult | undefined> => {
-    if (!trustedUpdates || checkedOnStartup || !updateOwner(event) || !dependencies.settingsManager.readLegalStatus().acknowledged) {
+    if (!trustedUpdates || checkedOnStartup || !updateOwner(event) || !settingsManager.readLegalStatus().acknowledged) {
       return;
     }
-    const preferences = dependencies.settingsManager.readPreferences();
+    const preferences = settingsManager.readPreferences();
     if (!preferences.automatic_update_checks || preferences.credential_storage_status === 'read-error') return;
     checkedOnStartup = true;
     try {
       const result = await checkTrusted(trustedUpdates);
-      if (result.updateAvailable) return result;
+      if (result.updateAvailable && !settingsManager.isUpdateIgnored(result.latestVersion)) {
+        offeredVersion = result.latestVersion;
+        return result;
+      }
     } catch {
       // Manual checks can show failures. Startup stays usable offline.
     }
   });
+
+  ipcMain.handle('updates:ignore', event => !!offeredVersion && updateOwner(event) &&
+    settingsManager.saveUpdateNotice('_ignored_update', offeredVersion));
+  ipcMain.handle('updates:seen', event => updateOwner(event) &&
+    settingsManager.saveUpdateNotice('_seen_changelog', currentVersion));
 
   ipcMain.handle('updates:check', async (): Promise<UpdateCheckResult> => {
     if (updateAuthority !== 'desktop') {
@@ -566,10 +571,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcHandlersDependencie
         type: 'question',
         title: '页隐',
         message: `退出页隐并安装 v${downloadedInstaller.version}？`,
-        detail: [
-          active ? '页隐会等待正在写入的文件，并结束仍在处理的任务。' : '',
-          active ? '未导出的结果将丢失，包括等待安装时新生成的结果。' : unsaved ? '未导出的结果将丢失。' : '',
-        ].filter(Boolean).join('\n'),
+        detail: active ? '正在处理的任务将结束，未导出的结果（包括等待安装期间新生成的结果）将丢失。页隐会等文件写入完成后再退出。'
+          : unsaved ? '未导出的结果将丢失。' : '',
         buttons: [unsaved ? '返回保存' : active ? '继续处理' : '稍后',
           active || unsaved ? '放弃结果并安装' : '退出并安装'],
         cancelId: 0,

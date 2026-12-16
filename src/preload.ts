@@ -11,7 +11,7 @@ declare global {
     electronAPI: {
       openFile(): Promise<string[]>;
       saveFile(options: {defaultPath?: string, filters?: Array<{name: string, extensions: string[]}>}): Promise<string | undefined>;
-      processAction(action: string, payload: Record<string, unknown>, operationId?: string): Promise<unknown>;
+      processAction(action: string, payload: Record<string, unknown>, operationId: string): Promise<unknown>;
       cancelAction(operationId: string): Promise<{ confirmed: boolean }>;
       onProcessingProgress(callback: (data: OperationProgress) => void): () => void;
       readPdfPreview(filePath: string): Promise<Uint8Array>;
@@ -26,6 +26,8 @@ declare global {
       getVersionInfo(): Promise<VersionInfo>;
       checkForUpdates(): Promise<UpdateCheckResult>;
       checkForUpdatesOnStartup(): Promise<UpdateCheckResult | undefined>;
+      ignoreStartupUpdate(): Promise<boolean>;
+      acknowledgeUpgrade(): Promise<boolean>;
       downloadUpdate(): Promise<UpdateDownloadResult>;
       cancelUpdateDownload(): Promise<void>;
       revealUpdateDownload(): Promise<void>;
@@ -52,8 +54,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('dialog:saveFile', options);
   },
 
-  processAction(action: string, payload: Record<string, unknown>, operationId?: string): Promise<unknown> {
-    return ipcRenderer.invoke('pdf:process', { action, payload, ...(operationId === undefined ? {} : { operationId }) });
+  processAction(action: string, payload: Record<string, unknown>, operationId: string): Promise<unknown> {
+    return ipcRenderer.invoke('pdf:process', { action, payload, operationId });
   },
 
   cancelAction(operationId: string): Promise<{ confirmed: boolean }> {
@@ -82,7 +84,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       size = getSize.call(file);
     } catch { return null; }
     if (fileName.length > PDF_IMPORT_LIMITS.nameLength || !/\.pdf$/i.test(fileName) ||
-        !Number.isSafeInteger(size) || size < 5) return null;
+        !Number.isSafeInteger(size)) return null;
+    if (size < 5) throw new Error(PDF_IMPORT_ERRORS.empty);
     if (size > PDF_IMPORT_LIMITS.fileBytes) throw new Error(PDF_IMPORT_ERRORS.fileSize);
     if (pendingDroppedImports >= PDF_IMPORT_LIMITS.concurrent) throw new Error(PDF_IMPORT_ERRORS.busy);
     pendingDroppedImports += 1;
@@ -136,6 +139,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   checkForUpdatesOnStartup(): Promise<UpdateCheckResult | undefined> {
     return ipcRenderer.invoke('updates:checkOnStartup');
   },
+
+  ignoreStartupUpdate: () => ipcRenderer.invoke('updates:ignore'),
+  acknowledgeUpgrade: () => ipcRenderer.invoke('updates:seen'),
 
   downloadUpdate(): Promise<UpdateDownloadResult> {
     return ipcRenderer.invoke('updates:download');

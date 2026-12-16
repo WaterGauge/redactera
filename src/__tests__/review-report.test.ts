@@ -3,8 +3,8 @@ import { parseReviewReport } from '../types/processing';
 
 const region = { id: 'r1', page: 1, origin: 'keyword', keywords: ['SECRET'], polygon: [[0.1, 0.2], [0.4, 0.2], [0.4, 0.3], [0.1, 0.3]] };
 const report = { version: 1, pageCount: 2, regions: [region] };
-it('distinguishes a legacy missing report from zero actual masks', () => {
-  expect(parseReviewReport(undefined)).toBeNull();
+it('rejects missing reports and accepts zero actual masks', () => {
+  expect(() => parseReviewReport(undefined)).toThrow('无法读取遮盖位置');
   expect(parseReviewReport({ ...report, regions: [] })?.regions).toEqual([]);
 });
 it('copies only the geometry contract, without path authorization or source text', () => {

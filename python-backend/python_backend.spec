@@ -19,21 +19,14 @@ if build_input['contract'] != source_contract():
 
 datas = []
 binaries = collect_dynamic_libs('pymupdf')
-hiddenimports = ['pymupdf', 'pytesseract', 'PIL', 'PIL.Image', 'requests', 'difflib', 'zipfile', 'base64', 'encodings.utf_8', 'encodings.gbk', 'encodings.cp936']
+hiddenimports = ['pymupdf', 'rapidocr.main', 'rapidocr.inference_engine.onnxruntime.main', 'PIL', 'PIL.Image', 'requests', 'difflib', 'zipfile', 'base64', 'encodings.utf_8', 'encodings.gbk', 'encodings.cp936']
 hiddenimports += ['fontTools.cffLib', 'fontTools.ttLib']
 hiddenimports += collect_submodules('fontTools.ttLib.tables')
 
-# Missing exe/languages are fatal in the preflight and again here; no warning fallback.
-resources = build_input['resources']
-for item in resources['binaries']:
-    if not Path(item).is_file():
-        raise RuntimeError('Required OCR executable/library disappeared')
-    if sys.platform != 'win32':
-        binaries.append((item, 'tesseract'))
-for item in resources['data']:
-    if not Path(item).is_file():
-        raise RuntimeError('Required OCR language disappeared')
-    datas.append((item, 'tesseract/tessdata'))
+import rapidocr
+package = Path(rapidocr.__file__).parent
+datas.extend((str(package / name), 'rapidocr') for name in ('config.yaml', 'default_models.yaml'))
+datas.extend((str(package / 'models' / name), 'rapidocr/models') for name in build_input['models'])
 # Runtime only needs the contract, not build-machine OCR source locations.
 runtime_metadata = Path(input_path).parent / 'runtime-contract' / 'backend-build.json'
 runtime_metadata.parent.mkdir()
@@ -62,9 +55,6 @@ if sys.platform == "win32":
     microsoft_runtime = build_input['windowsVcRuntime']
     a.binaries = [entry for entry in a.binaries if Path(entry[0]).name.casefold() not in microsoft_runtime]
     a.binaries.extend((name, source, 'BINARY') for name, source in microsoft_runtime.items())
-    # The separate OCR executable has its own verified DLL closure. Add it after
-    # Analysis so PyInstaller does not also copy its dependencies into the Python root.
-    a.datas.extend((str(Path('tesseract') / Path(item).name), item, 'DATA') for item in resources['binaries'])
 # Build evidence stays beside the analysis work directory. The frozen backend
 # only receives the runtime contract above.
 (Path(input_path).parent / 'analyzed-inputs.json').write_text(json.dumps({

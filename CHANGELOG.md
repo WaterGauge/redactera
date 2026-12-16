@@ -2,6 +2,82 @@
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-17
+
+### 简体中文
+
+界面全面焕新，本地 OCR 引擎由 Tesseract 更换为 RapidOCR，大幅提升中文识别能力。
+
+#### 升级前须知
+
+- 本版 macOS 最低支持版本调整为 macOS 14.0，且仅支持 Apple Silicon 芯片的 Mac。升级前请确认设备符合要求。
+
+#### 变更
+
+**界面更新**
+
+- 重新设计应用主界面和设置界面，更新整体布局、控件及视觉样式。
+- 调整文档预览、关键词列表和结果面板的布局，让文档处理和结果查看更加直观。
+- 整理设置选项，按功能重新分类，支持浅色、深色和跟随系统的外观模式。
+
+**文字识别**
+
+- 将本地文字识别引擎由 Tesseract 更换为 RapidOCR，大幅改善扫描文档中中文印刷文字的识别效果。
+
+**更新管理**
+
+- 新版本发布后，可在工作台查看更新提醒，选择查看更新、稍后处理或忽略此版本更新提示。
+- 升级后首次启动时，自动显示本次更新日志。
+
+#### 新增
+
+**文档复核**
+
+- 点击关键词即可跳转到文档中的对应位置。
+- 同一关键词有多处匹配时，可以逐处查看，也可以输入序号直接跳转。
+- 原件已有的遮盖与本次打码结果分别显示，方便核对处理前后的差异。
+
+#### 修复
+
+- 修复部分 PDF 文件因内部对象编号不连续而导致处理异常中断的问题。
+
+### English
+
+A completely redesigned interface and a new local OCR engine, replacing Tesseract with RapidOCR, bring substantially improved Chinese text recognition.
+
+#### Before upgrading
+
+- macOS 14.0 or later is required. This release supports Apple Silicon Macs only.
+
+#### Changed
+
+**Interface**
+
+- Redesigned the main window and Settings, including their layouts, controls, and visual styles.
+- Refined the document preview, keyword list, and results panel for a clearer workflow.
+- Reorganized Settings by function and added Light, Dark, and System appearance modes.
+
+**Text recognition**
+
+- Replaced Tesseract with RapidOCR as the local OCR engine, substantially improving Chinese printed-text recognition in scanned documents.
+
+**Update management**
+
+- New releases appear as notifications in the workspace. You can view the update, dismiss the notification, or choose not to be notified about that version again.
+- Release notes are displayed automatically the first time you launch the app after upgrading.
+
+#### Added
+
+**Document review**
+
+- Select a keyword to jump to its corresponding location in the document.
+- Review multiple matches one at a time or enter an occurrence number to jump directly to it.
+- View existing redactions in the original document separately from redactions made in the current session.
+
+#### Fixed
+
+- Fixed an issue that could interrupt processing of certain PDFs with non-contiguous internal object numbers.
+
 ## [2.2.0] - 2026-12-13
 
 ### 简体中文
@@ -132,122 +208,78 @@
 - Cloud OCR requires explicit authorization for the selected service before it transmits documents. Upgrades preserve saved service settings and credentials and use local OCR until authorization is granted.
 - Windows local OCR uses the maintained OpenSSL 3.5 series.
 
-## 2.0.1
+## [2.0.1] - 2026-11-22
 
-### 修复与安全
+### 简体中文
 
-- 改善大型 PDF 的预览和 PNG ZIP 导出，减少临时文件占用。
-- 加强后端响应大小和超时处理，改善取消及异常退出后的恢复。
-- 改善 GitHub 版本检查的分页与限流提示。
-- 保留旧版模糊匹配设置，修复设置编辑时的兼容问题。
-- 更新 Electron、Pillow 和 PyInstaller。
+- 改善大型 PDF 预览和 PNG ZIP 导出，减少临时文件占用。
+- 改善处理超时、取消和异常退出后的恢复，修复编辑旧版近似匹配设置时的兼容问题。
+- 改善 GitHub 更新检查及访问频率受限时的提示，更新应用运行环境和图像处理组件。
 
-## 2.0.0
+### English
 
-### 变更
+- Improved large PDF previews and PNG ZIP exports while reducing temporary storage use.
+- Improved recovery after timeouts, cancellation and unexpected exits. Fixed compatibility when editing older approximate matching settings.
+- Improved GitHub update checks and rate limit messages. Updated the app runtime and image processing components.
 
-- 新名称为页隐／Redactera，沿用旧版设置和安装标识。
-- 填写关键词后可直接导出 PDF，也可先查看打码位置。图片导出可单独选择分辨率。
-- 区分精确和近似匹配。较短关键词使用精确匹配，减少误打码。
+## [2.0.0] - 2026-11-16
 
-### 修复与安全
+### 简体中文
 
-- 打开设置和保存普通选项时按需保留已保存的云凭据，减少钥匙串授权提示。
-- 修正 Mac 磁盘图标、系统名称及包元数据，补充改名升级步骤。
-- 修正 Windows 安装器、更新器和卸载列表的图标。
-- Windows Setup 使用完整包更新器，移除旧的差分解包组件，并以 UTF-8 保存安装包中的文件名。
-- Windows 安装启动器采用上游的 DLL 加载修复。
-- 更新 PDF 引擎与 HTTP 请求依赖。
-- 双平台发行构建固定 Python 3.11.18 与 OpenSSL 3.5.9，并在冻结后端中核对实际版本。
-- 对可能含有轮廓文字的文字页进行本机补识别，覆盖成组点阵图形，导出时提示核对相应页面。
-- 单文档导入明确处理多选，合并效果相同的遮盖范围。
-- 安装包关联应用源码摘要，阻止同版本旧前端通过发布检查。
+- 应用更名为页隐（Redactera），沿用原有设置和安装标识。修正 macOS 与 Windows 上的应用及安装图标。
+- 输入关键词后可直接导出 PDF，也可先预览遮盖位置。图片导出可单独选择分辨率。
+- 区分精确匹配和近似匹配，短关键词只做精确匹配。改进扫描件预览、中文路径和大文件拖入。
+- 对可能含轮廓文字的页面补充本地识别，提示核对相关页面。遇到无法安全处理的跨界矢量图形时停止处理。
+- 修复 Windows 深层目录下的本地识别错误和多语言识别崩溃，改进退出时的临时文件清理。
+- 说明云识别实际上传的内容，减少不必要的钥匙串提示。百度凭据改用 HTTPS 请求体传送。
+- Windows 改用完整包更新，修复安装启动器加载动态库的问题。更新 PDF 引擎、本地识别引擎和网络组件。
 
-- 改进扫描件预览、中文路径和大 PDF 的拖入处理。
-- 修复 Windows 应用数据目录较深时，扫描件本地识别报找不到文件的问题。
-- 升级本地 OCR 引擎至 Tesseract 5.5.4，修复多语言识别可能导致的引擎崩溃。
-- 改进退出后的临时文件回收，并核对 Windows 后端进程的归属。
-- 加强矢量内容和裁剪区域的处理。遇到无法安全处理的跨界矢量时提示失败。
-- 云 OCR 设置说明实际上传内容。百度凭据通过 HTTPS 请求体传送。
+### English
 
-## 1.x 历史
+- Renamed the app to Redactera while retaining existing settings and installation identifiers. Corrected app and installer icons on macOS and Windows.
+- Export a PDF directly after entering keywords or preview the redactions first. Choose a resolution for each image export.
+- Distinguished exact and approximate matches. Short keywords use exact matching only. Improved scanned previews and drag-and-drop for large files and paths containing Chinese characters.
+- Added local recognition and review prompts for pages that may contain outlined text. Processing stops if vector graphics that cross a redaction boundary cannot be handled safely.
+- Fixed local recognition errors in deeply nested Windows folders and crashes during multilingual recognition. Improved temporary file cleanup on exit.
+- Clarified what cloud recognition uploads, reduced keychain prompts and moved Baidu credentials into the HTTPS request body.
+- Switched Windows updates to full packages and fixed library loading in the installer launcher. Updated the PDF, OCR and networking components.
 
-### v1.2.1-beta.3
+## [1.2.1-beta.3]
 
-新增更新与版本模块、五档打码范围，并收敛 CI 到 macOS / Windows。
+### 简体中文
 
-### v1.2.1-beta.2
+1.2.1 系列的历史测试版。新增版本检查和五档打码范围，合并同页跨行与直接命中，修复 macOS 白屏问题。
 
-按页合并跨行命中与直接命中结果。
+### English
 
-### v1.2.1-beta.1
+Historical test build of the 1.2.1 series. Added version checks and five redaction scopes, combined cross-line and direct matches on each page, and fixed a blank window on macOS.
 
-修复 macOS 渲染进程 __dirname 白屏回归。
+## [1.2.0]
 
-### v1.2.0
+### 简体中文
 
-强化路径安全、Python 崩溃恢复和 API 凭证加密存储。
+改进文件路径保护、拖入文件处理和后台服务崩溃恢复，加密保存 API 凭据。
 
-### v1.2.0-beta.8
+### English
 
-测试版迭代发布。
+Improved path protection, drag-and-drop and recovery after processing service crashes. Added encrypted storage for API credentials.
 
-### v1.2.0-beta.7
+## [1.1.0]
 
-测试版迭代发布。
+### 简体中文
 
-### v1.2.0-beta.6
+内置 Tesseract，安装后即可使用本地文字识别。后续修订增加跨行敏感词检测和提示。
 
-测试版迭代发布。
+### English
 
-### v1.2.0-beta.5
+Bundled Tesseract for local OCR. Later revisions added detection and warnings for keywords spanning lines.
 
-增强错误处理，覆盖 Python 后端崩溃场景。
+## [1.0.0]
 
-### v1.2.0-beta.4
+### 简体中文
 
-补充诊断日志以追踪路径异常。
+首次正式发布，支持 PDF 关键词脱敏和三种文字识别模式。
 
-### v1.2.0-beta.3
+### English
 
-修复拖拽上传路径获取，改为主进程保存临时文件。
-
-### v1.2.0-beta.2
-
-修复 Windows 路径处理与图标显示问题。
-
-### v1.2.0-beta.1
-
-测试版：安全性与稳定性改进。
-
-### v1.1.3
-
-新增跨行敏感词检测与警告提示。
-
-### v1.1.2
-
-增强输入验证、错误处理与整体稳定性。
-
-### v1.1.1
-
-修复 CI 构建中的 Tesseract 打包问题。
-
-### v1.1.0
-
-内置 Tesseract，本地 OCR 开箱即用。
-
-### v1.0.3-debug
-
-历史调试构建。修复应用名、版本注入与 Windows EXE 上传路径。
-
-### v1.0.2-debug
-
-历史调试构建。修复 extraResources 路径格式，稳定发布构建流程。
-
-### v1.0.1-debug
-
-历史调试构建。在 CI 中加入 Python 后端可执行文件更严格的构建校验。
-
-### v1.0.0
-
-首次正式发布，提供基础 PDF 脱敏与三种 OCR 模式支持。
+Initial release with keyword-based PDF redaction and three OCR modes.

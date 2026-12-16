@@ -12,7 +12,7 @@ python -m pytest
 python source_inventory.py --check-types
 ```
 
-先安装当前平台原生Tesseract及三语言数据；PDF_TEST_PYTHON指定现有测试解释器。运行以下入口会创建隔离profile和合成样本，启动真实Main/Preload/Renderer与后端：
+先安装后端依赖，使用 `PDF_TEST_PYTHON` 指定测试解释器。运行以下入口会创建隔离profile和合成样本，启动真实Main/Preload/Renderer与后端：
 
 ```sh
 npm run test:e2e

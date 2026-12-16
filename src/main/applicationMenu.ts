@@ -11,7 +11,7 @@ function isSimplifiedChinese(language: string | undefined): boolean {
   }
 }
 
-export function macApplicationMenu(preferredLanguages: readonly string[]): MenuItemConstructorOptions[] {
+export function macApplicationMenu(preferredLanguages: readonly string[], development: boolean): MenuItemConstructorOptions[] {
   const chinese = isSimplifiedChinese(preferredLanguages[0]);
   const name = pkg.branding.nameZh;
   const label = (zh: string, en: string) => chinese ? zh : en;
@@ -46,8 +46,8 @@ export function macApplicationMenu(preferredLanguages: readonly string[]): MenuI
       ] },
     ] },
     { role: 'viewMenu', label: label('显示', 'View'), submenu: [
-      item('reload', '重新载入', 'Reload'), item('forceReload', '强制重新载入', 'Force Reload'),
-      item('toggleDevTools', '开发者工具', 'Toggle Developer Tools'), separator,
+      ...development ? [item('reload', '重新载入', 'Reload'), item('forceReload', '强制重新载入', 'Force Reload'),
+      item('toggleDevTools', '开发者工具', 'Toggle Developer Tools'), separator] : [],
       item('resetZoom', '实际大小', 'Actual Size'), item('zoomIn', '放大', 'Zoom In'),
       item('zoomOut', '缩小', 'Zoom Out'), separator,
       item('togglefullscreen', '切换全屏', 'Toggle Full Screen'),

@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import shutil
 import subprocess
 import sys
 import sysconfig
@@ -17,48 +16,17 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import pymupdf as fitz
 
-from build_info import checked_tesseract_version, runtime_versions, source_contract
+from build_info import runtime_versions, source_contract
 
-LANGUAGES = ("eng", "chi_sim", "chi_tra")
+MODEL_DIGESTS = {
+    "PP-OCRv6_det_small.onnx": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+    "ch_ppocr_mobile_v2.0_cls_mobile.onnx": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+    "PP-OCRv6_rec_small.onnx": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"
+}
 
 
 def sha256(file: Path) -> str:
     return hashlib.sha256(file.read_bytes()).hexdigest()
-
-
-def windows_ocr_binaries(executable: Path) -> list[Path]:
-    """Keep the bundled OCR loader closure, including delay imports and forwarded exports."""
-    import pefile
-
-    vendor_dlls = {file.name.casefold(): file for file in executable.parent.glob("*.dll") if file.is_file()}
-    directories = [pefile.DIRECTORY_ENTRY[name] for name in (
-        "IMAGE_DIRECTORY_ENTRY_IMPORT", "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT", "IMAGE_DIRECTORY_ENTRY_EXPORT"
-    )]
-    included = {executable}
-    pending = [executable]
-    while pending:
-        image = pefile.PE(str(pending.pop()), fast_load=True)
-        try:
-            image.parse_data_directories(directories=directories, forwarded_exports_only=True, import_dllnames_only=True)
-            imports = {
-                entry.dll.decode("ascii").casefold()
-                for attribute in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT")
-                for entry in getattr(image, attribute, ())
-            }
-            exports = getattr(image, "DIRECTORY_ENTRY_EXPORT", None)
-            if exports:
-                imports.update(
-                    symbol.forwarder.decode("ascii").split(".", 1)[0].casefold() + ".dll"
-                    for symbol in exports.symbols if symbol.forwarder
-                )
-        finally:
-            image.close()
-        for name in imports:
-            library = vendor_dlls.get(name)
-            if library is not None and library not in included:
-                included.add(library)
-                pending.append(library)
-    return [executable, *sorted(included - {executable})]
 
 
 def windows_vc_runtime(lock: dict[str, Any]) -> dict[str, str]:
@@ -75,29 +43,6 @@ def windows_vc_runtime(lock: dict[str, Any]) -> dict[str, str]:
     raise RuntimeError("The locked x64 Visual Studio redistributable DLLs are missing or differ from their SHA-256 values")
 
 
-def ocr_resources() -> dict[str, Any]:
-    configured = os.environ.get("PDF_TESSERACT_PATH")
-    candidate = configured or shutil.which("tesseract")
-    if not candidate and sys.platform == "win32":
-        candidate = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-    if not candidate or not Path(candidate).is_absolute() or not Path(candidate).is_file():
-        raise RuntimeError("Set PDF_TESSERACT_PATH to an existing native Tesseract executable")
-    executable = Path(candidate).resolve()
-    result = subprocess.run([str(executable), "--list-langs"], capture_output=True, text=True, check=True, timeout=20)
-    supplied = os.environ.get("PDF_TESSDATA_DIR")
-    match = re.search(r'"([^"]+)"', result.stdout.splitlines()[0])
-    directory = Path(supplied or (match.group(1) if match else ""))
-    if not directory.is_absolute() or not directory.is_dir():
-        raise RuntimeError("Set PDF_TESSDATA_DIR to the native OCR language directory")
-    data = [directory / (language + ".traineddata") for language in LANGUAGES]
-    if any(not file.is_file() or file.stat().st_size < 1000 for file in data):
-        raise RuntimeError("Required OCR resources eng/chi_sim/chi_tra are missing")
-    checked_tesseract_version(executable)
-    binaries = windows_ocr_binaries(executable) if sys.platform == "win32" else [executable]
-    return {"binaries": [str(file) for file in binaries], "data": [str(file) for file in data],
-            "sha256": {str(file): sha256(file) for file in binaries + data}}
-
-
 def write_python_notices(run: Path, project_license: Path, openssl_license: Path | None,
                          windows_runtime: dict[str, Any] | None) -> str:
     analysis = json.loads((run / "analyzed-inputs.json").read_text(encoding="utf-8"))
@@ -111,7 +56,7 @@ def write_python_notices(run: Path, project_license: Path, openssl_license: Path
 
     packages = {"CPython": platform.python_version()}
     destination = run / "dist/python-licenses.zip"
-    notice_name = re.compile(r"^(LICENSE|COPYING|NOTICE|COPYRIGHT|AUTHORS)(\b|_)", re.IGNORECASE)
+    notice_name = re.compile(r"^(LICEN[SC]E|MODEL_LICENSES|COPYING|NOTICE|COPYRIGHT|AUTHORS)(\b|_)", re.IGNORECASE)
     with ZipFile(destination, "x", compression=ZIP_DEFLATED) as archive:
         archive.writestr("CPython/LICENSE.txt", cpython_license.read_bytes())
         if openssl_license is not None:
@@ -133,6 +78,8 @@ def write_python_notices(run: Path, project_license: Path, openssl_license: Path
                 raise RuntimeError("Invalid or duplicate Python distribution name")
             notices = [file for file in files if file.parts[0].endswith(".dist-info")
                        and ".." not in file.parts and notice_name.match(file.name)]
+            if name.casefold() == "onnxruntime":
+                notices = [file for file in files if str(file) in ("onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt")]
             if not notices:
                 raise RuntimeError("Missing Python distribution license: " + name)
             for file in notices:
@@ -150,7 +97,7 @@ def write_python_notices(run: Path, project_license: Path, openssl_license: Path
 
 def verify_frozen_dependencies(check: dict[str, Any], upstream: dict[str, Any], tools: dict[str, str]) -> None:
     expected = {"pymupdf": upstream["pymupdfVersion"], "mupdf": upstream["mupdfVersion"],
-                "requests": tools["requests"], "pillow": tools["Pillow"]}
+                "requests": tools["requests"], "pillow": tools["Pillow"], "onnxruntime": tools["onnxruntime"]}
     if any(check.get(name) != version for name, version in expected.items()):
         raise RuntimeError("Frozen PDF engine, HTTP client or image decoder does not match the build environment")
 
@@ -179,14 +126,14 @@ def build() -> None:
     if fitz.VersionBind != upstream["pymupdfVersion"] or fitz.VersionFitz != upstream["mupdfVersion"]:
         raise RuntimeError("Installed PDF engine does not match the corresponding release source")
     identity = source_contract()
-    resources = ocr_resources()
+
     runtime_lock = upstream["windowsVcRuntime"]
     vc_runtime = windows_vc_runtime(runtime_lock) if sys.platform == "win32" else {}
     base = root / ".project-state/backend-builds"
     base.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="run-", dir=base))
     inputs = run / "backend-build.json"
-    inputs.write_text(json.dumps({"contract": identity, "resources": resources,
+    inputs.write_text(json.dumps({"contract": identity, "models": list(MODEL_DIGESTS),
                                   "windowsVcRuntime": vc_runtime},
                                  indent=2), encoding="utf-8")
     environment = dict(os.environ, PDF_BACKEND_BUILD_INPUT=str(inputs))
@@ -202,17 +149,17 @@ def build() -> None:
     runtime_metadata = json.loads(archive.extract('backend-build.json'))
     if runtime_metadata != {'contract': identity}:
         raise RuntimeError('Frozen runtime metadata contains build-only information')
+    for model, digest in MODEL_DIGESTS.items():
+        member = str(Path("rapidocr/models") / model)
+        if hashlib.sha256(archive.extract(member)).hexdigest() != digest:
+            raise RuntimeError("Unexpected OCR model: " + member)
     if sys.platform == "win32":
-        for source in resources["binaries"]:
-            member = str(Path("tesseract") / Path(source).name)
-            if hashlib.sha256(archive.extract(member)).hexdigest() != resources["sha256"][source]:
-                raise RuntimeError("Frozen OCR binary does not match the locked input: " + member)
         for name in vc_runtime:
             if hashlib.sha256(archive.extract(name)).hexdigest() != runtime_lock["dlls"][name]:
                 raise RuntimeError("Frozen VC++ runtime does not match the locked input: " + name)
-    # No Homebrew/Tesseract PATH fallback is available during this actual bundle check.
+    # No external PATH fallback is available during this actual bundle check.
     isolated = dict(os.environ, PATH=os.environ.get("SystemRoot", r"C:\Windows") + r"\System32" if sys.platform == "win32" else "/usr/bin:/bin")
-    isolated.pop("TESSDATA_PREFIX", None)
+    isolated.pop("PYTHONPATH", None)
     result = subprocess.run([str(executable), "--self-check"], env=isolated, capture_output=True, text=True, timeout=90, check=True)
     (run / "self-check-stdout.txt").write_text(result.stdout, encoding="utf-8")
     (run / "self-check-stderr.txt").write_text(result.stderr, encoding="utf-8")

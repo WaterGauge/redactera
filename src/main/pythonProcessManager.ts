@@ -30,7 +30,6 @@ interface PythonProcessManagerDependencies {
   terminateTree?: (pid: number) => Promise<boolean>;
   confirmTreeStopped?: (pid: number) => Promise<boolean>;
   onProcessCrashed?: (payload: { code: number | null }) => void;
-  onFailedToStart?: (payload: { error: string }) => void;
   childProcessImpl?: Pick<typeof childProcess, 'spawn'>;
   fsImpl?: Pick<typeof fs, 'existsSync'>;
   setTimeoutImpl?: typeof setTimeout;
@@ -113,7 +112,6 @@ export function createPythonProcessManager({
   terminateTree = terminateOwnedTree,
   confirmTreeStopped = confirmOwnedTreeStopped,
   onProcessCrashed,
-  onFailedToStart,
   childProcessImpl = childProcess,
   fsImpl = fs,
   setTimeoutImpl = setTimeout,
@@ -252,7 +250,6 @@ export function createPythonProcessManager({
       if (current !== state || state.retiring) return;
       incompatible = true;
       unavailable = true;
-      onFailedToStart?.({ error: message });
       void retire(new Error(message));
     };
     state.readinessTimer = setTimeoutImpl(() => failReadiness('后端启动超时，请重新启动应用'), startupTimeoutMs);
@@ -281,7 +278,6 @@ export function createPythonProcessManager({
       if (current !== state || state.retiring) return;
       logger.log(`Python process failed to start: ${diagnosticErrorKind(error)}`, 'ERROR');
       if (!spawnedProcess.pid) {
-        onFailedToStart?.({ error: error.message });
         handleCrash(null, `Python process failed to start: ${error.message}`, false);
         state.closed = true;
         closeResolve();
@@ -329,7 +325,7 @@ export function createPythonProcessManager({
           return;
         }
         if (!state.ready || !response || typeof response !== 'object' || !response.requestId ||
-            (response.generation !== undefined && response.generation !== state.generation)) {
+            response.generation !== state.generation) {
           return;
         }
 
@@ -343,7 +339,7 @@ export function createPythonProcessManager({
         }
 
         if (response.type === 'progress') {
-          if (response.generation !== state.generation || typeof response.message !== 'string' ||
+          if (typeof response.message !== 'string' ||
               response.message.length > 1000 || !isProcessingStage(response.stage) ||
               typeof response.elapsedMs !== 'number' || !Number.isFinite(response.elapsedMs) || response.elapsedMs < 0) return;
           const progress: ProcessingProgress = { stage: response.stage, message: response.message, elapsedMs: response.elapsedMs };
@@ -357,8 +353,7 @@ export function createPythonProcessManager({
           catch (error) { logger.log(`Progress listener failed: ${diagnosticErrorKind(error)}`, 'WARN'); }
           return;
         }
-        // Untyped boolean terminals remain compatible with an older backend.
-        if ((response.type !== undefined && response.type !== 'result') || typeof response.success !== 'boolean') return;
+        if (response.type !== 'result' || typeof response.success !== 'boolean') return;
         pendingRequests.delete(response.requestId);
         clearTimeoutImpl(pending.timeoutId);
         logger.log(`Python request ${response.requestId} ${response.success ? 'succeeded' : 'failed'}; elapsedMs=${Math.max(0, Date.now() - pending.deadlineMs + requestTimeoutMs)}`,

@@ -10,6 +10,7 @@ export const PDF_IMPORT_LIMITS = {
 } as const;
 
 export const PDF_IMPORT_ERRORS = {
+  empty: 'Dropped PDF has no readable data',
   fileSize: 'PDF import exceeds file size limit',
   virtualSize: 'Virtual PDF import exceeds size limit',
   sessionSize: 'PDF import exceeds session storage limit',

@@ -36,7 +36,7 @@ async function mount(configured = true, region = 'US') {
       openReleasePage: async (download?: unknown) => handlers.get('updates:openReleasePage')?.({}, download),
     },
   });
-  await act(async () => { render(<SettingsModal onClose={vi.fn()} />); });
+  await act(async () => { render(<SettingsModal initialPage="update" onClose={vi.fn()} />); });
   return {
     openExternal,
     check: async () => { await act(async () => { fireEvent.click(screen.getByText('检查更新')); }); },
@@ -67,12 +67,12 @@ it('offers both official downloads when trusted configuration is unavailable', a
   vi.stubGlobal('fetch', fetch);
   const h = await mount(false);
   await h.check();
-  expect(screen.getByText('暂无法确认更新。可以从官方页面下载。')).toBeInTheDocument();
+  expect(screen.getByText('无法确认是否有新版本')).toBeInTheDocument();
   expect(screen.queryByText(/已是.*最新版本|发现新版本/)).not.toBeInTheDocument();
   expect(refresh).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
-  await h.click(screen.getByRole('button', { name: '打开下载页面' }));
-  await h.click(screen.getByRole('button', { name: /打开 (腾讯源|Tencent Mirror) 下载页面/ }));
+  await h.click(screen.getByRole('button', { name: '手动下载更新（GitHub）' }));
+  await h.click(screen.getByRole('button', { name: '手动下载更新（腾讯源）' }));
   expect(h.openExternal.mock.calls).toEqual([
     ['https://github.com/WaterGauge/redactera/releases'],
     ['https://cnb.cool/redactera/mirror/-/releases'],
@@ -84,10 +84,11 @@ it('shows the selected compatible version and its shared signed release notes', 
   const h = await mount(true, 'CN');
   await h.check();
   expect(screen.getByText('发现新版本：v2.0.1')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
   expect(screen.getByText('Compatible release')).toBeInTheDocument();
   expect(screen.queryByText('Requires a newer system')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '下载更新' })).toBeInTheDocument();
-  await h.click(screen.getByRole('button', { name: '在浏览器中下载' }));
+  await h.click(screen.getByRole('button', { name: '手动下载更新（腾讯源）' }));
   expect(h.openExternal).toHaveBeenCalledExactlyOnceWith('https://cnb.cool/redactera/mirror/-/releases/tag/v2.0.1');
 });
 
@@ -103,9 +104,9 @@ it('rejects a prerelease in the stable catalog and recovers on a valid retry', a
   refresh.mockResolvedValueOnce(verifiedCatalog('2.1.0', [signedTarget('2.1.0-rc.1')]));
   const h = await mount();
   await h.check();
-  expect(screen.getByText('暂无法确认更新。请重试或打开官方下载页面。')).toBeInTheDocument();
+  expect(screen.getByText('无法确认是否有新版本')).toBeInTheDocument();
   expect(screen.queryByText(/已是.*最新版本|发现新版本/)).not.toBeInTheDocument();
   refresh.mockResolvedValueOnce(verifiedCatalog('2.0.0', [signedTarget('2.0.0')]));
   await h.check();
-  expect(screen.getByText('已是当前系统可用的最新版本（v2.0.0）')).toBeInTheDocument();
+  expect(screen.getByText('已是最新版本')).toBeInTheDocument();
 });

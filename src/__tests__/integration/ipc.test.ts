@@ -9,7 +9,7 @@ function mount() {
   registerIpcHandlers({
     updateAuthority: 'desktop',
     ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
-    app: { getVersion: () => '1.2.0' },
+    app: { getVersion: () => '2.0.1' },
     shell: { openExternal },
   } as unknown as Parameters<typeof registerIpcHandlers>[0]);
   return { handlers, openExternal };
@@ -18,10 +18,13 @@ function mount() {
 it('keeps the local changelog available with the installed version', async () => {
   const { handlers } = mount();
   expect(handlers.has('pdf:process')).toBe(true);
-  expect(await handlers.get('updates:getVersionInfo')?.({})).toMatchObject({
-    entries: expect.arrayContaining([expect.objectContaining({ version: 'v1.2.0' })]),
-    currentVersion: '1.2.0',
+  const info = await handlers.get('updates:getVersionInfo')?.({}) as { entries: { markdown: string }[] };
+  expect(info).toMatchObject({
+    entries: ['1.0.0', '1.1.0', '1.2.0', '1.2.1-beta.3', '2.0.0', '2.0.1'].map(version =>
+      expect.objectContaining({ version, markdown: expect.stringMatching(/[\u4e00-\u9fff]/) })),
+    currentVersion: '2.0.1',
   });
+  for (const entry of info.entries) expect(entry.markdown).not.toMatch(/^### (简体中文|English)$/m);
 });
 
 it('limits manual downloads to the official release pages and canonical stable tags', async () => {

@@ -1,4 +1,6 @@
+import { actionErrors } from '../data/errors.zh-CN';
 import fs from 'fs';
+import { gt, valid } from 'semver';
 import https from 'https';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
@@ -28,7 +30,10 @@ export interface SettingsManager {
   readSettings(): AppSettings;
   readProcessingOcr(requested: OcrRequest): ProcessingOcr;
   readLegalStatus(): LegalStatus;
-  acknowledgeLegalDocuments(preference: LegalLanguagePreference): boolean;
+  acknowledgeLegalDocuments(preference: LegalLanguagePreference, version: string): boolean;
+  shouldShowChangelog(version: string): boolean;
+  isUpdateIgnored(version: string): boolean;
+  saveUpdateNotice(key: '_seen_changelog' | '_ignored_update', version: string): boolean;
   saveLegalLanguagePreference(preference: LegalLanguagePreference): boolean;
   writeSettings(settings: AppSettings, approvedRecipient?: string): void;
   writePreferences(settings: AppSettings, approvedRecipient?: string): void;
@@ -57,13 +62,16 @@ function encryptCredential(
 
 const CREDENTIAL_KEYS = ['paddle_token', 'baidu_api_key', 'baidu_secret_key'] as const;
 type StoredSettings = Omit<AppSettings, 'credential_storage_status' | 'credential_read_id' | 'has_saved_credentials' |
-  'cloud_ocr_authorized'> & { _encrypted?: boolean; _cloud_ocr_consent?: string; _legal_notice?: LegalDocumentRevisions; ui_language?: LegalLanguage };
+  'cloud_ocr_authorized'> & { _encrypted?: boolean; _cloud_ocr_consent?: string; _legal_notice?: LegalDocumentRevisions; ui_language?: LegalLanguage;
+    _seen_changelog?: string; _ignored_update?: string };
 
-function persistentSettings(settings: AppSettings): StoredSettings {
+function persistentSettings(settings: AppSettings, disk?: DiskState): StoredSettings {
   // Explicit persistent fields exclude metadata, markers and unknown copies.
-  return { ocr_mode: settings.ocr_mode, paddle_api_url: settings.paddle_api_url,
+  return { ...(disk && { _legal_notice: disk.legalNotice, ui_language: disk.legalLanguage,
+    _seen_changelog: disk.seenChangelog, _ignored_update: disk.ignoredUpdate }),
+    ocr_mode: settings.ocr_mode, paddle_api_url: settings.paddle_api_url,
     paddle_token: settings.paddle_token, baidu_api_key: settings.baidu_api_key,
-    baidu_secret_key: settings.baidu_secret_key, ocr_language: settings.ocr_language,
+    baidu_secret_key: settings.baidu_secret_key,
     export_dpi: settings.export_dpi, fuzzy_match_enabled: settings.fuzzy_match_enabled,
     fuzzy_match_threshold: settings.fuzzy_match_threshold, redaction_scope: settings.redaction_scope,
     automatic_update_checks: settings.automatic_update_checks,
@@ -84,6 +92,8 @@ interface DiskState {
   cloudConsent?: string;
   legalNotice?: LegalDocumentRevisions;
   legalLanguage?: LegalLanguage;
+  seenChangelog?: string;
+  ignoredUpdate?: string;
   raw?: Record<string, unknown>;
 }
 
@@ -155,6 +165,7 @@ export function createSettingsManager({
       // Validate the disk marker before interpreting or discarding it.
       if (!validateSettings(merged)) throw new Error('Invalid settings');
       return { settings: persistentSettings(merged), revision, encrypted: merged._encrypted === true, readError: false,
+        seenChangelog: merged._seen_changelog, ignoredUpdate: merged._ignored_update,
         cloudConsent: merged._cloud_ocr_consent, legalNotice: merged._legal_notice,
         legalLanguage: isLegalLanguage(merged.ui_language) ? merged.ui_language : undefined, raw: parsed as Record<string, unknown> };
     } catch {
@@ -226,7 +237,7 @@ export function createSettingsManager({
       fsImpl.renameSync(temporary, getSettingsPath());
       published = true;
     } catch {
-      throw new Error('设置保存失败，原设置已保留。请检查目录权限和磁盘空间后重试。');
+      throw new Error(actionErrors.settingsWrite);
     } finally {
       if (descriptor !== undefined) { try { fsImpl.closeSync(descriptor); } catch { /* Keep the original file. */ } }
       if (created && !published) { try { fsImpl.unlinkSync(temporary); } catch { /* Leave the original settings in place. */ } }
@@ -242,26 +253,35 @@ export function createSettingsManager({
     };
   };
 
-  const writeLegalSettings = (preference: LegalLanguagePreference, acknowledge: boolean): boolean => {
+  const writeMetadata = (edit: (next: Record<string, unknown>, disk: DiskState) => void): boolean => {
     const disk = readDisk();
     if (disk.readError) return false;
     const next = { ...disk.raw };
-    if (preference === 'system') delete next.ui_language;
-    else next.ui_language = preference;
-    if (acknowledge) next._legal_notice = LEGAL_DOCUMENT_REVISIONS;
+    edit(next, disk);
     const serialized = JSON.stringify(next, null, 2);
     try {
       replaceSettings(serialized);
     } catch {
       return false;
     }
-    // A legal-only write does not invalidate the credentials already read for the settings form.
+    // A metadata-only write does not invalidate the credentials already read for the settings form.
     const revision = createHash('sha256').update(serialized).digest('hex');
     for (const read of reads.values()) {
       if (read.revision === disk.revision) read.revision = revision;
     }
     return true;
   };
+
+  const writeLegalSettings = (preference: LegalLanguagePreference, version?: string) =>
+    writeMetadata((next, disk) => {
+      if (preference === 'system') delete next.ui_language;
+      else next.ui_language = preference;
+      if (version) {
+        next._legal_notice = LEGAL_DOCUMENT_REVISIONS;
+        // First launch creates the profile. Older installations already have settings.
+        if (!disk.raw) next._seen_changelog = version;
+      }
+    });
 
   const writeSettings = (settings: AppSettings, approvedRecipient?: string): void => {
     if (!validateSettings(settings) || '_encrypted' in settings) {
@@ -275,19 +295,17 @@ export function createSettingsManager({
     if (credentialStorageBlocked(settings.credential_storage_status) ||
         (settings.credential_read_id !== undefined && (!receipt || credentialStorageBlocked(receipt.status) || receipt.revision !== current.revision)) ||
         (current.hasCredentials && !receipt?.credentialsLoaded) || (approvedRecipient && !receipt)) {
-      throw new Error('设置已变更或凭证未成功载入，请重新读取设置后再保存。');
+      throw new Error(actionErrors.staleCredentials);
     }
 
-    const toSave = persistentSettings(settings);
-    if (disk.legalNotice) toSave._legal_notice = disk.legalNotice;
-    if (disk.legalLanguage) toSave.ui_language = disk.legalLanguage;
+    const toSave = persistentSettings(settings, disk);
     preserveCloudConsent(toSave, disk, approvedRecipient);
     if (CREDENTIAL_KEYS.some(key => settings[key] !== '')) {
       if (!secureStorageAvailable()) throw new Error(CREDENTIAL_STORAGE_MESSAGES.unavailable);
       try {
         for (const key of CREDENTIAL_KEYS) toSave[key] = encryptCredential(safeStorage, settings[key]);
       } catch {
-        throw new Error('凭证加密失败，设置未保存。请解锁系统安全存储后重试。');
+        throw new Error(actionErrors.encryptCredentials);
       }
       toSave._encrypted = true;
     }
@@ -301,11 +319,9 @@ export function createSettingsManager({
     if (current.readError) throw new Error(CREDENTIAL_STORAGE_MESSAGES['read-error']);
     const receipt = settings.credential_read_id ? reads.get(settings.credential_read_id) : undefined;
     if (!receipt || receipt.status === 'read-error' || receipt.revision !== current.revision) {
-      throw new Error('设置已变更，请重新读取后再保存。');
+      throw new Error(actionErrors.staleSettings);
     }
-    const toSave = persistentSettings(settings);
-    if (current.legalNotice) toSave._legal_notice = current.legalNotice;
-    if (current.legalLanguage) toSave.ui_language = current.legalLanguage;
+    const toSave = persistentSettings(settings, current);
     preserveCloudConsent(toSave, current, approvedRecipient);
     // Ordinary preferences preserve the stored credential bytes without decrypting.
     for (const key of CREDENTIAL_KEYS) toSave[key] = current.settings[key];
@@ -352,8 +368,15 @@ export function createSettingsManager({
     readSettings,
     readProcessingOcr,
     readLegalStatus,
-    acknowledgeLegalDocuments: preference => writeLegalSettings(preference, true),
-    saveLegalLanguagePreference: preference => writeLegalSettings(preference, false),
+    acknowledgeLegalDocuments: writeLegalSettings,
+    saveLegalLanguagePreference: preference => writeLegalSettings(preference),
+    shouldShowChangelog(version) {
+      const { raw, seenChangelog } = readDisk();
+      const seen = valid(seenChangelog);
+      return !!raw && (!seen || gt(version, seen));
+    },
+    isUpdateIgnored: version => readDisk().ignoredUpdate === version,
+    saveUpdateNotice: (key, version) => writeMetadata(next => { next[key] = version; }),
     writeSettings,
     writePreferences,
     validateBaiduKeys,

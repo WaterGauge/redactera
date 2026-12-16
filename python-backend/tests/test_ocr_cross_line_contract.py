@@ -37,14 +37,11 @@ def find(processor, values, scope="normal", enabled=False, sx=1, sy=1):
 def test_exact_cross_line_matrix(processor, source, scope, inferred, parts, enabled):
     values = tokens(source, inferred, parts)
     rects, warnings = find(processor, values, scope, enabled)
-    if scope == "strict":
-        assert rects == [] and warnings == []
-        return
     assert rects
     assert any("跨" in entry["message"] and entry["lines"] == list(parts) for entry in warnings)
     if scope != "paragraph":
         assert len(rects) == len(parts)
-        assert all(rect.height < 25 for rect in rects)
+        assert all(rect.height < 30 for rect in rects)
 
 
 @pytest.mark.parametrize("variant", ["block", "column", "gap", "backward", "overlap",
@@ -158,11 +155,121 @@ def test_actual_scan_redaction_preserves_public_pixels_and_original(processor, t
         assert after[0].get_pixmap(dpi=72, alpha=False, clip=public).samples == before[0].get_pixmap(dpi=72, alpha=False, clip=public).samples
         for rect in pieces:
             pixels = after[0].get_pixmap(dpi=72, alpha=False, clip=rect).samples
-            assert (set(pixels) == {0}) == (scope != "strict")
-        if scope not in ("strict", "paragraph"):
-            gap = fitz.Rect(40, pieces[0].y1 + 3, 70, pieces[1].y0 - 3)
+            assert set(pixels) == {0}
+        if scope != "paragraph":
+            gap = fitz.Rect(40, pieces[0].y1 + 4, 70, pieces[1].y0 - 4)
             assert after[0].get_pixmap(dpi=72, alpha=False, clip=gap).samples == before[0].get_pixmap(dpi=72, alpha=False, clip=gap).samples
-        if scope != "strict":
-            assert any(w["page"] == 1 and "跨" in w["message"] for w in result["warnings"])
+        assert any(w["page"] == 1 and "跨" in w["message"] for w in result["warnings"])
     assert original.read_bytes() == source_bytes
     assert Path(result["output_path"]).exists()
+
+
+def test_local_paragraph_expansion_keeps_columns_and_following_block_separate(processor):
+    import numpy as np
+
+    values = [{"text": word, "line_id": str(index), "x": x, "y": y, "w": 120, "h": 20}
+              for index, (word, x, y) in enumerate([
+                  ("first", 20, 10), ("other", 240, 10),
+                  ("SECRET", 20, 40), ("column", 240, 40),
+                  ("last", 20, 70), ("public", 20, 110)])]
+    values[-1]["h"] = 36  # A larger heading after a full line of whitespace.
+    for scope, expected in [("line", (18, 38, 142, 62)), ("paragraph", (18, 8, 142, 92))]:
+        rects, _ = processor._find_ocr_rects_with_warnings(
+            values, "SECRET", 180, 400, 1, normalize_settings({"redaction_scope": scope}),
+            gray=np.full((180, 400), 255, dtype=np.uint8))
+        assert rects == [fitz.Rect(expected)]
+
+
+@pytest.mark.parametrize("x, ink_start", [(20, 15), (55, 53)])
+def test_narrow_horizontal_end_follows_line_direction(processor, x, ink_start):
+    import numpy as np
+
+    gray = np.full((50, 80), 255, dtype=np.uint8)
+    gray[10:40, ink_start:ink_start + 12] = 0
+    gray[10:40, 32:48] = 0
+    tokens = sorted([("1", x, 10, 5, 30), ("A", 32, 10, 16, 30)], key=lambda t: t[1])
+    rects, _ = processor._find_ocr_rects_with_warnings(
+        tokens, "1", 50, 80, 1, normalize_settings({}), gray=gray)
+    rect, = rects
+    assert rect.contains(fitz.Rect(ink_start, 10, ink_start + 12, 40))
+    assert not rect.intersects(fitz.Rect(32, 10, 48, 40))
+
+
+def test_real_local_scan_line_ends_and_paragraph_boundaries(processor, tmp_path):
+    import zipfile
+    from io import BytesIO
+    import numpy as np
+    from PIL import Image
+
+    with fitz.open() as source:
+        page = source.new_page(width=640, height=560)
+        for x, y, text in [
+            (45, 40, "项目资料整理及核对"), (15, 70, "项目负责人负责材料交接"),
+            (15, 100, "按期交付"), (15, 165, "公开信息请保留"), (350, 70, "其他资料公开查阅"),
+            (30, 235, "第一条公开记录"), (30, 265, "第二条保密记录"),
+            (30, 295, "同一单元格内容"), (30, 325, "第三条公开记录"), (360, 265, "右侧公开记录"),
+        ]:
+            page.insert_text((x, y), text, fontname="china-s", fontsize=18)
+        for y in (211, 241, 301, 331):
+            page.draw_line((15, y), (600, y))
+        for x in (15, 320, 600):
+            page.draw_line((x, 211), (x, 331))
+        page.insert_text((30, 410), "1 PUBLIC", fontsize=30)
+        page.insert_text((30, 480), "PUBLIC 1", fontsize=30)
+        page.insert_text((420, 520), "1 PUBLIC", fontsize=30, rotate=90)
+        for i, char in enumerate("文件资料清单"):
+            page.insert_text((550, 365 + 30 * i), char, fontname="china-s", fontsize=26)
+        png = page.get_pixmap(dpi=150).tobytes()
+        src = tmp_path / "columns.pdf"
+        with fitz.open() as doc:
+            doc.new_page(width=640, height=560).insert_image(page.rect, stream=png, keep_proportion=False)
+            doc.save(src)
+
+    def pixels(path):
+        with fitz.open(path) as doc:
+            stored = doc.extract_image(doc[0].get_images()[0][0])["image"]
+            pix = doc[0].get_pixmap(dpi=150, colorspace=fitz.csGRAY)
+            display = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
+        with zipfile.ZipFile(processor.export(str(path), "png_zip", dpi=150)["zip_path"]) as archive:
+            exported = archive.read(archive.namelist()[0])
+        return np.asarray(Image.open(BytesIO(stored)).convert("L")), display, np.asarray(Image.open(BytesIO(exported)).convert("L"))
+
+    before = pixels(src)
+    for word, scope, targets, public in [
+        ("1", "strict", [(25, 380, 52, 415), (141, 450, 165, 485), (390, 498, 430, 525)],
+         [(56, 380, 165, 415), (27, 450, 141, 485), (390, 385, 430, 495)]),
+        ("清单", "strict", [(545, 460, 580, 525)], [(540, 340, 585, 458)]),
+        ("保密", "paragraph", [(22, 244, 164, 300)],
+         [(22, 214, 164, 240), (22, 305, 164, 330), (350, 245, 500, 297), (20, 300, 160, 304)]),
+        ("负责人", "paragraph", [(12, 20, 225, 108)], [(12, 140, 222, 175), (345, 50, 510, 80)]),
+    ]:
+        result = processor.desensitize(str(src), [word], {"redaction_scope": scope, "export_dpi": 150})
+        after = pixels(result["output_path"])
+        for rect in targets + public:
+            x, y, r, b = [round(n * 150 / 72) for n in rect]
+            area = np.s_[y:b, x:r]
+            ink = before[0][area] < 100
+            assert ink.any()
+            if rect in targets:
+                assert (after[0][area][ink] == 255).all(), word
+                assert all((image[area][ink] <= 30).all() for image in after[1:]), word
+            else:
+                assert all(np.array_equal(a[area], b[area]) for a, b in zip(before, after)), (word, rect)
+
+
+@pytest.mark.parametrize("scope", ["strict", "normal", "loose", "line", "paragraph"])
+def test_baidu_substring_covers_and_reports_the_line_only(processor, scope):
+    response = Mock(status_code=200)
+    response.json.return_value = {"words_result": [
+        {"words": "PUBLIC SECRET", "location": {"left": 40, "top": 50, "width": 160, "height": 20}},
+        {"words": "KEEP", "location": {"left": 40, "top": 90, "width": 60, "height": 20}},
+    ]}
+    with fitz.open() as doc, patch.object(processor, "_get_baidu_token", return_value="synthetic"), \
+            patch("pdf_processor.requests.post", return_value=response), patch("pdf_processor.wait_for"):
+        data = processor._get_page_ocr_data_baidu(doc.new_page(), "synthetic", "synthetic", dpi=72)
+    rects, warnings = find(processor, data["tokens"], scope)
+    rect, = rects
+    assert rect.contains(fitz.Rect(40, 50, 200, 70)) and rect.y1 < 90
+    warning, = warnings
+    assert warning["type"] == "coarse_location"
+    assert warning["affectedRegions"] == [{"kind": "line", "text": "PUBLIC SECRET", "id": "line-0"}]

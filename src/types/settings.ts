@@ -23,7 +23,6 @@ export interface AppSettings {
   paddle_token: string;
   baidu_api_key: string;
   baidu_secret_key: string;
-  ocr_language: 'chi_sim+eng' | 'chi_tra+eng' | 'eng';
   // Legacy key: OCR raster DPI and the default for a new PNG export draft.
   // An explicit per-export DPI does not mutate this processing setting.
   export_dpi: 150 | 200 | 300;
@@ -77,7 +76,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   paddle_token: '',
   baidu_api_key: '',
   baidu_secret_key: '',
-  ocr_language: 'chi_sim+eng',
   export_dpi: 150,
   fuzzy_match_enabled: false,
   fuzzy_match_threshold: 0.7,

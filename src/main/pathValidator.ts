@@ -6,7 +6,6 @@ export interface WriteTarget {
 }
 
 export interface PathValidator {
-  allowedPaths: Set<string>;
   resolveUserPath(filePath: string): string | null;
   addAllowedPath(filePath: string): string | null;
   setWriteTarget(target: WriteTarget): void;
@@ -14,7 +13,6 @@ export interface PathValidator {
   claimWriteTarget(filePath: string | null): WriteTarget | null;
   isResolvedPathAllowed(resolvedPath: string | null): boolean;
   isPathInsideDirectory(filePath: string, directory: string): boolean;
-  resolvePdfSafePathFromRequest(requestUrl: string): string | null;
   getDraggedFilesDirectory(tempRoot: string): string;
 }
 
@@ -37,21 +35,6 @@ export function isPathInsideDirectory(filePath: string, directory: string): bool
   return relativePath === '' || (!relativePath.startsWith('..') && !path.isAbsolute(relativePath));
 }
 
-export function resolvePdfSafePathFromRequest(requestUrl: string): string | null {
-  if (!requestUrl.startsWith('pdf-safe://')) {
-    return null;
-  }
-
-  try {
-    // A viewer page fragment is client-side navigation, never part of the
-    // authorized filename. Literal filename hashes remain percent-encoded.
-    const encodedPath = requestUrl.slice('pdf-safe://'.length).split('#', 1)[0];
-    return resolveUserPath(decodeURIComponent(encodedPath));
-  } catch {
-    return null;
-  }
-}
-
 export function createPathValidator(): PathValidator {
   const allowedPaths = new Set<string>();
   let writeTarget: WriteTarget | null = null;
@@ -68,7 +51,6 @@ export function createPathValidator(): PathValidator {
 
 
   return {
-    allowedPaths,
     resolveUserPath,
     addAllowedPath,
     setWriteTarget(target: WriteTarget): void {
@@ -87,7 +69,6 @@ export function createPathValidator(): PathValidator {
       return !!resolvedPath && allowedPaths.has(resolvedPath);
     },
     isPathInsideDirectory,
-    resolvePdfSafePathFromRequest,
     getDraggedFilesDirectory(tempRoot: string): string {
       return path.resolve(tempRoot, 'pdf-desensitization');
     },
