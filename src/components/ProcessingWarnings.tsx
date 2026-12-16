@@ -29,7 +29,7 @@ export function ProcessingWarnings({ warnings, onPreviewPage, disabled }: {
         {knownPage && <button type="button" className="warning-page" disabled={disabled}
           aria-label={warningText.viewPage(page)} onClick={() => onPreviewPage(page)}>{warningText.page(page)}</button>}
         <strong>{title}</strong>
-        {(uncertain || type === 'outline_text') && <p>{warningText.risk}</p>}
+        {type === 'outline_text' && <p>{warningText.risk}</p>}
         {!known && <>
           {keyword && <strong>{keyword}</strong>}
           <p>{warning.message}</p>

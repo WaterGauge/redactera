@@ -39,10 +39,10 @@ export const imageExport = {
 export const warningText = {
   title: '处理提示',
   uncertain: '本页部分文字可能识别有误，请核对打码结果。',
-  recognized: '可能识别有误的文字',
+  recognized: '查看识别结果',
   risk: '未识别的文字可能仍在导出文件中。',
   crossLine: (word: string) => '“' + word + '”跨越多行，请核对打码位置。',
-  coarse: (word: string, block: boolean) => '无法准确定位“' + word + '”，已遮盖' + (block ? '整个文本块' : '整行') + '。请核对目标文字是否遮全、需要保留的文字是否被遮盖。',
+  coarse: (word: string, block: boolean) => '无法准确定位“' + word + '”，已遮盖' + (block ? '整个文本块' : '整行') + '。请检查是否遮盖了需要保留的文字。',
   related: '相关文本',
   count: (n: number) => '处理提示（' + n + '）',
   missing: '未找到的文字可能仍在文件中，请核对原件和输入内容。',

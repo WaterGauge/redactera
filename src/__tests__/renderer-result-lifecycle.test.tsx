@@ -69,9 +69,9 @@ describe('CR-015 warning meaning and preview location through the real App', () 
     await processed();
     const panel = within(screen.getByTestId('processing-warnings'));
     expect(panel.getByText(/未找到的文字可能仍在文件中/)).toBeVisible();
-    expect(panel.getByText(/未识别的文字可能仍在导出文件中/)).toBeVisible();
+    expect(panel.getByText('本页部分文字可能识别有误，请核对打码结果。')).toBeVisible();
     expect(panel.getByText('123456')).not.toBeVisible();
-    fireEvent.click(panel.getByText('可能识别有误的文字'));
+    fireEvent.click(panel.getByText('查看识别结果'));
     expect(panel.getByText('123456')).toBeVisible();
   });
 
