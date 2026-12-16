@@ -61,15 +61,15 @@ describe('CR-015 warning meaning and preview location through the real App', () 
     expect(panel.queryByText('opaque-line-id')).not.toBeInTheDocument();
   });
 
-  it('labels uncertain OCR text separately from a shared missing-keyword warning', async () => {
+  it.each([false, true])('shows OCR risk alongside a same-page match (missing keywords: %s)', async missing => {
     api.processAction.mockResolvedValueOnce({ ...output, warnings: [
       { ...typed('low_confidence'), keyword: '', lines: ['123456'], affectedRegions: [{ kind: 'page' }] },
-      typed('no_match', null), { ...typed('no_match', null), keyword: 'SECOND' },
+      ...(missing ? ['FIRST', 'SECOND'].map(keyword => ({ ...typed('no_match', null), keyword })) : []),
     ] });
     await processed();
     const panel = within(screen.getByTestId('processing-warnings'));
-    expect(panel.getByText(/未找到的文字可能仍在文件中/)).toBeVisible();
-    expect(panel.getByText('本页部分文字可能识别有误，请核对打码结果。')).toBeVisible();
+    expect(panel.queryAllByText(/未找到的文字可能仍在文件中/)).toHaveLength(missing ? 1 : 0);
+    expect(panel.getByText(/敏感内容可能未被遮盖。请对照原件核对本页打码结果/)).toBeVisible();
     expect(panel.getByText('123456')).not.toBeVisible();
     fireEvent.click(panel.getByText('查看识别结果'));
     expect(panel.getByText('123456')).toBeVisible();

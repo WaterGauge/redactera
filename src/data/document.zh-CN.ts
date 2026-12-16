@@ -38,7 +38,7 @@ export const imageExport = {
 
 export const warningText = {
   title: '处理提示',
-  uncertain: '本页部分文字可能识别有误，请核对打码结果。',
+  uncertain: '部分文字可能未被准确识别，敏感内容可能未被遮盖。请对照原件核对本页打码结果。',
   recognized: '查看识别结果',
   risk: '未识别的文字可能仍在导出文件中。',
   crossLine: (word: string) => '“' + word + '”跨越多行，请核对打码位置。',
