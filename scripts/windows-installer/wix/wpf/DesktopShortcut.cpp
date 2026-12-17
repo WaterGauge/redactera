@@ -8,6 +8,7 @@
 #include <propvarutil.h>
 #include <wrl/client.h>
 #include <string>
+#include <array>
 
 using Microsoft::WRL::ComPtr;
 
@@ -28,18 +29,21 @@ namespace
         return matches;
     }
 
-    HRESULT UpdateShortcut(bool remove, const std::wstring& shortcut, const std::wstring& executable,
-        const std::wstring& appId)
+    enum class Action { Inspect, Create, Remove };
+
+    HRESULT UpdateShortcut(Action action, const std::wstring& shortcut, const std::wstring& executable,
+        const std::wstring& appId, const std::wstring& previous)
     {
         const DWORD attributes = GetFileAttributesW(shortcut.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES)
         {
             const DWORD error = GetLastError();
             if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return HRESULT_FROM_WIN32(error);
-            if (remove) return S_OK;
+            if (action != Action::Create) return S_FALSE;
         }
-        else if (!remove || (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
-            return S_OK;
+        else if ((attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+            (action == Action::Create && previous.empty()))
+            return S_FALSE;
 
         ComPtr<IShellLinkW> link;
         HRESULT result = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(link.GetAddressOf()));
@@ -51,16 +55,22 @@ namespace
         result = link.As(&properties);
         if (FAILED(result)) return result;
 
-        if (remove)
+        if (attributes != INVALID_FILE_ATTRIBUTES)
         {
-            if (!OwnedShortcut(link.Get(), file.Get(), properties.Get(), shortcut, executable, appId)) return S_OK;
-            return DeleteFileW(shortcut.c_str()) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+            const auto& owner = previous.empty() ? executable : previous;
+            if (!OwnedShortcut(link.Get(), file.Get(), properties.Get(), shortcut, owner, appId)) return S_FALSE;
+            if (action == Action::Remove)
+                return DeleteFileW(shortcut.c_str()) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+            if (action == Action::Inspect || CompareStringOrdinal(owner.c_str(), -1, executable.c_str(), -1, TRUE) == CSTR_EQUAL)
+                return S_OK;
         }
 
         result = link->SetPath(executable.c_str());
         if (FAILED(result)) return result;
         result = link->SetWorkingDirectory(executable.substr(0, executable.find_last_of(L"\\/")).c_str());
         if (FAILED(result)) return result;
+        // Loaded links already have the verified AppUserModelID. Their property store is read-only.
+        if (attributes != INVALID_FILE_ATTRIBUTES) return file->Save(shortcut.c_str(), TRUE);
         PROPVARIANT identity{};
         result = InitPropVariantFromString(appId.c_str(), &identity);
         if (SUCCEEDED(result)) result = properties->SetValue(PKEY_AppUserModel_ID, identity);
@@ -68,6 +78,11 @@ namespace
         if (SUCCEEDED(result)) result = properties->Commit();
         return SUCCEEDED(result) ? file->Save(shortcut.c_str(), TRUE) : result;
     }
+}
+
+extern "C" __declspec(dllexport) BOOL WINAPI HasDesktopShortcut(PCWSTR shortcut, PCWSTR executable, PCWSTR appId)
+{
+    return UpdateShortcut(Action::Inspect, shortcut, executable, appId, L"") == S_OK;
 }
 
 extern "C" __declspec(dllexport) UINT WINAPI UpdateDesktopShortcut(MSIHANDLE install)
@@ -78,18 +93,23 @@ extern "C" __declspec(dllexport) UINT WINAPI UpdateDesktopShortcut(MSIHANDLE ins
     std::wstring data(++size, L'\0');
     if (MsiGetPropertyW(install, L"CustomActionData", data.data(), &size) != ERROR_SUCCESS) return ERROR_INSTALL_FAILURE;
     data.resize(size);
-    const auto desktopStart = data.find(L'|');
-    const auto executableStart = data.find(L'|', desktopStart + 1);
-    const auto idStart = data.find(L'|', executableStart + 1);
-    if (desktopStart == std::wstring::npos || executableStart == std::wstring::npos || idStart == std::wstring::npos ||
-        executableStart == desktopStart + 1) return ERROR_INSTALL_FAILURE;
+    std::array<std::wstring, 6> fields;
+    size_t start = 0;
+    for (auto& field : fields)
+    {
+        const auto end = data.find(L'|', start);
+        if (end == std::wstring::npos && &field != &fields.back()) return ERROR_INSTALL_FAILURE;
+        field = data.substr(start, end - start);
+        start = end + 1;
+    }
+    const auto& [remove, desktop, executable, appId, previous, requested] = fields;
+    if (desktop.empty()) return ERROR_INSTALL_FAILURE;
 
     const HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(apartment) && apartment != RPC_E_CHANGED_MODE) return ERROR_INSTALL_FAILURE;
-    const bool remove = CompareStringOrdinal(data.c_str(), static_cast<int>(desktopStart), L"ALL", -1, TRUE) == CSTR_EQUAL;
-    const auto shortcut = data.substr(desktopStart + 1, executableStart - desktopStart - 1) + L"Redactera.lnk";
-    const HRESULT result = UpdateShortcut(remove, shortcut,
-        data.substr(executableStart + 1, idStart - executableStart - 1), data.substr(idStart + 1));
+    const auto action = remove == L"ALL" || requested == L"0" ? Action::Remove : Action::Create;
+    const HRESULT result = UpdateShortcut(action, desktop + L"Redactera.lnk", executable, appId,
+        previous.empty() ? L"" : previous + L"\\Redactera.exe");
     if (SUCCEEDED(apartment)) CoUninitialize();
     return SUCCEEDED(result) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
 }

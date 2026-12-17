@@ -13,7 +13,8 @@
     </BootstrapperApplication>
     <Variable Name="LegacySquirrelRegistered" Type="numeric" Value="0" />
     <Variable Name="CustomInstallFolder" Type="string" Value="" />
-    <Variable Name="DesktopShortcut" Type="numeric" Value="0" />
+    <Variable Name="ShortcutAppId" Type="string" Value="$(AppUserModelId)" />
+    <Variable Name="DesktopShortcut" Type="numeric" Value="-1" />
     <util:RegistrySearch Id="FindLegacySquirrelRegistration" Root="HKCU" Bitness="always64"
         Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$(SquirrelName)"
         Value="DisplayVersion" Result="exists" Variable="LegacySquirrelRegistered" />
