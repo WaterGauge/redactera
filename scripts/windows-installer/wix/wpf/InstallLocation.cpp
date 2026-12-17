@@ -208,32 +208,46 @@ extern "C" __declspec(dllexport) UINT WINAPI CheckMachineLocation(MSIHANDLE inst
     return ValidateMsiLocation(install, true);
 }
 
+namespace
+{
+    bool FindUpgradeFolder(BOOL machine, PWSTR directory, PCWSTR expected)
+    {
+        const auto context = machine ? MSIINSTALLCONTEXT_MACHINE : MSIINSTALLCONTEXT_USERUNMANAGED;
+        wchar_t product[39];
+        bool found = false;
+        for (DWORD index = 0; MsiEnumRelatedProductsW(L"{AAC070DA-A1B7-4FF0-B4B6-8E295DDD9E25}", 0, index, product) == ERROR_SUCCESS; ++index)
+        {
+            if (expected && CompareStringOrdinal(expected, -1, product, -1, TRUE) != CSTR_EQUAL) continue;
+            wchar_t location[MAX_PATH];
+            DWORD length = MAX_PATH;
+            if (MsiGetProductInfoExW(product, nullptr, context, INSTALLPROPERTY_INSTALLLOCATION, location, &length) != ERROR_SUCCESS)
+                continue;
+            if (length && location[length - 1] == L'\\') location[length - 1] = L'\0';
+            if (found || ValidateLocation(location, machine, true) != Safe) return false;
+            wcscpy_s(directory, MAX_PATH, location);
+            found = true;
+        }
+        return found;
+    }
+}
+
+extern "C" __declspec(dllexport) BOOL WINAPI ReadUpgradeFolder(BOOL machine, PWSTR directory)
+{
+    return FindUpgradeFolder(machine, directory, nullptr);
+}
+
 extern "C" __declspec(dllexport) UINT WINAPI InheritUpgradeLocation(MSIHANDLE install)
 {
     const auto previous = Property(install, L"WIX_UPGRADE_DETECTED");
-    const auto family = Property(install, L"UpgradeCode");
-    if (previous.size() != 38 || family.size() != 38) return ERROR_INSTALL_FAILURE;
-    wchar_t related[39];
-    bool matches = false;
-    for (DWORD index = 0; MsiEnumRelatedProductsW(family.c_str(), 0, index, related) == ERROR_SUCCESS; ++index)
-    {
-        if (CompareStringOrdinal(previous.c_str(), -1, related, -1, TRUE) == CSTR_EQUAL)
-        {
-            matches = true;
-            break;
-        }
-    }
-    if (!matches) return ERROR_INSTALL_FAILURE;
-
     const auto allUsers = Property(install, L"ALLUSERS");
     const bool machine = allUsers == L"1" || (allUsers == L"2" && Property(install, L"MSIINSTALLPERUSER") != L"1");
     wchar_t directory[MAX_PATH];
-    DWORD length = MAX_PATH;
-    if (MsiGetProductInfoExW(previous.c_str(), nullptr,
-        machine ? MSIINSTALLCONTEXT_MACHINE : MSIINSTALLCONTEXT_USERUNMANAGED,
-        INSTALLPROPERTY_INSTALLLOCATION, directory, &length) != ERROR_SUCCESS)
-        return ERROR_INSTALL_FAILURE;
-    if (length && directory[length - 1] == L'\\') directory[length - 1] = L'\0';
-    if (ValidateLocation(directory, machine, true) != Safe) return ERROR_INSTALL_FAILURE;
+    if (previous.size() != 38 || !FindUpgradeFolder(machine, directory, previous.c_str())) return ERROR_INSTALL_FAILURE;
+    if (MsiSetPropertyW(install, L"PreviousFolder", directory) != ERROR_SUCCESS) return ERROR_INSTALL_FAILURE;
+
+    auto selected = Property(install, L"INSTALLFOLDER");
+    if (!selected.empty() && selected.back() == L'\\') selected.pop_back();
+    if (!selected.empty() && CompareStringOrdinal(selected.c_str(), -1, directory, -1, TRUE) != CSTR_EQUAL)
+        return MsiSetPropertyW(install, L"ChangingFolder", L"1");
     return MsiSetPropertyW(install, L"INSTALLFOLDER", directory);
 }

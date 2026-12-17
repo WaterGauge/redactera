@@ -37,6 +37,7 @@ namespace Redactera.Setup
         private StackPanel locationOptions;
         private TextBox locationPath;
         private CheckBox desktopShortcut;
+        private string previousFolder;
         private Button language;
         private bool chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
         private Action refreshPage;
@@ -337,6 +338,7 @@ namespace Redactera.Setup
 
         private BundleScope SelectedScope()
         {
+            if (relatedScope != BundleScope.Default) return relatedScope;
             return forAllUsers.IsChecked == true ? BundleScope.PerMachine : BundleScope.PerUser;
         }
 
@@ -350,7 +352,7 @@ namespace Redactera.Setup
             using (var picker = new System.Windows.Forms.FolderBrowserDialog
             {
                 Description = L("选择安装目录的上一级文件夹。", "Choose a parent folder for the Redactera installation."),
-                SelectedPath = Path.GetDirectoryName(DefaultLocation(SelectedScope())),
+                SelectedPath = Path.GetDirectoryName(previousFolder ?? DefaultLocation(SelectedScope())),
                 ShowNewFolderButton = false
             })
             {
@@ -408,6 +410,12 @@ namespace Redactera.Setup
             }
         }
 
+        [DllImport("Redactera.InstallLocation.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool ReadUpgradeFolder(bool machine, System.Text.StringBuilder folder);
+
+        [DllImport("Redactera.InstallLocation.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool HasDesktopShortcut(string shortcut, string executable, string appId);
+
         protected override void OnDetectComplete(DetectCompleteEventArgs args)
         {
             Dispatch(delegate
@@ -457,7 +465,23 @@ namespace Redactera.Setup
                 stage = Stage.Ready;
                 if (command.Display == Display.Full)
                 {
-                    desktopShortcut.IsChecked = relatedScope == BundleScope.Default;
+                    desktopShortcut.IsChecked = true;
+                    if (!registered && command.Action == LaunchAction.Install && relatedScope != BundleScope.Default)
+                    {
+                        bool machine = relatedScope == BundleScope.PerMachine;
+                        var folder = new System.Text.StringBuilder(260);
+                        if (!ReadUpgradeFolder(machine, folder))
+                        {
+                            Finish(1638, L("无法确认原安装位置。", "Setup could not identify the existing installation folder."));
+                            return;
+                        }
+                        previousFolder = locationPath.Text = folder.ToString();
+                        var desktop = Environment.GetFolderPath(machine ? Environment.SpecialFolder.CommonDesktopDirectory
+                            : Environment.SpecialFolder.DesktopDirectory);
+                        desktopShortcut.IsChecked = desktop.Length > 0 && HasDesktopShortcut(
+                            Path.Combine(desktop, "Redactera.lnk"), Path.Combine(previousFolder, "Redactera.exe"),
+                            Engine.GetVariableString("ShortcutAppId"));
+                    }
                     ShowActions();
                 }
                 else if (registered && command.Action == LaunchAction.Install) Finish(0, L("页隐已经安装。", "Redactera is already installed."));
@@ -568,21 +592,21 @@ namespace Redactera.Setup
         private void ShowOptions()
         {
             refreshPage = ShowOptions;
-            bool keepLocation = relatedScope != BundleScope.Default;
-            ShowPage("Options", L("安装选项", "Installation options"), keepLocation ? KeepLocationNotice() : "");
-            if (!keepLocation) scopeOptions.Visibility = locationOptions.Visibility = Visibility.Visible;
+            ShowPage("Options", L("安装选项", "Installation options"), "");
+            if (previousFolder == null) scopeOptions.Visibility = Visibility.Visible;
+            locationOptions.Visibility = Visibility.Visible;
             if (MayCreateDesktopShortcut()) desktopShortcut.Visibility = Visibility.Visible;
             AddButton(L("上一步", "Back"), ShowLicense);
             AddButton(L("取消", "Cancel"), RequestCancel);
             AddButton(L("继续", "Continue"), delegate
             {
                 var scope = SelectedScope();
-                if (!keepLocation && !ApproveLocation(locationPath.Text, scope)) return;
+                if (!String.Equals(locationPath.Text, previousFolder, StringComparison.OrdinalIgnoreCase) &&
+                    !ApproveLocation(locationPath.Text, scope)) return;
                 ShowReview();
             }, true);
         }
 
-        private string KeepLocationNotice() { return L("保留现有安装位置。", "Setup will keep the current install folder."); }
         private bool MayCreateDesktopShortcut()
         {
             return !registered && (command.Display == Display.Full || relatedScope == BundleScope.Default);
@@ -591,10 +615,9 @@ namespace Redactera.Setup
         private void ShowReview()
         {
             refreshPage = ShowReview;
-            bool keepLocation = relatedScope != BundleScope.Default;
-            bool allUsers = (keepLocation ? relatedScope : SelectedScope()) == BundleScope.PerMachine;
+            bool allUsers = SelectedScope() == BundleScope.PerMachine;
             var summary = (allUsers ? L("为所有用户安装", "Install for all users") : L("仅为我安装", "Install just for me"))
-                + Environment.NewLine + (keepLocation ? KeepLocationNotice() : locationPath.Text);
+                + Environment.NewLine + locationPath.Text;
             if (MayCreateDesktopShortcut() && desktopShortcut.IsChecked == true)
                 summary += Environment.NewLine + L("创建桌面快捷方式", "Create a desktop shortcut");
             ShowPage("Review", L("确认安装", "Ready to install"), summary);
@@ -620,8 +643,8 @@ namespace Redactera.Setup
                         : command.Scope;
             }
             string location = null;
-            if (command.Display == Display.Full && action == LaunchAction.Install && !registered && relatedScope == BundleScope.Default &&
-                !String.Equals(locationPath.Text, DefaultLocation(scope), StringComparison.OrdinalIgnoreCase))
+            if (command.Display == Display.Full && action == LaunchAction.Install && !registered &&
+                !String.Equals(locationPath.Text, previousFolder ?? DefaultLocation(scope), StringComparison.OrdinalIgnoreCase))
             {
                 location = locationPath.Text;
             }

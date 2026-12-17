@@ -10,7 +10,7 @@
     <Property Id="DESKTOPSHORTCUT" Secure="yes" />
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
     <Binary Id="InstallLocationCheck" SourceFile="!(bindpath.ManagedBA)\Redactera.InstallLocation.dll" />
-    <?define DesktopShortcutData = "[REMOVE]|[DesktopFolder]|[INSTALLFOLDER]Redactera.exe|$(AppUserModelId)" ?>
+    <?define DesktopShortcutData = "[REMOVE]|[DesktopFolder]|[INSTALLFOLDER]Redactera.exe|$(AppUserModelId)|[PreviousFolder]|[DESKTOPSHORTCUT]" ?>
     <SetProperty Id="UserDesktopShortcut" Value="$(DesktopShortcutData)" Before="UserDesktopShortcut" Sequence="execute" />
     <SetProperty Id="MachineDesktopShortcut" Value="$(DesktopShortcutData)" Before="MachineDesktopShortcut" Sequence="execute" />
     <CustomAction Id="UserDesktopShortcut" BinaryRef="InstallLocationCheck" DllEntry="UpdateDesktopShortcut"
@@ -18,9 +18,9 @@
     <CustomAction Id="MachineDesktopShortcut" BinaryRef="InstallLocationCheck" DllEntry="UpdateDesktopShortcut"
                   Execute="commit" Impersonate="no" Return="ignore" HideTarget="yes" />
     <SetProperty Id="CheckUserLocation" Value="[INSTALLFOLDER]" Before="InstallInitialize" Sequence="execute"
-                 Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS &lt;&gt; 1" />
+                 Condition="NOT Installed AND (NOT WIX_UPGRADE_DETECTED OR ChangingFolder) AND ALLUSERS &lt;&gt; 1" />
     <SetProperty Id="CheckMachineLocation" Value="[INSTALLFOLDER]" Before="InstallInitialize" Sequence="execute"
-                 Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS = 1" />
+                 Condition="NOT Installed AND (NOT WIX_UPGRADE_DETECTED OR ChangingFolder) AND ALLUSERS = 1" />
     <CustomAction Id="CheckUserLocation" BinaryRef="InstallLocationCheck" DllEntry="CheckUserLocation"
                   Execute="deferred" Impersonate="yes" Return="check" HideTarget="yes" />
     <CustomAction Id="CheckMachineLocation" BinaryRef="InstallLocationCheck" DllEntry="CheckMachineLocation"
@@ -31,14 +31,14 @@
       <Custom Action="InheritUpgradeLocation" After="FindRelatedProducts"
               Condition="WIX_UPGRADE_DETECTED AND NOT Installed" />
       <Custom Action="CheckUserLocation" Before="CheckMachineLocation"
-              Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS &lt;&gt; 1" />
+              Condition="NOT Installed AND (NOT WIX_UPGRADE_DETECTED OR ChangingFolder) AND ALLUSERS &lt;&gt; 1" />
       <Custom Action="CheckMachineLocation" Before="ProcessComponents"
-              Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND ALLUSERS = 1" />
-      <!-- Creation preserves any existing link. Major-upgrade removal keeps the desktop link. -->
+              Condition="NOT Installed AND (NOT WIX_UPGRADE_DETECTED OR ChangingFolder) AND ALLUSERS = 1" />
+      <!-- Only the new MSI reconciles the desktop link at commit. -->
       <Custom Action="UserDesktopShortcut" Before="InstallFinalize"
-              Condition="ALLUSERS &lt;&gt; 1 AND ((DESKTOPSHORTCUT = 1 AND NOT Installed) OR (REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE))" />
+              Condition="ALLUSERS &lt;&gt; 1 AND (((DESKTOPSHORTCUT = 1 OR (PreviousFolder AND DESKTOPSHORTCUT = 0)) AND NOT Installed) OR (REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE))" />
       <Custom Action="MachineDesktopShortcut" Before="InstallFinalize"
-              Condition="ALLUSERS = 1 AND ((DESKTOPSHORTCUT = 1 AND NOT Installed) OR (REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE))" />
+              Condition="ALLUSERS = 1 AND (((DESKTOPSHORTCUT = 1 OR (PreviousFolder AND DESKTOPSHORTCUT = 0)) AND NOT Installed) OR (REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE))" />
     </InstallExecuteSequence>
     <StandardDirectory Id="DesktopFolder" />
     <StandardDirectory Id="ProgramFiles64Folder">

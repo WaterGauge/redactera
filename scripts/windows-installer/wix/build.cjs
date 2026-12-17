@@ -103,6 +103,7 @@ async function buildInstaller(toolchain, apiPackage) {
     [wix, ...command, '-acceptEula', 'wix7', ...args], { stdio: 'inherit' });
   const buildWix = args => runWix(['build'], [
     '-arch', 'x64', '-d', `AppVersion=${version}`,
+    '-d', `AppUserModelId=com.squirrel.${installIdentity.squirrelName}.${branding.name}`,
     '-d', `MsiProductCode=${productCode}`, '-b', `App=${appDirectory}`, ...args,
   ]);
 
@@ -111,7 +112,7 @@ async function buildInstaller(toolchain, apiPackage) {
     const bootstrapper = ['-b', `ManagedBA=${staging}`];
     const msi = path.join(staging, 'Redactera.msi');
     const bundle = path.join(staging, setup);
-    buildWix(['-d', `MsiVersion=${msiVersion}`, '-d', `AppUserModelId=com.squirrel.${installIdentity.squirrelName}.${branding.name}`,
+    buildWix(['-d', `MsiVersion=${msiVersion}`,
       ...bootstrapper, '-o', msi, path.join(__dirname, 'Package.wxs')]);
     buildWix(['-ext', path.join(toolchain, 'util', 'WixToolset.Util.wixext.dll'),
       '-b', staging, '-d', `SquirrelName=${installIdentity.squirrelName}`,
