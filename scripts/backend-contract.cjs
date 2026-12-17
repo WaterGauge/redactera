@@ -91,6 +91,10 @@ async function verifyPackage(root, output, platform, arch, flavor, expectedBacke
       sha256(fs.readFileSync(path.join(resources, 'dist', manifest.executable))) !== manifest.executableSha256) {
     throw Error('Packaged application and backend identities do not match.');
   }
+  if (process.env.PDF_BACKEND_SHA256 && manifest.executableSha256 !== process.env.PDF_BACKEND_SHA256) {
+    throw Error('Packaged backend differs from the executable frozen for this build.');
+  }
+  console.log(`${flavor} backend SHA-256: ${manifest.executableSha256}`);
   verifyPythonLicenses(path.join(resources, 'dist'), manifest);
   const files = asar.listPackage(archive).map(file => file.split(path.sep).join('/'));
   if (pkg.main !== '.webpack/main/index.cjs') throw Error('Packaged Main entry does not match the locked Forge format.');
