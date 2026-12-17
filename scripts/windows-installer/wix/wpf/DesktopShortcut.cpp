@@ -69,6 +69,8 @@ namespace
         if (FAILED(result)) return result;
         result = link->SetWorkingDirectory(executable.substr(0, executable.find_last_of(L"\\/")).c_str());
         if (FAILED(result)) return result;
+        // Loaded links already have the verified AppUserModelID. Their property store is read-only.
+        if (attributes != INVALID_FILE_ATTRIBUTES) return file->Save(shortcut.c_str(), TRUE);
         PROPVARIANT identity{};
         result = InitPropVariantFromString(appId.c_str(), &identity);
         if (SUCCEEDED(result)) result = properties->SetValue(PKEY_AppUserModel_ID, identity);
