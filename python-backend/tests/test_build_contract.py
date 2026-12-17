@@ -54,3 +54,29 @@ def test_frozen_dependency_identity_rejects_missing_or_old_pillow():
             build_backend.verify_frozen_dependencies({key: value for key, value in check.items() if key != name}, upstream, tools)
         with pytest.raises(RuntimeError, match="does not match"):
             build_backend.verify_frozen_dependencies({**check, name: "0.0.0"}, upstream, tools)
+
+
+@pytest.mark.parametrize("failures,code,delays", [
+    (2, 5, [0.25, 0.5]),
+    (6, 5, [0.25, 0.5, 1, 2, 4]),
+    (1, 32, []),
+])
+def test_promote_dist_retries_only_windows_access_denied(monkeypatch, tmp_path, failures, code, delays):
+    from unittest.mock import Mock
+
+    errors = [PermissionError() for _ in range(failures)]
+    for error in errors:
+        error.winerror = code
+    source = Mock()
+    source.rename.side_effect = [*errors, None]
+    waits = []
+    monkeypatch.setattr(build_backend.sys, "platform", "win32")
+    monkeypatch.setattr(build_backend.time, "sleep", waits.append)
+    if failures == len(delays):
+        build_backend.promote_dist(source, tmp_path)
+    else:
+        with pytest.raises(PermissionError) as raised:
+            build_backend.promote_dist(source, tmp_path)
+        assert raised.value is errors[-1]
+    assert source.rename.call_count == len(delays) + 1
+    assert waits == delays

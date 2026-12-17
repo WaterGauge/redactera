@@ -11,6 +11,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import time
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -102,6 +103,23 @@ def verify_frozen_dependencies(check: dict[str, Any], upstream: dict[str, Any], 
         raise RuntimeError("Frozen PDF engine, HTTP client or image decoder does not match the build environment")
 
 
+def promote_dist(source: Path, destination: Path) -> None:
+    delays = (0.25, 0.5, 1, 2, 4)
+    for attempt in range(len(delays) + 1):
+        try:
+            source.rename(destination)
+        except PermissionError as error:
+            if sys.platform != "win32" or getattr(error, "winerror", None) != 5 or attempt == len(delays):
+                raise
+            delay = delays[attempt]
+            print(f"Backend dist rename: WinError 5, retry {attempt + 1}/{len(delays)} in {delay}s", flush=True)
+            time.sleep(delay)
+        else:
+            if attempt:
+                print(f"Backend dist rename succeeded after {attempt} retries", flush=True)
+            return
+
+
 def build() -> None:
     root = Path(__file__).resolve().parent.parent
     if sys.platform not in ("darwin", "win32"):
@@ -182,7 +200,7 @@ def build() -> None:
     if destination.exists():
         destination.rename(previous)
     try:
-        (run / "dist").rename(destination)
+        promote_dist(run / "dist", destination)
     except BaseException:
         if previous.exists():
             previous.rename(destination)
