@@ -347,8 +347,15 @@ button:active:not(:disabled) { transform: translateY(1px); }
 .settings-dialog .drawer-footer button { min-width: 76px; }
 .settings-dialog .btn-drawer-save:disabled { background: var(--soft); border-color: var(--border); }
 .changelog-history > details { border-top: 1px solid var(--border); padding: 10px 0; margin: 0; }
-.changelog-history h4 { color: var(--text-2); font-size: 12px; margin: 8px 0; }
+.changelog-history > h4 { color: var(--text-2); font-size: 12px; margin: 8px 0; }
 .changelog-history summary { font-weight: 600; }
+:is(.update-reading, .upgrade-log) .markdown-content > p:has(> strong:only-child) {
+  color: var(--text-2); font-size: 12px; margin-top: var(--space-3);
+}
+:is(.update-reading, .upgrade-log) .markdown-content > h4 {
+  color: var(--text-1); font-size: 16px; margin-block: var(--space-3) var(--space-1);
+}
+:is(.update-reading, .upgrade-log) .markdown-content > p + h4 { margin-top: var(--space-2); }
 [data-platform=mac] .drawer {
   inset: 0; margin: auto; width: min(680px, calc(100vw - 32px)); height: min(560px, calc(100dvh - 58px));
   border-radius: 14px; border: 1px solid var(--border); box-shadow: 0 16px 56px #10192440;
