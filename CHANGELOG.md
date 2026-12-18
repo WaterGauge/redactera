@@ -2,6 +2,46 @@
 
 ## [Unreleased]
 
+### 简体中文
+
+在 Windows 上升级页隐时，可以更换安装位置，安装向导也会根据桌面上是否已有快捷方式自动勾选相应选项。
+
+**变更**
+
+#### Windows 安装与更新
+
+- 升级时可以沿用原安装目录，也可以选择其他位置。移动后，保留的桌面快捷方式会指向新位置。
+
+#### 文字识别与打码
+
+- 设置中的“匹配与打码”会说明当前识别方式支持的匹配规则，并且只显示可用的遮盖范围。本地识别提供五档，百度 OCR 遮盖整行，PaddleOCR 服务的“整段”按服务返回的文本块遮盖。
+- 切换识别方式后，如果原来的遮盖范围不再适用，需要重新选择才能保存。
+- 使用本地识别和“整段”遮盖时，如果同一页命中多个关键词，页隐能更快地定位遮盖区域。
+
+**修复**
+
+- 修复 Windows 升级时可能丢失桌面快捷方式的问题。原来没有快捷方式时，升级默认也不会创建。你仍可在安装向导中更改选择。
+
+### English
+
+On Windows, you can choose a new installation folder during an upgrade, and the installer now checks whether you already have a desktop shortcut.
+
+**Changed**
+
+#### Windows installation and updates
+
+- Keep the current installation folder or choose a new one when upgrading. If you move the app, any desktop shortcut you keep points to the new location.
+
+#### Text recognition and redaction
+
+- In Settings, you can see how the selected OCR service matches keywords and which redaction scopes are available. Local OCR offers five scopes. Baidu OCR redacts entire lines. With PaddleOCR, paragraph redaction covers the text block returned by the service.
+- If you switch OCR services and the previous scope is unavailable, select a new scope before saving.
+- Local OCR locates paragraph redactions faster when multiple keywords match on the same page.
+
+**Fixed**
+
+- Fixed an issue that could remove the desktop shortcut during a Windows upgrade. If you had no shortcut, the installer won’t create one unless you select that option.
+
 ## [2.3.0] - 2026-12-17
 
 ### 简体中文
