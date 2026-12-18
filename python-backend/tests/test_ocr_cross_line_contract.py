@@ -120,13 +120,13 @@ def test_separate_pages_cannot_form_one_keyword(processor, tmp_path, mode):
             assert before[i].get_pixmap().samples == after[i].get_pixmap().samples
 
 
-def make_scan(file):
+def make_scan(file, words=("SEC", "RET")):
     with fitz.open() as text:
         p = text.new_page(width=500, height=300)
-        p.insert_text((40, 80), "SEC", fontsize=14)
-        p.insert_text((40, 112), "RET", fontsize=14)
+        p.insert_text((40, 80), words[0], fontsize=14)
+        p.insert_text((40, 112), words[1], fontsize=14)
         p.insert_text((220, 96), "PUBLIC", fontsize=14)
-        pieces = [p.search_for(word)[0] for word in ["SEC", "RET"]]
+        pieces = [p.search_for(word)[0] for word in words]
         public = p.search_for("PUBLIC")[0]
         png = p.get_pixmap(dpi=72, alpha=False).tobytes("png")
         with fitz.open() as doc:
@@ -273,3 +273,43 @@ def test_baidu_substring_covers_and_reports_the_line_only(processor, scope):
     warning, = warnings
     assert warning["type"] == "coarse_location"
     assert warning["affectedRegions"] == [{"kind": "line", "text": "PUBLIC SECRET", "id": "line-0"}]
+
+
+@pytest.mark.parametrize("mode,scope", [("baidu", "line"), ("paddle", "paragraph")])
+@pytest.mark.parametrize("keyword", ["SEC", "SECRET", "SECREX", "RETROW"])
+def test_provider_geometry_in_final_pdf(processor, tmp_path, mode, scope, keyword):
+    """Use the actual cloud response adapters, with synthetic replies and no network."""
+    import json
+
+    source = tmp_path / "provider.pdf"
+    pieces, public = make_scan(source, ("SEC RET", "ROW"))
+    settings = {"ocr_mode": mode, "redaction_scope": scope, "export_dpi": 150,
+                "fuzzy_match_enabled": keyword == "SECREX", "fuzzy_match_threshold": 0.8,
+                "baidu_api_key": "fixture", "baidu_secret_key": "fixture",
+                "paddle_api_url": "https://8.8.8.8", "paddle_token": "fixture"}
+    # The second line is intentionally outside the first line's box.
+    if mode == "baidu":
+        reply = Mock(status_code=200)
+        reply.json.return_value = {"words_result": [
+            {"words": "SEC RET", "location": {"left": 80, "top": 130, "width": 140, "height": 50}},
+            {"words": "ROW", "location": {"left": 80, "top": 200, "width": 140, "height": 50}},
+        ]}
+        with patch.object(processor, "_get_baidu_token", return_value="fixture"), \
+                patch("pdf_processor.requests.post", return_value=reply), patch("pdf_processor.wait_for"):
+            result = processor.desensitize(str(source), [keyword], settings)
+    else:
+        submit, poll, reply = Mock(status_code=200), Mock(), Mock()
+        submit.json.return_value = {"data": {"jobId": "fixture"}}
+        poll.json.return_value = {"data": {"state": "done", "resultUrl": {"jsonUrl": "https://8.8.8.8/job"}}}
+        reply.text = json.dumps({"result": {"layoutParsingResults": [{"prunedResult": {
+            "width": 500, "height": 300, "parsing_res_list": [
+                {"block_content": "SEC RET\nROW", "block_bbox": [38, 62, 110, 117]}]}}]}})
+        with patch("pdf_processor.paddle_request", side_effect=[submit, poll, reply]), patch("pdf_processor.wait_for"):
+            result = processor.desensitize(str(source), [keyword], settings)
+    with fitz.open(source) as before, fitz.open(result["output_path"]) as after:
+        for region, covered in [(pieces[0], True), (pieces[1], mode == "paddle" or keyword == "RETROW"), (public, False)]:
+            pixels = after[0].get_pixmap(clip=region).samples
+            if covered:
+                assert set(pixels) == {0}
+            else:
+                assert pixels == before[0].get_pixmap(clip=region).samples

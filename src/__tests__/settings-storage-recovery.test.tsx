@@ -53,7 +53,7 @@ function harness(initial?: unknown, available = true) {
 }
 
 function diskCredentials() {
-  return { ...DEFAULT_SETTINGS, ocr_mode: 'paddle', export_dpi: 300,
+  return { ...DEFAULT_SETTINGS, ocr_mode: 'paddle', redaction_scope: 'paragraph', export_dpi: 300,
     paddle_token: Buffer.from(`enc:${SECRET}`).toString('base64'), _encrypted: true };
 }
 
@@ -94,7 +94,7 @@ it('keeps the dialog and logger unchanged after unavailable encryption, then ret
   await act(async () => { fireEvent.change(token, { target: { value: SECRET } });
   });
   await h.click('匹配与打码');
-  fireEvent.change(screen.getByRole('slider'), { target: { value: '4' } });
+  await h.click('整段');
   await h.click('文字识别');
   await h.click('保存');
   expect(screen.getByRole('alert')).toHaveTextContent('系统安全存储不可用');
@@ -119,11 +119,10 @@ it('saves ordinary settings with locked credentials and retains the stored ciphe
   await h.click('编辑已保存的凭据');
   expect(screen.getByText(/已保存的凭证未载入/)).toBeInTheDocument();
   await h.click('匹配与打码');
-  await h.click('宽松');
-  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '宽松');
+  fireEvent.click(screen.getByLabelText('匹配相似文字'));
   await h.click('保存');
   expect(h.api.saveSettings).toHaveBeenCalledWith(expect.anything(), false);
-  expect(JSON.parse(h.stored())).toMatchObject({ paddle_token: before, _encrypted: true, redaction_scope: 'loose' });
+  expect(JSON.parse(h.stored())).toMatchObject({ paddle_token: before, _encrypted: true, redaction_scope: 'paragraph', fuzzy_match_enabled: !DEFAULT_SETTINGS.fuzzy_match_enabled });
 });
 
 it('loads saved credentials only on an explicit edit and supports retry after unlocking', async () => {
@@ -154,7 +153,7 @@ it('keeps a decryption failure recoverable without resetting preferences or the 
 });
 
 it('explicitly migrates a legacy plaintext record on successful user save', async () => {
-  const h = harness({ ...DEFAULT_SETTINGS, paddle_token: SECRET, export_dpi: 300 }); const before = h.stored();
+  const h = harness({ ...DEFAULT_SETTINGS, redaction_scope: 'paragraph', paddle_token: SECRET, export_dpi: 300 }); const before = h.stored();
   await h.mount();
   fireEvent.change(screen.getByLabelText('识别方式'), { target: { value: 'paddle' } });
   fireEvent.change(screen.getByLabelText('服务地址（HTTPS）'), { target: { value: 'https://ocr.example.test' } });
@@ -174,9 +173,9 @@ it('binds document processing to the native approval for the saved recipient', a
   fs.writeFileSync(output, 'synthetic result');
   h.pathValidator.addAllowedPath(input);
   h.send.mockResolvedValue({ review: { version: 1, pageCount: 1, regions: [] }, output_path: output });
-  const processDocument = async (address: string) => {
+  const processDocument = async (address: string, redaction_scope = 'paragraph') => {
     await h.call('pdf:process', { operationId: 'ui-1', action: 'desensitize', payload: { file_path: input, keywords: ['target'],
-      settings: { ocr_mode: 'paddle', paddle_api_url: address, paddle_token: 'renderer-token', cloud_ocr_authorized: true } } });
+      settings: { ocr_mode: 'paddle', redaction_scope, paddle_api_url: address, paddle_token: 'renderer-token', cloud_ocr_authorized: true } } });
     return h.send.mock.lastCall?.[1].settings;
   };
 
@@ -190,6 +189,7 @@ it('binds document processing to the native approval for the saved recipient', a
   expect(h.stored()).toBe(original);
   expect(h.onClose).not.toHaveBeenCalled();
   await h.click('授权云识别…');
+  await expect(processDocument(first, 'normal')).rejects.toThrow('Unsupported OCR redaction scope');
   expect(await processDocument(first)).toMatchObject({ ocr_mode: 'paddle', paddle_api_url: first, paddle_token: SECRET });
   expect(await processDocument(second)).not.toHaveProperty('paddle_token');
   expect(h.showMessageBox).toHaveBeenCalledTimes(2);
