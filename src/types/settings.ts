@@ -49,6 +49,11 @@ export function effectiveOcrMode(settings: AppSettings): OcrMode {
   return settings.cloud_ocr_authorized ? settings.ocr_mode : 'local';
 }
 
+// Baidu supplies line boxes. Paddle supplies blocks, with estimated line positions.
+export function supportsScope(mode: OcrMode, scope: unknown): boolean {
+  return mode === 'local' || scope === (mode === 'baidu' ? 'line' : 'paragraph');
+}
+
 export interface DesensitizationWarning {
   // Optional for responses from older backends; unknown types remain readable.
   type?: string;

@@ -104,6 +104,21 @@ describe('SettingsModal', () => {
     expect(screen.queryByText('云端识别发生在打码前。数据如何使用、保存和删除，由服务方决定。')).not.toBeInTheDocument();
   });
 
+  it.each([['baidu', '整行', 'line'], ['paddle', '整段', 'paragraph']])(
+    'requires an explicit scope for %s when the previous scope is unavailable', async (mode, label, scope) => {
+      await act(async () => { render(<SettingsModal onClose={vi.fn()} />); });
+      fireEvent.change(screen.getByLabelText('识别方式'), { target: { value: mode } });
+      expect(screen.getByText('保存')).toBeDisabled();
+      fireEvent.click(screen.getByText('请重新选择遮盖范围'));
+      const choice = screen.getByRole('button', { name: label });
+      expect(choice).toHaveAttribute('aria-pressed', 'false');
+      expect(document.querySelectorAll('.scope-label-btn')).toHaveLength(1);
+      fireEvent.click(choice);
+      await act(async () => { fireEvent.click(screen.getByText('保存')); });
+      expect(mockElectronAPI.saveSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ ocr_mode: mode, redaction_scope: scope }), false, true);
+    });
+
   it('应该渲染更新与版本区域和完整更新日志', async () => {
     const mockOnClose = vi.fn();
     render(<SettingsModal onClose={mockOnClose} />);

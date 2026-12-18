@@ -5,6 +5,7 @@ const scopeLabels = { strict: '严格', normal: '常规', loose: '宽松', line:
 export const workbench = {
   ocr: { local: '本地识别', baidu: '百度 OCR', paddle: 'PaddleOCR 服务' },
   count: (count: number) => count + ' 项',
+  chooseScope: '请重新选择遮盖范围',
   rules: (fuzzy: boolean, scope: RedactionScope) =>
     (fuzzy ? '精确及近似匹配' : '精确匹配') + ' · ' + scopeLabels[scope],
   processed: (fields: number, notes: number) => '已处理 ' + [fields && fields + ' 个表单项', notes && notes + ' 条批注'].filter(Boolean).join('、') + '。',
