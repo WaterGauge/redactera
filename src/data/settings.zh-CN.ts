@@ -11,8 +11,13 @@ export const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
 
 export const matchingHelp: Record<OcrMode, string> = {
   local: '支持行内精确和近似匹配。精确匹配可跨词，也可连接位置相邻、对齐的行。',
-  baidu: '支持行内精确和近似匹配。精确匹配可跨词，也可连接位置相邻、对齐的行。百度只返回行框，命中部分文字也会遮盖整行。',
-  paddle: '支持行内精确和近似匹配。精确匹配可跨词，也可在同一文本块内跨相邻行。服务只返回文本块的位置，命中后会遮盖整个块。',
+  baidu: '支持行内精确和近似匹配。精确匹配可跨词，也可连接位置相邻、对齐的行。',
+  paddle: '支持行内精确和近似匹配。精确匹配可跨词，也可在同一文本块内跨相邻行。',
+};
+
+export const cloudScopeHelp = {
+  baidu: '百度 OCR 只提供行框。即使只匹配到部分文字，也会遮盖整行。',
+  paddle: 'PaddleOCR 服务按文本块定位。“整段”会遮盖匹配文字所在的整个文本块。',
 };
 
 export const REDACTION_SCOPE_OPTIONS: { value: RedactionScope; label: string; desc: string }[] = [

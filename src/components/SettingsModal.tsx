@@ -1,4 +1,4 @@
-import { labels, pages, matchingHelp, OCR_OPTIONS, REDACTION_SCOPE_OPTIONS } from '../data/settings.zh-CN';
+import { labels, pages, matchingHelp, cloudScopeHelp, OCR_OPTIONS, REDACTION_SCOPE_OPTIONS } from '../data/settings.zh-CN';
 import { Icon } from './Icon';
 import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
@@ -318,9 +318,10 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
                   ))}
                 </div>
                 {!selectedScope && <p role="status">{workbench.chooseScope}</p>}
-                {selectedScope && <p className="form-help-text">
-                  <strong>{selectedScope.label}：</strong>{selectedScope.desc}
-                </p>}
+                {settings.ocr_mode !== 'local' ? <p className="form-help-text">{cloudScopeHelp[settings.ocr_mode]}</p>
+                  : selectedScope && <p className="form-help-text">
+                    <strong>{selectedScope.label}：</strong>{selectedScope.desc}
+                  </p>}
               </div>
             </>}
             {page === 'appearance' && <>

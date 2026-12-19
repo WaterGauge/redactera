@@ -4,13 +4,13 @@
 
 ### 简体中文
 
-在 Windows 上升级页隐时，可以更换安装位置，安装向导也会根据桌面上是否已有快捷方式自动勾选相应选项。
+原件和打码结果现在支持连续阅读和无级缩放。Windows 升级时可以更换安装位置。
 
 **变更**
 
 #### Windows 安装与更新
 
-- 升级时可以沿用原安装目录，也可以选择其他位置。移动后，保留的桌面快捷方式会指向新位置。
+- 升级时，安装向导会根据已有桌面快捷方式的状态默认勾选或取消勾选。你可以更改选择，保留的快捷方式会指向新位置。
 
 #### PDF 预览
 
@@ -25,17 +25,17 @@
 
 **修复**
 
-- 修复 Windows 升级时可能丢失桌面快捷方式的问题。原来没有快捷方式时，升级默认也不会创建。你仍可在安装向导中更改选择。
+- 修复 Windows 升级时可能丢失桌面快捷方式的问题。
 
 ### English
 
-On Windows, you can choose a new installation folder during an upgrade, and the installer now checks whether you already have a desktop shortcut.
+Scroll continuously and zoom smoothly in both original and redacted PDFs. On Windows, you can choose a new installation folder during an upgrade.
 
 **Changed**
 
 #### Windows installation and updates
 
-- Keep the current installation folder or choose a new one when upgrading. If you move the app, any desktop shortcut you keep points to the new location.
+- The installer preselects the desktop shortcut option if you already have one. You can change the selection. Any shortcut you keep points to the new location.
 
 #### PDF preview
 
@@ -50,7 +50,7 @@ On Windows, you can choose a new installation folder during an upgrade, and the 
 
 **Fixed**
 
-- Fixed an issue that could remove the desktop shortcut during a Windows upgrade. If you had no shortcut, the installer won’t create one unless you select that option.
+- Fixed an issue that could remove the desktop shortcut during a Windows upgrade.
 
 ## [2.3.0] - 2026-12-17
 
