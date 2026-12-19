@@ -14,8 +14,9 @@
 
 #### PDF 预览
 
-- 原件和打码结果都可以连续滚动阅读。预览默认适合宽度，页码随滚动更新，仍可输入页码或使用按钮跳转。
-- 在预览区按住 Ctrl 或 Mac 上的 Command 滚动，可围绕指针位置无级缩放。
+- 原件和打码结果都可以连续滚动阅读。预览默认适合宽度，页码随滚动更新，也可以输入页码或使用按钮跳转。
+- 在预览区按住 Ctrl 滚动鼠标滚轮，可围绕指针位置无级缩放。Mac 上也可以用触控板捏合，或按住 Command 滚动鼠标滚轮。
+- 在原件和打码结果之间切换时，预览会尽量保留阅读位置和缩放比例。点击打码记录可直接查看对应位置。
 
 #### 文字识别与打码
 
@@ -39,8 +40,9 @@ Scroll continuously and zoom smoothly in both original and redacted PDFs. On Win
 
 #### PDF preview
 
-- Scroll continuously through the original or redacted PDF. Pages fit the preview width by default. The page number follows scrolling, and you can still jump to a page or use the navigation buttons.
-- Hold Ctrl or, on Mac, Command while scrolling in the preview to zoom smoothly around the pointer.
+- Scroll continuously through the original or redacted PDF. Pages fit the preview width by default. The page number updates as you scroll. You can also enter a page number or use the navigation buttons.
+- Hold Ctrl and scroll the mouse wheel to zoom smoothly around the pointer. On Mac, you can also pinch on the trackpad or hold Command and scroll.
+- When you switch between the original and redacted PDFs, the preview keeps your reading position and zoom level where possible. Click a redaction entry to jump to its location.
 
 #### Text recognition and redaction
 
