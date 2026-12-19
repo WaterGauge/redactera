@@ -189,6 +189,15 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
     return () => observer.disconnect();
   }, [viewer]);
 
+  const goToPage = (reader: PDFViewer, n: number) => {
+    reader.currentPageNumber = n;
+    if (mode.current === 'page') {
+      reader.currentScaleValue = 'page-fit';
+      setScale(reader.currentScale * CSS_UNITS);
+      reader.scrollPageIntoView({ pageNumber: n });
+    }
+  };
+
   useEffect(() => {
     if (!viewer || !pdf) return;
     const saved = initial.current;
@@ -203,7 +212,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
     const locate = () => {
       if (request !== navigation.current) return;
       setPageNotice('');
-      viewer.currentPageNumber = n;
+      goToPage(viewer, n);
       const polygon = selected.current?.page === n ? selected.current.polygon : null;
       const container = viewer.container;
       if (polygon) {
@@ -211,8 +220,10 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
         const y = polygon.reduce((sum, p) => sum + p[1], 0) / polygon.length;
         const box = viewer.getPageView(n - 1).div.getBoundingClientRect();
         const area = container.getBoundingClientRect();
-        container.scrollBy(box.left + x * box.width - area.left - area.width / 2,
-          box.top + y * box.height - area.top - area.height / 2);
+        // Keep the target page in view: PDF.js otherwise may select a shorter
+        // neighbour when the region is close to the top or bottom edge.
+        const top = Math.max(0, Math.min(y * box.height - area.height / 2, box.height - area.height));
+        container.scrollBy(box.left + x * box.width - area.left - area.width / 2, box.top - area.top + top);
       } else if (!location && saved) {
         // Page heights can round differently before the new canvas is painted.
         container.scrollLeft = saved.left;
@@ -250,7 +261,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
     // Manual navigation supersedes a location still waiting for pagesPromise.
     navigation.current++;
     setPageNotice('');
-    viewer.currentPageNumber = next;
+    goToPage(viewer, next);
     viewer.update();
   };
   const applyZoom = React.useCallback((value: string, x?: number, y?: number) => {
