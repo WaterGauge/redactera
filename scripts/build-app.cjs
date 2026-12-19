@@ -11,10 +11,10 @@ if (inspect && installer) throw Error('The E2E flavor is only a test package; it
 if (installer && process.platform === 'win32' && process.arch !== 'x64') throw Error('The Windows Setup requires native x64 tools.');
 
 const root = path.resolve(__dirname, '..');
-function forge(testBuild, makeDmg, backendSha) {
+function forge(testBuild, makeDmg) {
   const cli = path.join(root, 'node_modules/@electron-forge/cli/dist/electron-forge.js');
   cp.execFileSync(process.execPath, [cli, makeDmg ? 'make' : 'package'], { cwd: root, stdio: 'inherit',
-    env: { ...process.env, PDF_E2E_BUILD: String(testBuild), PDF_BACKEND_SHA256: backendSha,
+    env: { ...process.env, PDF_E2E_BUILD: String(testBuild),
       ELECTRON_ENABLE_NODE_CLI_INSPECT_ARGUMENTS: String(testBuild), PDF_FINAL_DMG: String(makeDmg) } });
 }
 
@@ -22,11 +22,13 @@ async function main() {
   buildBackend();
   const manifest = path.join(root, 'python-backend/dist/backend-manifest.json');
   const { executableSha256 } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  // Both Forge and the final DMG verifier must check this same frozen executable.
+  process.env.PDF_BACKEND_SHA256 = executableSha256;
   if (candidate) {
-    forge(true, false, executableSha256);
+    forge(true, false);
     cp.execFileSync(process.execPath, [path.join(__dirname, 'run-packaged-e2e.cjs')], { cwd: root, stdio: 'inherit' });
   }
-  forge(inspect, installer && process.platform === 'darwin', executableSha256);
+  forge(inspect, installer && process.platform === 'darwin');
   if (!installer) return;
   if (process.platform === 'win32') {
     const { buildRelease } = require('./windows-installer/wix/build.cjs');
