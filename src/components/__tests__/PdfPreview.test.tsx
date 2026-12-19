@@ -17,7 +17,7 @@ vi.mock('pdfjs-dist/legacy/web/pdf_viewer.mjs', () => {
   class PDFViewer {
     currentPageNumber = 1;
     currentScale = 1;
-    pagesPromise = Promise.resolve();
+    pagesPromise = pagesReady;
     pagesCount = 0;
     views = new Map<number, { div: HTMLElement; canvas: HTMLCanvasElement; renderingState: number; pdfPage: typeof source }>();
     eventBus: EventBus;
@@ -71,11 +71,13 @@ const paint = () => ({
   } })),
 });
 let resize: () => void;
+let pagesReady: Promise<void>;
 let viewportHeight: number;
 let source: ReturnType<typeof paint>;
 let pdf: { numPages: number; getPage: (n: number) => Promise<typeof source> };
 let destroy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
+  pagesReady = Promise.resolve();
   source = paint(); pdf = { numPages: 2, getPage: vi.fn().mockResolvedValue(source) };
   destroy = vi.fn().mockResolvedValue(undefined);
   library.getDocument.mockReset().mockReturnValue({ promise: Promise.resolve(pdf), destroy });
@@ -140,6 +142,22 @@ it('keeps the page offset and zoom when switching to the corresponding result', 
   expect(result.scrollLeft).toBe(63);
   expect(result.scrollTop).toBe(318);
   expect(screen.getByLabelText('预览缩放')).toHaveValue('2');
+});
+
+it('keeps a manual jump made during page initialization until a new location is requested', async () => {
+  const pending = deferred<void>();
+  pagesReady = pending.promise;
+  pdf.numPages = 250;
+  const preview = (sequence: number) =>
+    <PdfPreview filePath="/result.pdf" location={{ page: 80, sequence }} disabled={false} />;
+  const view = render(preview(1));
+  await loaded();
+  const input = screen.getByLabelText('预览页码');
+  fireEvent.change(input, { target: { value: '3' } });
+  await act(async () => pending.resolve());
+  expect(input).toHaveValue(3);
+  view.rerender(preview(2));
+  await waitFor(() => expect(input).toHaveValue(80));
 });
 
 it('navigates to real warning pages without inventing a page when the backend location is outside the document', async () => {

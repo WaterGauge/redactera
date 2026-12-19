@@ -48,6 +48,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
   const marker = useRef<SVGSVGElement>(null);
   const mode = useRef(zoom);
   const initial = useRef(position.current);
+  const navigation = useRef(0);
   const selected = useRef(region);
   selected.current = region;
 
@@ -198,9 +199,9 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
       if (location) setPageNotice(preview.outOfRange);
       return;
     }
-    let stopped = false;
+    const request = navigation.current;
     const locate = () => {
-      if (stopped) return;
+      if (request !== navigation.current) return;
       setPageNotice('');
       viewer.currentPageNumber = n;
       const polygon = selected.current?.page === n ? selected.current.polygon : null;
@@ -222,7 +223,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
     // Mixed-size documents begin with placeholders sized from the first page.
     if (n === 1) locate();
     else void viewer.pagesPromise.then(locate, () => undefined);
-    return () => { stopped = true; };
+    return () => { navigation.current++; };
   }, [viewer, pdf, location?.page, location?.sequence]);
 
   const ready = painted && !!source && !!viewer && !error;
@@ -246,6 +247,8 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
 
   const changePage = (next: number) => {
     if (!viewer || disabled || !Number.isSafeInteger(next) || next < 1 || next > viewer.pagesCount) return;
+    // Manual navigation supersedes a location still waiting for pagesPromise.
+    navigation.current++;
     setPageNotice('');
     viewer.currentPageNumber = next;
     viewer.update();
