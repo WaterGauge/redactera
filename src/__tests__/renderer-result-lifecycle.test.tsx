@@ -122,6 +122,18 @@ describe('CR-015 warning meaning and preview location through the real App', () 
     expect(api.copyFile).toHaveBeenCalledWith(output.output_path, '/exports/result.pdf');
   });
 
+  it('does not replay a previous warning jump when returning from the original', async () => {
+    api.processAction.mockResolvedValueOnce({ ...output, warnings: [typed('cross_line')] });
+    await processed();
+    const jump = screen.getByRole('button', { name: '查看第 2 页' });
+    fireEvent.click(jump);
+    fireEvent.click(screen.getByRole('button', { name: '原件' }));
+    fireEvent.click(screen.getByRole('button', { name: '打码结果' }));
+    expect(screen.getByTitle('PDF 预览')).not.toHaveAttribute('data-page');
+    fireEvent.click(jump);
+    expect(screen.getByTitle('PDF 预览')).toHaveAttribute('data-page', '2');
+  });
+
   it('drops page location and warnings with the result when input changes', async () => {
     api.processAction.mockResolvedValueOnce({ ...output, warnings: [typed('cross_line')] });
     await processed();

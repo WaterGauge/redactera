@@ -405,7 +405,7 @@ export function useDocumentSession(initialStatus: string) {
   const selectPreview = (original: boolean) => {
     const current = sessionRef.current;
     if (current.result && current.result.input === current.input && !current.operation?.writing) {
-      commit({ ...current, showingOriginal: original });
+      commit({ ...current, showingOriginal: original, location: original ? null : current.location });
     }
   };
   const pageRendered = (result: ProcessedResult, _page: number, pageCount: number) => {

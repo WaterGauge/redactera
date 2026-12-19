@@ -127,6 +127,21 @@ it('has bounded, labelled page and zoom controls and disables them during final 
   expect(screen.getByLabelText('预览缩放')).toBeDisabled(); expect(screen.getByLabelText('预览页码')).toBeDisabled();
 });
 
+it('keeps the page offset and zoom when switching to the corresponding result', async () => {
+  const view = mount(); await loaded();
+  const area = screen.getByLabelText('PDF 页面滚动区');
+  area.scrollLeft = 63;
+  area.scrollTop = 318;
+  fireEvent.change(screen.getByLabelText('预览缩放'), { target: { value: '2' } });
+  view.rerender(<PdfPreview filePath="/fixture/result.pdf" location={null} disabled={false} />);
+  await loaded();
+  const result = screen.getByLabelText('PDF 页面滚动区');
+  expect(result).not.toBe(area);
+  expect(result.scrollLeft).toBe(63);
+  expect(result.scrollTop).toBe(318);
+  expect(screen.getByLabelText('预览缩放')).toHaveValue('2');
+});
+
 it('navigates to real warning pages without inventing a page when the backend location is outside the document', async () => {
   const view = mount(); await loaded();
   view.rerender(<PdfPreview filePath="/fixture/中文 #?.pdf" location={{ page: 2, sequence: 1 }} disabled={false} />);

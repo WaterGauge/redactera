@@ -17,7 +17,7 @@ const MAX_PAGE_TEXT_UNITS = 1024 * 1024; // optional auxiliary text, not a PDF p
 
 // Preserve the existing 100% preset (one CSS pixel per PDF point).
 const CSS_UNITS = 96 / 72;
-type Position = { page: number; x: number; y: number; zoom: string };
+type Position = { page: number; left: number; top: number; zoom: string; scale: number };
 type Props = {
   filePath: string;
   location: { page: number; sequence: number } | null;
@@ -122,12 +122,9 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
       const complete = view.renderingState === RenderingStates.FINISHED && !failed.has(n);
       setPainted(complete);
       setSource(previous => complete ? view.pdfPage : previous === view.pdfPage ? previous : null);
-      const box = view.div.getBoundingClientRect();
-      const area = container.getBoundingClientRect();
-      if (box.width && box.height) position.current = {
-        page: n, zoom: mode.current,
-        x: (area.left + area.width / 2 - box.left) / box.width,
-        y: (area.top + area.height / 2 - box.top) / box.height,
+      position.current = {
+        page: n, zoom: mode.current, scale: reader.currentScale,
+        left: container.scrollLeft, top: container.scrollTop - view.div.offsetTop,
       };
     };
     events.on('pagerendered', ({ source: view, pageNumber, error: failure, isDetailView }: {
@@ -171,11 +168,22 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
         viewer.update();
       }
     };
-    if (Number(mode.current)) {
-      viewer.currentScale = Number(mode.current) / CSS_UNITS;
-      setScale(Number(mode.current));
+    // In mixed-size PDFs, the page used to fit the width may not be page one.
+    const saved = initial.current;
+    const restoredScale = mode.current === 'fit' ? saved?.scale : Number(mode.current) / CSS_UNITS;
+    if (restoredScale) {
+      viewer.currentScale = restoredScale;
+      setScale(viewer.currentScale * CSS_UNITS);
+      viewer.update();
     } else resize();
-    const observer = new ResizeObserver(resize);
+    // Showing auxiliary text changes only the height. Refitting a different-width
+    // page here would move the position just restored after a file switch.
+    let width = container.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (mode.current === 'fit' && width === container.clientWidth) return;
+      width = container.clientWidth;
+      resize();
+    });
     observer.observe(container);
     return () => observer.disconnect();
   }, [viewer]);
@@ -196,15 +204,18 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
       setPageNotice('');
       viewer.currentPageNumber = n;
       const polygon = selected.current?.page === n ? selected.current.polygon : null;
-      const point = polygon ? {
-        x: polygon.reduce((sum, p) => sum + p[0], 0) / polygon.length,
-        y: polygon.reduce((sum, p) => sum + p[1], 0) / polygon.length,
-      } : !location && saved;
-      if (point) {
+      const container = viewer.container;
+      if (polygon) {
+        const x = polygon.reduce((sum, p) => sum + p[0], 0) / polygon.length;
+        const y = polygon.reduce((sum, p) => sum + p[1], 0) / polygon.length;
         const box = viewer.getPageView(n - 1).div.getBoundingClientRect();
-        const area = viewer.container.getBoundingClientRect();
-        viewer.container.scrollBy(box.left + point.x * box.width - area.left - area.width / 2,
-          box.top + point.y * box.height - area.top - area.height / 2);
+        const area = container.getBoundingClientRect();
+        container.scrollBy(box.left + x * box.width - area.left - area.width / 2,
+          box.top + y * box.height - area.top - area.height / 2);
+      } else if (!location && saved) {
+        // Page heights can round differently before the new canvas is painted.
+        container.scrollLeft = saved.left;
+        container.scrollTop = viewer.getPageView(n - 1).div.offsetTop + saved.top;
       }
       viewer.update();
     };
