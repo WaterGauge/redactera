@@ -12,6 +12,11 @@
 
 - 升级时可以沿用原安装目录，也可以选择其他位置。移动后，保留的桌面快捷方式会指向新位置。
 
+#### PDF 预览
+
+- 原件和打码结果都可以连续滚动阅读。预览默认适合宽度，页码随滚动更新，仍可输入页码或使用按钮跳转。
+- 在预览区按住 Ctrl 或 Mac 上的 Command 滚动，可围绕指针位置无级缩放。
+
 #### 文字识别与打码
 
 - 设置中的“匹配与打码”会说明当前识别方式支持的匹配规则，并且只显示可用的遮盖范围。本地识别提供五档，百度 OCR 遮盖整行，PaddleOCR 服务的“整段”按服务返回的文本块遮盖。
@@ -31,6 +36,11 @@ On Windows, you can choose a new installation folder during an upgrade, and the 
 #### Windows installation and updates
 
 - Keep the current installation folder or choose a new one when upgrading. If you move the app, any desktop shortcut you keep points to the new location.
+
+#### PDF preview
+
+- Scroll continuously through the original or redacted PDF. Pages fit the preview width by default. The page number follows scrolling, and you can still jump to a page or use the navigation buttons.
+- Hold Ctrl or, on Mac, Command while scrolling in the preview to zoom smoothly around the pointer.
 
 #### Text recognition and redaction
 

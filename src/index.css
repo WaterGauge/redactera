@@ -140,10 +140,20 @@ textarea { resize: vertical; }
   .drawer { width: 100%; }
   .drawer-header, .drawer-body, .drawer-footer { padding: var(--space-3); }
 }
-.pdf-viewport canvas { display: block; margin: 0 auto; background: white; box-shadow: 0 1px 4px #20252D29; }
-.pdf-viewport canvas[hidden] { display: none; }
-.pdf-page-frame { position: relative; flex: none; margin: auto; }
-.pdf-page-frame canvas { margin: 0; }
+.pdf-scroll-frame { grid-area: 3 / 1 / auto / -1; position: relative; min-height: 0; min-width: 0; }
+.pdf-viewport { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable both-edges; }
+.pdf-pages { padding: 12px 0; }
+.pdf-pages .page {
+  --user-unit: 1;
+  --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  position: relative; margin: 0 auto 12px; background: white; box-shadow: 0 1px 4px #20252D29;
+}
+/* Keep static annotation appearances in the bitmap, without interactive PDF controls. */
+.pdf-pages .annotationLayer { display: none; }
+.pdf-pages .canvasWrapper { width: 100%; height: 100%; overflow: hidden; }
+.pdf-pages canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .pdf-region-marker { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; fill: none; }
 .marker-halo { stroke: white; stroke-width: 6px; }
 .marker-outline { stroke: var(--accent); stroke-width: 3px; stroke-dasharray: 8 4; }
@@ -308,7 +318,6 @@ button:active:not(:disabled) { transform: translateY(1px); }
 /* Loading must not resize the viewport used to calculate fit-to-page scale. */
 .pdf-loading { grid-area: 3 / 1 / auto / -1; place-self: center; color: var(--text-2); font-size: 12px; pointer-events: none; }
 .pdf-page-text, .pdf-viewer > p { grid-row: 5; max-height: 24vh; overflow: auto; }
-.pdf-viewport { grid-area: 3 / 1 / auto / -1; overflow: auto; scrollbar-gutter: stable both-edges; padding: 16px; display: flex; }
 .bottom { min-height: 30px; padding: 3px 18px; font-size: 11px; color: var(--text-2); background: var(--chrome); border-top: 1px solid var(--border); }
 .status-bar { display: flex; align-items: center; gap: 8px; flex: 1; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
 .status-bar::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -372,7 +381,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 @media (forced-colors: active) {
   button, .export-menu > summary { border: 1px solid ButtonText; }
   button[aria-pressed=true], .settings-nav button[aria-current] { outline: 2px solid Highlight; }
-  .pdf-page-frame { forced-color-adjust: none; }
+  .pdf-pages .page { forced-color-adjust: none; }
 }
 
 .app:has(> .startup-notice) { grid-template-rows: auto auto minmax(0, 1fr) auto; }

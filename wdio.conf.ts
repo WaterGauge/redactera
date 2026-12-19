@@ -90,13 +90,14 @@ export const config: WebdriverIO.Config = {
     if (process.env.PDF_E2E_SUITE === 'readiness') {
       assert.equal(settings.ui_language, 'zh-Hans');
       await (await browser.$('.settings-btn')).click();
-      await (await browser.$('summary=使用条款与隐私')).click();
-      const preference = await browser.$('select[aria-describedby$="-scope"]');
+      await (await browser.$('button=通用与外观')).click();
+      let preference = await browser.$('.settings-dialog .legal-language select');
       await preference.waitForEnabled();
       assert.equal(await preference.getValue(), 'zh-Hans');
       await preference.selectByAttribute('value', 'en');
       const recorded = () => JSON.parse(fs.readFileSync(path.join(run, 'profile', 'settings.json'), 'utf8'));
       await browser.waitUntil(() => recorded().ui_language === 'en');
+      await (await browser.$('button=关于与法律')).click();
       await (await browser.$('button=隐私说明')).click();
       const reader = await browser.$('dialog[aria-labelledby="legal-title"]');
       await reader.waitForDisplayed();
@@ -106,6 +107,8 @@ export const config: WebdriverIO.Config = {
       await browser.saveScreenshot(path.join(run, 'legal-privacy-en.png'));
       await (await reader.$('select')).selectByAttribute('value', 'zh-Hans');
       await (await browser.$('[aria-label="关闭法律文件"]')).click();
+      await (await browser.$('button=通用与外观')).click();
+      preference = await browser.$('.settings-dialog .legal-language select');
       assert.equal(await preference.getValue(), 'en');
       await preference.selectByAttribute('value', 'system');
       await browser.waitUntil(() => recorded().ui_language === undefined);

@@ -3,6 +3,60 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const library = vi.hoisted(() => ({ getDocument: vi.fn(), PDFWorker: { create: vi.fn(() => ({ promise: Promise.resolve(), destroy: vi.fn() })) } }));
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => library);
+vi.mock('pdfjs-dist/legacy/web/pdf_viewer.mjs', () => {
+  class EventBus {
+    listeners = new Map<string, Set<(event: unknown) => void>>();
+    on(name: string, fn: (event: unknown) => void) {
+      if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+      this.listeners.get(name)?.add(fn);
+    }
+    off(name: string, fn: (event: unknown) => void) { this.listeners.get(name)?.delete(fn); }
+    emit(name: string, event?: unknown) { this.listeners.get(name)?.forEach(fn => fn(event)); }
+  }
+  // Keep rendering under test control. Layout and native scrolling run in Electron.
+  class PDFViewer {
+    currentPageNumber = 1;
+    currentScale = 1;
+    pagesPromise = Promise.resolve();
+    pagesCount = 0;
+    views = new Map<number, { div: HTMLElement; canvas: HTMLCanvasElement; renderingState: number; pdfPage: typeof source }>();
+    eventBus: EventBus;
+    container: HTMLElement;
+    constructor(options: { eventBus: EventBus; container: HTMLElement }) {
+      this.eventBus = options.eventBus;
+      this.container = options.container;
+    }
+    set currentScaleValue(value: string) {
+      this.currentScale = value === 'page-width' ? .7 : viewportHeight / 1000;
+    }
+    setDocument(doc: typeof pdf | null) {
+      if (!doc) { this.views.clear(); return; }
+      this.pagesCount = doc.numPages;
+      this.eventBus.emit('pagesinit');
+    }
+    getPageView(index: number) { return this.views.get(index + 1); }
+    scrollPageIntoView() { this.update(); }
+    update() {
+      const n = this.currentPageNumber;
+      if (this.views.has(n)) { this.eventBus.emit('updateviewarea'); return; }
+      const div = document.createElement('div'), canvas = document.createElement('canvas');
+      div.className = 'page'; div.append(canvas); this.container.firstElementChild?.append(div);
+      const view = { div, canvas, renderingState: 0, pdfPage: source };
+      this.views.set(n, view);
+      void pdf.getPage(n).then(async page => {
+        view.pdfPage = page;
+        try {
+          await page.render().promise;
+          view.renderingState = 3;
+          this.eventBus.emit('pagerendered', { source: view, pageNumber: n });
+        } catch (error) {
+          this.eventBus.emit('pagerendered', { source: view, pageNumber: n, error });
+        }
+      });
+    }
+  }
+  return { EventBus, PDFViewer, RenderingStates: { FINISHED: 3 } };
+});
 import { PdfPreview } from '../PdfPreview';
 
 function deferred<T>() {
@@ -11,7 +65,6 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const paint = () => ({
-  getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
   render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
   streamTextContent: vi.fn(() => new ReadableStream({ start(controller) {
     controller.enqueue({ items: [{ str: 'CURRENT FILE TEXT', hasEOL: true }] }); controller.close();
@@ -20,7 +73,7 @@ const paint = () => ({
 let resize: () => void;
 let viewportHeight: number;
 let source: ReturnType<typeof paint>;
-let pdf: { numPages: number; getPage: ReturnType<typeof vi.fn> };
+let pdf: { numPages: number; getPage: (n: number) => Promise<typeof source> };
 let destroy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   source = paint(); pdf = { numPages: 2, getPage: vi.fn().mockResolvedValue(source) };
@@ -35,7 +88,8 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
   viewportHeight = 432;
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => viewportHeight);
-  HTMLElement.prototype.scrollTo = vi.fn();
+  HTMLElement.prototype.scrollBy = vi.fn();
+  document.elementFromPoint = vi.fn().mockReturnValue(null);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const mount = () => render(<PdfPreview filePath="/fixture/中文 #?.pdf" location={null} disabled={false} />);
@@ -68,7 +122,7 @@ it('has bounded, labelled page and zoom controls and disables them during final 
   fireEvent.change(screen.getByLabelText('预览页码'), { target: { value: '999' } });
   expect(pdf.getPage).not.toHaveBeenCalledWith(999);
   fireEvent.change(screen.getByLabelText('预览缩放'), { target: { value: '2' } });
-  await waitFor(() => expect(source.render).toHaveBeenCalledWith(expect.objectContaining({ viewport: { width: 1200, height: 1600 } })));
+  expect(screen.getByLabelText('预览缩放')).toHaveValue('2');
   view.rerender(<PdfPreview filePath="/fixture/中文 #?.pdf" location={null} disabled />);
   expect(screen.getByLabelText('预览缩放')).toBeDisabled(); expect(screen.getByLabelText('预览页码')).toBeDisabled();
 });
@@ -99,13 +153,13 @@ it('destroys old loads and cannot show late original text after switching to a r
   expect(stale.getPage).not.toHaveBeenCalled(); expect(document.body).not.toHaveTextContent('OLD ORIGINAL SECRET');
 });
 
-it('cancels stale page rendering and never retains its auxiliary text in the current page', async () => {
-  const first = deferred<void>(); const cancel = vi.fn();
-  source.render.mockReturnValueOnce({ promise: first.promise, cancel });
+it('ignores late painting of a page that is no longer current', async () => {
+  const first = deferred<void>();
+  source.render.mockReturnValueOnce({ promise: first.promise, cancel: vi.fn() });
   mount(); await waitFor(() => expect(source.render).toHaveBeenCalled());
   fireEvent.click(screen.getByRole('button', { name: '下一页' })); await loaded();
-  expect(cancel).toHaveBeenCalled();
   await act(async () => first.resolve());
+  expect(source.streamTextContent).toHaveBeenCalledOnce();
   expect(screen.getByLabelText('预览页码')).toHaveValue(2);
 });
 
@@ -151,7 +205,7 @@ it('bounds auxiliary text and still reports the successfully painted page', asyn
   const rendered = vi.fn(), failed = vi.fn();
   render(<PdfPreview filePath="/result.pdf" location={null} disabled={false} onPageRendered={rendered} onPreviewError={failed} />);
   await screen.findByText(/本页文字过多/);
-  expect(cancel).toHaveBeenCalledOnce(); expect(rendered).toHaveBeenCalledWith(1, 2, undefined);
+  expect(cancel).toHaveBeenCalledWith(expect.any(Error)); expect(rendered).toHaveBeenCalledWith(1, 2, undefined);
   expect(failed).not.toHaveBeenCalled(); expect(document.body).not.toHaveTextContent('PRIVATE PARTIAL');
 });
 
@@ -161,21 +215,24 @@ it('paints without waiting for text and keeps one stream across zoom changes unt
   mount(); await waitFor(() => expect(source.streamTextContent).toHaveBeenCalled());
   const canvas = screen.getByRole('img', { name: 'PDF 第 1 页' });
   expect(canvas).toBeVisible();
-  expect(canvas.style.width).toBe('300px');
+  fireEvent.click(screen.getByRole('button', { name: '适合整页' }));
   act(() => { viewportHeight = 632; resize(); });
-  await waitFor(() => expect(screen.getByRole('img').style.width).toBe('450px'));
+  expect(screen.getByLabelText('预览缩放')).toHaveDisplayValue('84.3%');
   fireEvent.click(screen.getByRole('button', { name: '适合宽度' }));
-  await waitFor(() => expect(screen.getByRole('img').style.width).toBe('568px'));
+  expect(screen.getByLabelText('预览缩放')).toHaveDisplayValue('93.3%');
   expect(source.streamTextContent).toHaveBeenCalledOnce();
   expect(cancel).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-  await loaded(); expect(cancel).toHaveBeenCalledOnce();
+  await loaded(); expect(cancel).toHaveBeenCalledWith(expect.any(Error));
 });
 
-it('rejects nonfinite preview geometry before canvas rendering', async () => {
-  source.getViewport = () => ({ width: Infinity, height: 800 });
-  mount(); await screen.findByText(/无法预览 PDF/);
-  expect(source.render).not.toHaveBeenCalled();
+it('does not report a failed canvas as a viewed result', async () => {
+  const rendered = vi.fn();
+  source.render.mockImplementationOnce(() => { throw Error('private render detail'); });
+  render(<PdfPreview filePath="/result.pdf" location={null} disabled={false} onPageRendered={rendered} />);
+  await screen.findByText(/无法预览 PDF/);
+  expect(rendered).not.toHaveBeenCalled();
+  expect(document.body).not.toHaveTextContent('private render detail');
 });
 
 it('keeps the page visible when auxiliary reading fails', async () => {
@@ -185,4 +242,22 @@ it('keeps the page visible when auxiliary reading fails', async () => {
   mount(); await screen.findByText(/无法读取本页文字/);
   expect(screen.getByRole('img')).toBeVisible();
   expect(document.body).not.toHaveTextContent('PRIVATE TEXT ERROR');
+});
+
+it('leaves native scrolling alone and combines fine wheel deltas without snapping to presets', async () => {
+  mount(); await loaded();
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  const area = screen.getByLabelText('PDF 页面滚动区');
+  expect(fireEvent.wheel(area, { deltaY: 50 })).toBe(true);
+  const zoom = screen.getByLabelText<HTMLSelectElement>('预览缩放');
+  const start = Number(zoom.selectedOptions[0].textContent?.replace('%', '')) / 100;
+  for (let i = 0; i < 10; i++) {
+    expect(fireEvent.wheel(area, { ctrlKey: true, deltaY: -7 })).toBe(false);
+  }
+  await waitFor(() => expect(Number(zoom.value)).toBeCloseTo(start * Math.exp(.14), 2));
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  expect(fireEvent.wheel(area, { metaKey: true, deltaY: 70 })).toBe(false);
+  await waitFor(() => expect(Number(zoom.value)).toBeCloseTo(start, 2));
+  fireEvent.wheel(area, { ctrlKey: true, deltaY: -100 * Math.log(1.25) });
+  await waitFor(() => expect(Number(zoom.value)).toBeCloseTo(start * 1.25, 2));
 });

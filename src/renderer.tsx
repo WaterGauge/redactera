@@ -201,7 +201,7 @@ function App({ initialStatus = '', upgrade }: { initialStatus?: string; upgrade?
             </div>}
             {session.previewError && !showingOriginal && <p className="preview-notice">{copy.previewFailed}</p>}
           </div>
-          {visiblePath ? <PdfPreview key={`${visiblePath}:${session.input.fileVersion}`} filePath={visiblePath} location={activeLocation}
+          {visiblePath ? <PdfPreview key={`${filePath}:${session.input.fileVersion}`} filePath={visiblePath} location={activeLocation}
             disabled={inputsLocked} region={showingOriginal ? null : selectedRegion}
             onPageRendered={!showingOriginal && currentResult ? (page, count) => pageRendered(currentResult, page, count) : undefined}
             onPreviewError={!showingOriginal && currentResult ? () => previewFailed(currentResult) : undefined} />
