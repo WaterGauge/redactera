@@ -38,7 +38,8 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
   const [viewer, setViewer] = useState<PDFViewer | null>(null);
   const [page, setPage] = useState(1);
   const [painted, setPainted] = useState(false);
-  const [source, setSource] = useState<PDFPageProxy | null>(null);
+  const [lastPainted, setLastPainted] = useState<PDFPageProxy | null>(null);
+  const source = lastPainted?.pageNumber === page ? lastPainted : null;
   const [zoom, setZoom] = useState(position.current?.zoom ?? 'fit');
   const [scale, setScale] = useState(1);
   const [attempt, setAttempt] = useState(0);
@@ -47,6 +48,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
   const viewport = useRef<HTMLDivElement>(null);
   const marker = useRef<SVGSVGElement>(null);
   const mode = useRef(zoom);
+  const fittedPage = useRef(1);
   const initial = useRef(position.current);
   const navigation = useRef(0);
   const selected = useRef(region);
@@ -59,7 +61,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
     let port: Worker | undefined;
     let workerUrl: string | undefined;
     let startupTimer: ReturnType<typeof setTimeout> | undefined;
-    setPdf(null); setError(''); setViewer(null); setSource(null);
+    setPdf(null); setError(''); setViewer(null); setLastPainted(null);
     void (async () => {
       // Main asynchronously reads through the existing exact-file gate. Only
       // this trusted main document can use the bridge; no cross-origin read
@@ -122,7 +124,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
       if (failed.has(n)) setError(preview.error);
       const complete = view.renderingState === RenderingStates.FINISHED && !failed.has(n);
       setPainted(complete);
-      setSource(previous => complete ? view.pdfPage : previous === view.pdfPage ? previous : null);
+      if (complete) setLastPainted(view.pdfPage);
       position.current = {
         page: n, zoom: mode.current, scale: reader.currentScale,
         left: container.scrollLeft, top: container.scrollTop - view.div.offsetTop,
@@ -159,12 +161,19 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
     };
   }, [pdf, position]);
 
+  const fitPage = (reader: PDFViewer) => {
+    // PDF.js may select a shorter neighbour while applying the new scale.
+    fittedPage.current = reader.currentPageNumber;
+    reader.currentScaleValue = 'page-fit';
+  };
+
   React.useLayoutEffect(() => {
     if (!viewer) return;
     const container = viewer.container;
     const resize = () => {
       if (mode.current === 'fit' || mode.current === 'page') {
-        viewer.currentScaleValue = mode.current === 'fit' ? 'page-width' : 'page-fit';
+        if (mode.current === 'page') fitPage(viewer);
+        else viewer.currentScaleValue = 'page-width';
         setScale(viewer.currentScale * CSS_UNITS);
         viewer.update();
       }
@@ -177,11 +186,12 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
       setScale(viewer.currentScale * CSS_UNITS);
       viewer.update();
     } else resize();
-    // Showing auxiliary text changes only the height. Refitting a different-width
-    // page here would move the position just restored after a file switch.
+    // Auxiliary text changes the height as we scroll. Fitting the new page here
+    // can switch back to its neighbour and repeatedly toggle the text panel.
     let width = container.clientWidth;
     const observer = new ResizeObserver(() => {
-      if (mode.current === 'fit' && width === container.clientWidth) return;
+      if (width === container.clientWidth &&
+          (mode.current === 'fit' || fittedPage.current !== viewer.currentPageNumber)) return;
       width = container.clientWidth;
       resize();
     });
@@ -192,7 +202,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
   const goToPage = (reader: PDFViewer, n: number) => {
     reader.currentPageNumber = n;
     if (mode.current === 'page') {
-      reader.currentScaleValue = 'page-fit';
+      fitPage(reader);
       setScale(reader.currentScale * CSS_UNITS);
       reader.scrollPageIntoView({ pageNumber: n });
     }
@@ -276,9 +286,10 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
     const py = y ?? Math.max(area.top, old.top);
     mode.current = value;
     if (Number(value)) viewer.currentScale = Number(value) / CSS_UNITS;
-    else viewer.currentScaleValue = value === 'fit' ? 'page-width' : 'page-fit';
+    else if (value === 'fit') viewer.currentScaleValue = 'page-width';
+    else fitPage(viewer);
     const box = frame.getBoundingClientRect();
-    if (value === 'page') viewer.scrollPageIntoView({ pageNumber: viewer.currentPageNumber });
+    if (value === 'page') viewer.scrollPageIntoView({ pageNumber: fittedPage.current });
     else container.scrollBy(Number(value) ? box.left + (px - old.left) * box.width / old.width - px : -container.scrollLeft,
       box.top + (py - old.top) * box.height / old.height - py);
     setZoom(value);

@@ -44,7 +44,7 @@ vi.mock('pdfjs-dist/legacy/web/pdf_viewer.mjs', () => {
       const view = { div, canvas, renderingState: 0, pdfPage: source };
       this.views.set(n, view);
       void pdf.getPage(n).then(async page => {
-        view.pdfPage = page;
+        view.pdfPage = { ...page, pageNumber: n };
         try {
           await page.render().promise;
           view.renderingState = 3;
@@ -58,6 +58,7 @@ vi.mock('pdfjs-dist/legacy/web/pdf_viewer.mjs', () => {
   return { EventBus, PDFViewer, RenderingStates: { FINISHED: 3 } };
 });
 import { PdfPreview } from '../PdfPreview';
+import { PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -65,6 +66,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const paint = () => ({
+  pageNumber: 1,
   render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
   streamTextContent: vi.fn(() => new ReadableStream({ start(controller) {
     controller.enqueue({ items: [{ str: 'CURRENT FILE TEXT', hasEOL: true }] }); controller.close();
@@ -257,6 +259,18 @@ it('paints without waiting for text and keeps one stream across zoom changes unt
   expect(cancel).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '下一页' }));
   await loaded(); expect(cancel).toHaveBeenCalledWith(expect.any(Error));
+});
+
+it('fits the requested page even if scaling selects a neighbour, without refitting on scroll', async () => {
+  mount(); await loaded();
+  const scroll = vi.spyOn(PDFViewer.prototype, 'scrollPageIntoView');
+  const scale = vi.spyOn(PDFViewer.prototype, 'currentScaleValue', 'set')
+    .mockImplementation(function (this: PDFViewer) { this.currentPageNumber = 2; });
+  fireEvent.click(screen.getByRole('button', { name: '适合整页' }));
+  expect(scroll).toHaveBeenCalledWith({ pageNumber: 1 });
+  // The neighbouring page changes the height of the auxiliary text panel.
+  act(() => { viewportHeight = 632; resize(); });
+  expect(scale).toHaveBeenCalledOnce();
 });
 
 it('does not report a failed canvas as a viewed result', async () => {
