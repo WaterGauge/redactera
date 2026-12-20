@@ -141,7 +141,7 @@ textarea { resize: vertical; }
   .drawer-header, .drawer-body, .drawer-footer { padding: var(--space-3); }
 }
 .pdf-scroll-frame { grid-area: 3 / 1 / auto / -1; position: relative; min-height: 0; min-width: 0; }
-.pdf-viewport { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable both-edges; }
+.pdf-viewport { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
 .pdf-pages { padding: 12px 0; }
 .pdf-pages .page {
   --user-unit: 1;
