@@ -17,6 +17,36 @@ const MAX_PAGE_TEXT_UNITS = 1024 * 1024; // optional auxiliary text, not a PDF p
 
 // Preserve the existing 100% preset (one CSS pixel per PDF point).
 const CSS_UNITS = 96 / 72;
+// PDF.js updateScale rounds each gesture to 0.01. Keep the exact scale and
+// use its delayed page redraw so cancelling intermediate renders cannot
+// remove the last painted canvas while the gesture is still in progress.
+class PreviewViewer extends PDFViewer {
+  private gestureScale?: number;
+  private redraw?: number;
+
+  zoomDuringGesture(scale: number) {
+    this.gestureScale = scale;
+    this.currentScale = scale;
+    this.gestureScale = undefined;
+  }
+
+  override refresh(noUpdate = false, options?: { scale?: number; drawingDelay?: number }) {
+    window.clearTimeout(this.redraw);
+    if (this.gestureScale !== undefined && options?.scale === this.gestureScale) {
+      const drawingDelay = 150;
+      super.refresh(noUpdate, { ...options, drawingDelay });
+      this.redraw = window.setTimeout(() => this.refresh(), drawingDelay);
+    } else {
+      super.refresh(noUpdate, options);
+    }
+  }
+
+  override setDocument(doc: PDFDocumentProxy | null) {
+    window.clearTimeout(this.redraw);
+    super.setDocument(doc);
+  }
+}
+
 type Position = { page: number; left: number; top: number; zoom: string; scale: number };
 type Props = {
   filePath: string;
@@ -35,7 +65,7 @@ export function PdfPreview(props: Props) {
 function DocumentPreview({ filePath, location, disabled, region, onPageRendered, onPreviewError, position }:
   Props & { position: React.MutableRefObject<Position | null> }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
-  const [viewer, setViewer] = useState<PDFViewer | null>(null);
+  const [viewer, setViewer] = useState<PreviewViewer | null>(null);
   const [page, setPage] = useState(1);
   const [painted, setPainted] = useState(false);
   const [lastPainted, setLastPainted] = useState<PDFPageProxy | null>(null);
@@ -113,7 +143,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
       textLayerMode: 0, annotationMode: 1, annotationEditorMode: -1,
       maxCanvasPixels: 4_194_304, maxCanvasDim: 8192, enableDetailCanvas: true, capCanvasAreaFactor: -1,
     };
-    const reader = new PDFViewer(options);
+    const reader = new PreviewViewer(options);
     const failed = new Set<number>();
     const sync = () => {
       if (controller.signal.aborted) return;
@@ -285,7 +315,8 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
     // Toolbar zoom keeps the first visible line; gestures keep the pointer.
     const py = y ?? Math.max(area.top, old.top);
     mode.current = value;
-    if (Number(value)) viewer.currentScale = Number(value) / CSS_UNITS;
+    if (x !== undefined) viewer.zoomDuringGesture(Number(value) / CSS_UNITS);
+    else if (Number(value)) viewer.currentScale = Number(value) / CSS_UNITS;
     else if (value === 'fit') viewer.currentScaleValue = 'page-width';
     else fitPage(viewer);
     const box = frame.getBoundingClientRect();
@@ -339,7 +370,7 @@ function DocumentPreview({ filePath, location, disabled, region, onPageRendered,
       <button type="button" aria-label={preview.fitPage} aria-pressed={zoom === 'page'} disabled={disabled || !viewer} onClick={() => applyZoom('page')}><Icon name="fit"/>{preview.page}</button>
       <button type="button" aria-label={preview.fitWidth} aria-pressed={zoom === 'fit'} disabled={disabled || !viewer} onClick={() => applyZoom('fit')}>{preview.width}</button>
     </div>
-    <div className={error || pageNotice ? 'pdf-feedback' : ready ? 'sr-only' : 'pdf-loading'}>
+    <div className={error || pageNotice ? 'pdf-feedback' : source ? 'sr-only' : 'pdf-loading'}>
       <div className="pdf-status" role="status" aria-live="polite">{error || pageNotice || (!ready ? preview.loading : preview.pageStatus(page, pdf?.numPages, !!visibleRegion))}</div>
       {error && <button type="button" className="btn-secondary" disabled={disabled} onClick={() => setAttempt(value => value + 1)}>{preview.retry}</button>}
     </div>
