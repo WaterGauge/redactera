@@ -13,10 +13,9 @@ import time
 
 
 def source_contract(root: Path):
-    directory_path = root / "python-backend"
-    files = {"python-backend/" + item.name: hashlib.sha256(item.read_bytes()).hexdigest()
-             for item in sorted(directory_path.iterdir())
-             if not item.name.startswith(".") and item.suffix in (".py", ".spec", ".txt")}
+    inventory = Path(__file__).resolve().parents[2] / "python-backend" / "source_inventory.py"
+    names = json.loads(subprocess.check_output([sys.executable, inventory, "--inventory", root], timeout=30))
+    files = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names}
     files["scripts/release-upstream.json"] = hashlib.sha256((root / "scripts/release-upstream.json").read_bytes()).hexdigest()
     return {"protocol": 1, "appVersion": json.loads((root / "package.json").read_text())["version"],
             "sourceSha256": hashlib.sha256(json.dumps(files, separators=(",", ":")).encode()).hexdigest()}

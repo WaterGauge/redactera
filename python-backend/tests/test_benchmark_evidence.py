@@ -6,10 +6,17 @@ from unittest.mock import Mock
 
 import pytest
 
+import build_info
+
 spec = importlib.util.spec_from_file_location('protocol_observer', Path(__file__).resolve().parents[2] / 'e2e/support/frozen_protocol.py')
 assert spec and spec.loader
 protocol = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(protocol)
+
+
+def test_source_benchmark_expects_backend_ready_contract():
+    root = Path(__file__).resolve().parents[2]
+    assert protocol.source_contract(root) == build_info.source_contract()
 
 
 @pytest.mark.parametrize('status, output', [(1, '12'), (0, ''), (0, '12 invalid'), (0, '0')])
