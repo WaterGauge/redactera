@@ -43,6 +43,19 @@ describe('Complete PDF Desensitization Workflow', () => {
       expect(await $('select[aria-label="预览缩放"]').getValue()).toBe('2');
       expect(await browser.execute(() => document.querySelector('.pdf-viewport')!.scrollTop)).toBe(offset);
     }
+    // The first page is shorter. Its canvas can change height when PDF.js redraws at the new scale.
+    await $('button[aria-label="适合整页"]').click();
+    await browser.waitUntil(() => browser.execute(async () => {
+      const viewport = document.querySelector<HTMLElement>('.pdf-viewport')!;
+      for (let frame = 0; frame < 3; frame++) {
+        await new Promise(requestAnimationFrame);
+        const page = viewport.querySelector('canvas[aria-label="PDF 第 2 页"]')?.getBoundingClientRect();
+        const top = viewport.getBoundingClientRect().top;
+        if (!page || !page.height || page.top < top - 1 || page.bottom > top + viewport.clientHeight + 1) return false;
+      }
+      return true;
+    }), { timeoutMsg: 'Whole-page zoom clipped page two after the mixed-size PDF was redrawn' });
+    await waitForPage(false);
     await $(locate).click();
     await $('.pdf-region-marker').waitForExist();
     expect(await $('input[aria-label="预览页码"]').getValue()).toBe('1');
