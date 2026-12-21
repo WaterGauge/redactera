@@ -13,6 +13,8 @@
 3. 在「原件」和「打码结果」之间切换，分别核对原件已有的遮盖和本次打码的内容。
 4. 点击「导出 PDF」保存副本。需要图片时，在旁边的菜单中选择「导出为图片…」，将各页 PNG 打包成 ZIP。
 
+在 2.3.1 中，原件和打码结果都可以连续滚动阅读。点击「整页」查看当前页全貌，点击「宽度」让页面适应预览区宽度。将指针移到要细看的位置，按住 Ctrl 滚动鼠标滚轮即可无级缩放。Mac 上还可以用触控板双指捏合，或按住 Command 滚动鼠标滚轮。
+
 ![页隐工作台显示合成文档的打码结果](docs/public/images/redactera.png)
 
 ## 处理范围
@@ -42,6 +44,8 @@ Redactera removes sensitive content from PDFs by keyword. It handles text, scann
 2. Select **预览打码** to preview redactions. Select a keyword to review its matches one by one or jump to an occurrence by number.
 3. Switch between the original and the result to compare existing redactions with the new ones.
 4. Select **导出 PDF** to save a copy, or use the adjacent menu to export a ZIP of PNG images.
+
+In 2.3.1, scroll continuously through the original or redacted PDF. Select **整页** to see the whole page or **宽度** to fit the page to the preview width. To zoom smoothly around a detail, point at it and hold Ctrl while scrolling the mouse wheel. On Mac, you can also pinch on the trackpad or hold Command while scrolling.
 
 RapidOCR runs locally by default. Cloud OCR requires approval for the selected service. PaddleOCR receives a static copy of the original PDF. Baidu OCR receives images of pages that need recognition. Sensitive text that goes undetected or unmatched may remain in the output. Check the exported copy before sharing. [Privacy Notice](docs/legal/PRIVACY.en.md) · [Terms of Use](docs/legal/TERMS_OF_USE.en.md)
 
