@@ -17,7 +17,7 @@ def source_contract(root: Path):
     names = json.loads(subprocess.check_output([sys.executable, inventory, "--inventory", root], timeout=30))
     files = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names}
     files["scripts/release-upstream.json"] = hashlib.sha256((root / "scripts/release-upstream.json").read_bytes()).hexdigest()
-    return {"protocol": 1, "appVersion": json.loads((root / "package.json").read_text())["version"],
+    return {"protocol": 1, "appVersion": json.loads((root / "package.json").read_text(encoding="utf-8"))["version"],
             "sourceSha256": hashlib.sha256(json.dumps(files, separators=(",", ":")).encode()).hexdigest()}
 
 
