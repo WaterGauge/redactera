@@ -164,8 +164,10 @@ it('keeps a manual jump made during page initialization until a new location is 
 
 it('navigates to real warning pages without inventing a page when the backend location is outside the document', async () => {
   const view = mount(); await loaded();
-  view.rerender(<PdfPreview filePath="/fixture/中文 #?.pdf" location={{ page: 2, sequence: 1 }} disabled={false} />);
-  await waitFor(() => expect(pdf.getPage).toHaveBeenLastCalledWith(2));
+  await act(async () => {
+    view.rerender(<PdfPreview filePath="/fixture/中文 #?.pdf" location={{ page: 2, sequence: 1 }} disabled={false} />);
+  });
+  expect(pdf.getPage).toHaveBeenLastCalledWith(2);
   view.rerender(<PdfPreview filePath="/fixture/中文 #?.pdf" location={{ page: 20, sequence: 2 }} disabled={false} />);
   expect(screen.getByRole('status')).toHaveTextContent('提示中的页码超出这份 PDF'); expect(pdf.getPage).not.toHaveBeenCalledWith(20);
 });
@@ -266,7 +268,9 @@ it('fits the requested page even if scaling selects a neighbour, without refitti
   const scroll = vi.spyOn(PDFViewer.prototype, 'scrollPageIntoView');
   const scale = vi.spyOn(PDFViewer.prototype, 'currentScaleValue', 'set')
     .mockImplementation(function (this: PDFViewer) { this.currentPageNumber = 2; });
-  fireEvent.click(screen.getByRole('button', { name: '适合整页' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '适合整页' }));
+  });
   expect(scroll).toHaveBeenCalledWith({ pageNumber: 1 });
   // The neighbouring page changes the height of the auxiliary text panel.
   act(() => { viewportHeight = 632; resize(); });

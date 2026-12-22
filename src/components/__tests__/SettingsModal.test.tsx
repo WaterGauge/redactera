@@ -194,10 +194,10 @@ describe('SettingsModal', () => {
     expect(await screen.findByText('无法确认是否有新版本')).toBeInTheDocument();
     expect(screen.getByText(/^v1\.0\.0/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('手动下载更新（GitHub）'));
-    await vi.waitFor(() => {
-      expect(mockElectronAPI.openReleasePage).toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByText('手动下载更新（GitHub）'));
     });
+    expect(mockElectronAPI.openReleasePage).toHaveBeenCalled();
   });
 
   it('应该在点击关闭按钮时调用 onClose', async () => {
