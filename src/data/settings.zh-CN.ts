@@ -9,6 +9,17 @@ export const OCR_OPTIONS: { value: OcrMode; label: string; desc: string }[] = [
   { value: 'baidu', label: workbench.ocr.baidu, desc: '将打码前的页面图像上传至百度 OCR' },
 ];
 
+export const matchingHelp: Record<OcrMode, string> = {
+  local: '支持行内精确和近似匹配。精确匹配可跨词，也可连接位置相邻、对齐的行。',
+  baidu: '支持行内精确和近似匹配。精确匹配可跨词，也可连接位置相邻、对齐的行。',
+  paddle: '支持行内精确和近似匹配。精确匹配可跨词，也可在同一文本块内跨相邻行。',
+};
+
+export const cloudScopeHelp = {
+  baidu: '百度 OCR 只提供行框。即使只匹配到部分文字，也会遮盖整行。',
+  paddle: 'PaddleOCR 服务按文本块定位。“整段”会遮盖匹配文字所在的整个文本块。',
+};
+
 export const REDACTION_SCOPE_OPTIONS: { value: RedactionScope; label: string; desc: string }[] = [
   { value: 'strict', label: '严格', desc: '遮盖范围贴近目标文字，尽量保留周围内容。' },
   { value: 'normal', label: '常规', desc: '遮盖范围适度延伸至目标文字周围，兼顾遮盖完整与内容保留。' },

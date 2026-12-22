@@ -37,17 +37,13 @@ jobs:
         run: python -m pip install -r python-backend/requirements.txt
       - name: Install Node dependencies
         run: npm ci
-      - name: Build isolated E2E package
-        run: npm run package -- --test-inspect
-      - name: Verify packaged Main and frozen backend workflow
-        run: npm run test:e2e:packaged
       - name: Set up the .NET SDK for WiX
         if: runner.os == 'Windows'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.404'
-      - name: Build and verify normal installer
-        run: npm run make
+      - name: Freeze once, verify the isolated E2E package, then build and verify the normal installer
+        run: node scripts/build-app.cjs candidate
       - name: Upload E2E diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4

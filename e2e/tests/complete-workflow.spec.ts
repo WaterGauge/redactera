@@ -19,6 +19,48 @@ describe('Complete PDF Desensitization Workflow', () => {
     expect(fs.readFileSync(path.join(run, 'exports/sample.pdf'))).toEqual(fs.readFileSync(record?.outputPath as string));
   });
 
+  it('keeps the reading position across original and result switches after a keyword jump', async () => {
+    const locate = 'button[aria-label="查看“SECRET”的遮盖位置"]';
+    await $(locate).click();
+    await $('.pdf-region-marker').waitForExist();
+    await $('select[aria-label="预览缩放"]').selectByAttribute('value', '2');
+    await $('button[aria-label="下一页"]').click();
+    const waitForPage = (original: boolean) => browser.waitUntil(() => browser.execute((showOriginal) => {
+      const text = document.querySelector('.pdf-page-text pre')?.textContent?.replace(/\s/g, '');
+      return !!text && text.includes('公开信息') && text.includes('张三') === showOriginal;
+    }, original), { timeoutMsg: 'Expected page two text from the selected PDF' });
+    await waitForPage(false);
+    const offset = await browser.execute(async () => {
+      const viewport = document.querySelector<HTMLElement>('.pdf-viewport')!;
+      viewport.scrollBy(0, 120);
+      await new Promise(requestAnimationFrame);
+      return viewport.scrollTop;
+    });
+    for (const original of [true, false]) {
+      await $(original ? 'button=原件' : 'button=打码结果').click();
+      await waitForPage(original);
+      expect(await $('input[aria-label="预览页码"]').getValue()).toBe('2');
+      expect(await $('select[aria-label="预览缩放"]').getValue()).toBe('2');
+      expect(await browser.execute(() => document.querySelector('.pdf-viewport')!.scrollTop)).toBe(offset);
+    }
+    // The first page is shorter. Its canvas can change height when PDF.js redraws at the new scale.
+    await $('button[aria-label="适合整页"]').click();
+    await browser.waitUntil(() => browser.execute(async () => {
+      const viewport = document.querySelector<HTMLElement>('.pdf-viewport')!;
+      for (let frame = 0; frame < 3; frame++) {
+        await new Promise(requestAnimationFrame);
+        const page = viewport.querySelector('canvas[aria-label="PDF 第 2 页"]')?.getBoundingClientRect();
+        const top = viewport.getBoundingClientRect().top;
+        if (!page || !page.height || page.top < top - 1 || page.bottom > top + viewport.clientHeight + 1) return false;
+      }
+      return true;
+    }), { timeoutMsg: 'Whole-page zoom clipped page two after the mixed-size PDF was redrawn' });
+    await waitForPage(false);
+    await $(locate).click();
+    await $('.pdf-region-marker').waitForExist();
+    expect(await $('input[aria-label="预览页码"]').getValue()).toBe('1');
+  });
+
   it('presents newly found uncertainty once and exports after one explicit decision', async () => {
     await addKeyword('MISSING');
     const saves = (await observations()).saveDialogs.started;

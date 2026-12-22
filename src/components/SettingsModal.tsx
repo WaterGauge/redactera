@@ -1,10 +1,10 @@
-import { labels, pages, OCR_OPTIONS, REDACTION_SCOPE_OPTIONS } from '../data/settings.zh-CN';
+import { labels, pages, matchingHelp, cloudScopeHelp, OCR_OPTIONS, REDACTION_SCOPE_OPTIONS } from '../data/settings.zh-CN';
 import { Icon } from './Icon';
 import React, { useState, useEffect, useRef } from 'react';
 import pkg from '../../package.json';
 import { workbench } from '../data/workbench.zh-CN';
-import type { AppSettings, OcrMode, RedactionScope } from '../types/settings';
-import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, DEFAULT_SETTINGS } from '../types/settings';
+import type { AppSettings, OcrMode } from '../types/settings';
+import { CREDENTIAL_STORAGE_MESSAGES, cloudOcrRecipient, credentialStorageBlocked, supportsScope, DEFAULT_SETTINGS } from '../types/settings';
 import type { VersionInfo } from '../types/updates';
 import type { useDesktopUpdates } from '../utils/useDesktopUpdates';
 import { validateSettings } from '../utils/validation';
@@ -20,11 +20,6 @@ import { readThemePreference, saveThemePreference, type ThemePreference, type Mo
 export type SettingsPage = keyof typeof pages;
 
 interface Props { initialPage?: SettingsPage; onClose: (credentialsEdited?: boolean) => void; onInstallUpdate?: () => void; motionPreference?: MotionPreference; onMotionPreferenceChange?: (value: MotionPreference) => void; updates: ReturnType<typeof useDesktopUpdates>; }
-
-function findScopeIndex(scope: RedactionScope): number {
-  const idx = REDACTION_SCOPE_OPTIONS.findIndex((option) => option.value === scope);
-  return idx === -1 ? 1 : idx;
-}
 
 export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, motionPreference = 'system', onMotionPreferenceChange, updates }: Props) {
   const { installingUpdate } = updates;
@@ -159,10 +154,11 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
     (credentialsLoaded && settings.credential_storage_status === 'legacy') ||
     (Object.keys(DEFAULT_SETTINGS) as (keyof AppSettings)[]).some(key => settings[key] !== savedSettings.current[key]);
   const closeOnly = !changed && (page === 'update' || page === 'about');
-  const saveDisabled = saving || pickingFolder || loadingSettings || !settingsLoaded || settings.credential_storage_status === 'read-error' ||
+  const scopes = REDACTION_SCOPE_OPTIONS.filter(option => supportsScope(settings.ocr_mode, option.value));
+  const selectedScopeIndex = scopes.findIndex(option => option.value === settings.redaction_scope);
+  const selectedScope = scopes[selectedScopeIndex];
+  const saveDisabled = !selectedScope || saving || pickingFolder || loadingSettings || !settingsLoaded || settings.credential_storage_status === 'read-error' ||
     (editedCredentials.current.size > 0 && credentialStorageBlocked(settings.credential_storage_status));
-  const selectedScopeIndex = findScopeIndex(settings.redaction_scope);
-  const selectedScope = REDACTION_SCOPE_OPTIONS[selectedScopeIndex] ?? REDACTION_SCOPE_OPTIONS[1];
   const credentialFieldsDisabled = loadingSettings || credentialStorageBlocked(settings.credential_storage_status) ||
     (!!settings.has_saved_credentials && !credentialsLoaded);
   const displayCurrentVersion = versionInfo ? `${pkg.branding.nameZh} ${versionInfo.currentVersion}` : pkg.branding.nameZh;
@@ -261,6 +257,7 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
               )}
             </>}
             {page === 'rules' && <>
+              <p className="form-help-text">{matchingHelp[settings.ocr_mode]}</p>
               <div className="form-field">
                 <label className="form-label">
                   <input
@@ -295,39 +292,36 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
                 </div>
               )}
               <div className="form-field">
-                <label className="form-label" htmlFor="redaction-scope-slider">{labels.scope}</label>
-                <input
+                <div className="form-label" id="scope-label">{labels.scope}</div>
+                {scopes.length > 1 && <input
+                  aria-labelledby="scope-label"
                   id="redaction-scope-slider"
                   type="range"
                   min="0"
-                  max={String(REDACTION_SCOPE_OPTIONS.length - 1)}
+                  max={scopes.length - 1}
                   step="1"
                   aria-valuetext={selectedScope.label}
                   value={selectedScopeIndex}
-                  onChange={(e) => {
-                    const index = Number(e.target.value);
-                    const option = REDACTION_SCOPE_OPTIONS[index];
-                    if (option) {
-                      set('redaction_scope', option.value);
-                    }
-                  }}
-                />
-                <div className="scope-label-row">
-                  {REDACTION_SCOPE_OPTIONS.map((option, index) => (
+                  onChange={e => set('redaction_scope', scopes[Number(e.target.value)].value)}
+                />}
+                <div className="scope-label-row" role="group" aria-label="选择遮盖范围">
+                  {scopes.map(option => (
                     <button
                       key={option.value}
                       type="button"
-                      aria-pressed={index === selectedScopeIndex}
-                      className={`scope-label-btn${index === selectedScopeIndex ? ' active' : ''}`}
+                      aria-pressed={option === selectedScope}
+                      className={`scope-label-btn${option === selectedScope ? ' active' : ''}`}
                       onClick={() => set('redaction_scope', option.value)}
                     >
                       {option.label}
                     </button>
                   ))}
                 </div>
-                <p className="form-help-text">
-                  <strong>{selectedScope.label}：</strong>{selectedScope.desc}
-                </p>
+                {!selectedScope && <p role="status">{workbench.chooseScope}</p>}
+                {settings.ocr_mode !== 'local' ? <p className="form-help-text">{cloudScopeHelp[settings.ocr_mode]}</p>
+                  : selectedScope && <p className="form-help-text">
+                    <strong>{selectedScope.label}：</strong>{selectedScope.desc}
+                  </p>}
               </div>
             </>}
             {page === 'appearance' && <>
@@ -415,6 +409,8 @@ export function SettingsModal({ initialPage = 'ocr', onClose, onInstallUpdate, m
         </div>
 
         <div className="drawer-footer">
+          {!selectedScope && page !== 'rules' &&
+            <button className="btn-link-inline" onClick={() => setPage('rules')}>{workbench.chooseScope}</button>}
           {loadingSettings && <div role="status">{labels.reading}</div>}
           {settingsReadError && <div role="alert">{settingsReadError}</div>}
           {settings.credential_storage_status && settings.credential_storage_status !== 'available' &&

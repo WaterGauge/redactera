@@ -1,6 +1,7 @@
 import { preview } from '../data/document.zh-CN';
 import React, { useEffect, useRef, useState } from 'react';
 import { getDocument, PDFWorker, type PDFPageProxy, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { EventBus, PDFViewer, RenderingStates } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import { Icon } from './Icon';
 import type { ReviewRegion } from '../types/processing';
 
@@ -14,44 +15,74 @@ function loadWorkerSource(): Promise<string> {
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const MAX_PAGE_TEXT_UNITS = 1024 * 1024; // optional auxiliary text, not a PDF processing limit
 
-function previewScale(zoom: string, width: number, height: number, page: { width: number; height: number }) {
-  if (zoom !== 'page' && zoom !== 'fit') return Number(zoom);
-  const fitWidth = (width - 32) / page.width;
-  return Math.max(0.01, zoom === 'page' ? Math.min(fitWidth, (height - 32) / page.height) : fitWidth);
+// Preserve the existing 100% preset (one CSS pixel per PDF point).
+const CSS_UNITS = 96 / 72;
+// PDF.js updateScale rounds each gesture to 0.01. Keep the exact scale and
+// use its delayed page redraw so cancelling intermediate renders cannot
+// remove the last painted canvas while the gesture is still in progress.
+class PreviewViewer extends PDFViewer {
+  private gestureScale?: number;
+  private redraw?: number;
+
+  zoomDuringGesture(scale: number) {
+    this.gestureScale = scale;
+    this.currentScale = scale;
+    this.gestureScale = undefined;
+  }
+
+  override refresh(noUpdate = false, options?: { scale?: number; drawingDelay?: number }) {
+    window.clearTimeout(this.redraw);
+    if (this.gestureScale !== undefined && options?.scale === this.gestureScale) {
+      const drawingDelay = 150;
+      super.refresh(noUpdate, { ...options, drawingDelay });
+      this.redraw = window.setTimeout(() => this.refresh(), drawingDelay);
+    } else {
+      super.refresh(noUpdate, options);
+    }
+  }
+
+  override setDocument(doc: PDFDocumentProxy | null) {
+    window.clearTimeout(this.redraw);
+    super.setDocument(doc);
+  }
 }
 
-export function PdfPreview({ filePath, location, disabled, region, onPageRendered, onPreviewError }: {
+type Position = { page: number; left: number; top: number; zoom: string; scale: number };
+type Props = {
   filePath: string;
   location: { page: number; sequence: number } | null;
   disabled: boolean;
   region?: ReviewRegion | null;
   onPageRendered?: (page: number, pageCount: number, regionId?: string) => void;
   onPreviewError?: () => void;
-}) {
+};
+
+export function PdfPreview(props: Props) {
+  const position = useRef<Position | null>(null);
+  return <DocumentPreview key={props.filePath} {...props} position={position} />;
+}
+
+function DocumentPreview({ filePath, location, disabled, region, onPageRendered, onPreviewError, position }:
+  Props & { position: React.MutableRefObject<Position | null> }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const [viewer, setViewer] = useState<PreviewViewer | null>(null);
   const [page, setPage] = useState(1);
-  const [zoom, setZoom] = useState<string>('page');
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  const width = zoom === 'page' || zoom === 'fit' ? size.width : 0;
-  const height = zoom === 'page' ? size.height : 0;
+  const [painted, setPainted] = useState(false);
+  const [lastPainted, setLastPainted] = useState<PDFPageProxy | null>(null);
+  const source = lastPainted?.pageNumber === page ? lastPainted : null;
+  const [zoom, setZoom] = useState(position.current?.zoom ?? 'fit');
+  const [scale, setScale] = useState(1);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [pageNotice, setPageNotice] = useState('');
-  const [rendering, setRendering] = useState(true);
-  const [painted, setPainted] = useState<{ source: PDFPageProxy; pdf: PDFDocumentProxy; page: number; zoom: string; width: number; height: number; attempt: number; scale: number; viewWidth: number; viewHeight: number } | null>(null);
-  const callbacks = useRef({ onPageRendered, onPreviewError });
-  callbacks.current = { onPageRendered, onPreviewError };
-  const canvas = useRef<HTMLCanvasElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const container = viewport.current;
-    if (!container) return;
-    const measure = () => setSize({ width: container.clientWidth, height: container.clientHeight });
-    const observer = new ResizeObserver(measure);
-    observer.observe(container); measure();
-    return () => observer.disconnect();
-  }, []);
+  const marker = useRef<SVGSVGElement>(null);
+  const mode = useRef(zoom);
+  const fittedPage = useRef(1);
+  const initial = useRef(position.current);
+  const navigation = useRef(0);
+  const selected = useRef(region);
+  selected.current = region;
 
   useEffect(() => {
     let stopped = false;
@@ -60,7 +91,7 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
     let port: Worker | undefined;
     let workerUrl: string | undefined;
     let startupTimer: ReturnType<typeof setTimeout> | undefined;
-    setPdf(null); setError(''); setPage(1); setRendering(true); setPainted(null);
+    setPdf(null); setError(''); setViewer(null); setLastPainted(null);
     void (async () => {
       // Main asynchronously reads through the existing exact-file gate. Only
       // this trusted main document can use the bridge; no cross-origin read
@@ -91,7 +122,7 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
       if (!stopped) {
         void task?.destroy().catch(() => undefined); worker?.destroy(); port?.terminate();
         if (workerUrl) URL.revokeObjectURL(workerUrl);
-        setError(preview.error); setRendering(false);
+        setError(preview.error);
       }
     });
     return () => {
@@ -103,97 +134,256 @@ export function PdfPreview({ filePath, location, disabled, region, onPageRendere
   }, [filePath, attempt]);
 
   useEffect(() => {
-    if (!pdf || !location) return;
-    if (Number.isSafeInteger(location.page) && location.page > 0 && location.page <= pdf.numPages) {
-      setPage(location.page); setPageNotice('');
-      viewport.current?.scrollTo({ top: 0, left: 0 });
-    } else setPageNotice(preview.outOfRange);
-  }, [pdf, location?.page, location?.sequence]);
+    if (!pdf || !viewport.current) return;
+    const container = viewport.current;
+    const events = new EventBus();
+    const controller = new AbortController();
+    const options = {
+      container, eventBus: events, abortSignal: controller.signal,
+      textLayerMode: 0, annotationMode: 1, annotationEditorMode: -1,
+      maxCanvasPixels: 4_194_304, maxCanvasDim: 8192, enableDetailCanvas: true, capCanvasAreaFactor: -1,
+    };
+    const reader = new PreviewViewer(options);
+    const failed = new Set<number>();
+    const sync = () => {
+      if (controller.signal.aborted) return;
+      const n = reader.currentPageNumber;
+      const view = reader.getPageView(n - 1);
+      if (!view) return;
+      setPage(n);
+      if (failed.has(n)) setError(preview.error);
+      const complete = view.renderingState === RenderingStates.FINISHED && !failed.has(n);
+      setPainted(complete);
+      if (complete) setLastPainted(view.pdfPage);
+      position.current = {
+        page: n, zoom: mode.current, scale: reader.currentScale,
+        left: container.scrollLeft, top: container.scrollTop - view.div.offsetTop,
+      };
+    };
+    events.on('pagerendered', ({ source: view, pageNumber, error: failure, isDetailView }: {
+      source: { canvas?: HTMLCanvasElement }; pageNumber: number; error?: unknown; isDetailView: boolean;
+    }) => {
+      // The high-resolution tile overlays an already painted page.
+      if (isDetailView) return;
+      if (failure) failed.add(pageNumber);
+      view.canvas?.setAttribute('role', 'img');
+      view.canvas?.setAttribute('aria-label', preview.pageImage(pageNumber));
+      if (pageNumber === reader.currentPageNumber) sync();
+    });
+    // PDF.js 6.4 computes outputScale on zoom even for first-page-sized
+    // placeholders. Let draw() compute it from the actual page instead.
+    events.on('scalechanging', () => {
+      for (let i = 1; i < reader.pagesCount; i++) {
+        const view = reader.getPageView(i);
+        if (!view.pdfPage) view.outputScale = undefined;
+      }
+    });
+    events.on('updateviewarea', sync);
+    events.on('pagesinit', () => {
+      if (controller.signal.aborted) return;
+      setViewer(reader);
+    });
+    reader.setDocument(pdf);
+    void reader.pagesPromise.catch(() => { if (!controller.signal.aborted) setError(preview.error); });
+    return () => {
+      controller.abort();
+      reader.setDocument(null);
+    };
+  }, [pdf, position]);
+
+  const fitPage = (reader: PDFViewer) => {
+    // PDF.js may select a shorter neighbour while applying the new scale.
+    fittedPage.current = reader.currentPageNumber;
+    reader.currentScaleValue = 'page-fit';
+  };
+
+  React.useLayoutEffect(() => {
+    if (!viewer) return;
+    const container = viewer.container;
+    const resize = () => {
+      if (mode.current === 'fit' || mode.current === 'page') {
+        if (mode.current === 'page') fitPage(viewer);
+        else viewer.currentScaleValue = 'page-width';
+        setScale(viewer.currentScale * CSS_UNITS);
+        viewer.update();
+      }
+    };
+    // In mixed-size PDFs, the page used to fit the width may not be page one.
+    const saved = initial.current;
+    const restoredScale = mode.current === 'fit' ? saved?.scale : Number(mode.current) / CSS_UNITS;
+    if (restoredScale) {
+      viewer.currentScale = restoredScale;
+      setScale(viewer.currentScale * CSS_UNITS);
+      viewer.update();
+    } else resize();
+    // Auxiliary text changes the height as we scroll. Fitting the new page here
+    // can switch back to its neighbour and repeatedly toggle the text panel.
+    let width = container.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === container.clientWidth &&
+          (mode.current === 'fit' || fittedPage.current !== viewer.currentPageNumber)) return;
+      width = container.clientWidth;
+      resize();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [viewer]);
+
+  const goToPage = (reader: PDFViewer, n: number) => {
+    reader.currentPageNumber = n;
+    if (mode.current === 'page') {
+      fitPage(reader);
+      setScale(reader.currentScale * CSS_UNITS);
+      reader.scrollPageIntoView({ pageNumber: n });
+    }
+  };
 
   useEffect(() => {
-    if (!pdf || (zoom === 'page' && !height) || !canvas.current) return;
-    let stopped = false;
-    let renderTask: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | undefined;
-    const target = canvas.current;
-    setRendering(true); setError('');
-    void (async () => {
-      const source = await pdf.getPage(page);
-      if (stopped) return;
-      const natural = source.getViewport({ scale: 1 });
-      if (!Number.isFinite(natural.width) || !Number.isFinite(natural.height) || natural.width <= 0 || natural.height <= 0) throw new Error('Invalid preview geometry');
-      const scale = previewScale(zoom, width, height, natural);
-      const view = source.getViewport({ scale });
-      if (!Number.isFinite(view.width) || !Number.isFinite(view.height) || view.width <= 0 || view.height <= 0) throw new Error('Invalid preview geometry');
-      // Bound the backing bitmap, while preserving the visible aspect ratio.
-      const ratio = Math.min(window.devicePixelRatio || 1, 8192 / view.width, 8192 / view.height, Math.sqrt(16_777_216 / (view.width * view.height)));
-      target.width = Math.max(1, Math.floor(view.width * ratio)); target.height = Math.max(1, Math.floor(view.height * ratio));
-      target.style.width = `${view.width}px`; target.style.height = `${view.height}px`;
-      renderTask = source.render({ canvas: target, viewport: view, transform: [ratio, 0, 0, ratio, 0, 0] });
-      await renderTask.promise;
-      if (stopped) return;
-      setPainted({ source, pdf, page, zoom, width, height, attempt, scale, viewWidth: view.width, viewHeight: view.height });
-      setRendering(false);
-    })().catch(() => { if (!stopped) { setError(preview.error); setRendering(false); } });
-    return () => { stopped = true; renderTask?.cancel(); };
-  }, [pdf, page, zoom, width, height, attempt]);
+    if (!viewer || !pdf) return;
+    const saved = initial.current;
+    initial.current = null;
+    const n = location?.page ?? saved?.page;
+    if (!n && !location) return;
+    if (!n || !Number.isSafeInteger(n) || n < 1 || n > pdf.numPages) {
+      if (location) setPageNotice(preview.outOfRange);
+      return;
+    }
+    const request = navigation.current;
+    const locate = () => {
+      if (request !== navigation.current) return;
+      setPageNotice('');
+      goToPage(viewer, n);
+      const polygon = selected.current?.page === n ? selected.current.polygon : null;
+      const container = viewer.container;
+      if (polygon) {
+        const x = polygon.reduce((sum, p) => sum + p[0], 0) / polygon.length;
+        const y = polygon.reduce((sum, p) => sum + p[1], 0) / polygon.length;
+        const box = viewer.getPageView(n - 1).div.getBoundingClientRect();
+        const area = container.getBoundingClientRect();
+        // Keep the target page in view: PDF.js otherwise may select a shorter
+        // neighbour when the region is close to the top or bottom edge.
+        const top = Math.max(0, Math.min(y * box.height - area.height / 2, box.height - area.height));
+        container.scrollBy(box.left + x * box.width - area.left - area.width / 2, box.top - area.top + top);
+      } else if (!location && saved) {
+        // Page heights can round differently before the new canvas is painted.
+        container.scrollLeft = saved.left;
+        container.scrollTop = viewer.getPageView(n - 1).div.offsetTop + saved.top;
+      }
+      viewer.update();
+    };
+    // Mixed-size documents begin with placeholders sized from the first page.
+    if (n === 1) locate();
+    else void viewer.pagesPromise.then(locate, () => undefined);
+    return () => { navigation.current++; };
+  }, [viewer, pdf, location?.page, location?.sequence]);
 
-  const ready = !error && !rendering && painted?.pdf === pdf && painted?.page === page &&
-    painted?.zoom === zoom && painted?.width === width && painted.height === height && painted?.attempt === attempt;
-  const visibleRegion = ready && region?.page === page ? region : null;
+  const ready = painted && !!source && !!viewer && !error;
+  const visibleRegion = !error && source && region?.page === page ? region : null;
+  React.useLayoutEffect(() => {
+    if (!marker.current || !viewer) return;
+    const frame = viewer.getPageView(page - 1).div;
+    const place = () => {
+      if (!marker.current) return;
+      Object.assign(marker.current.style, { left: frame.offsetLeft + 'px', top: frame.offsetTop + 'px',
+        width: frame.offsetWidth + 'px', height: frame.offsetHeight + 'px' });
+    };
+    place();
+    viewer.eventBus.on('updateviewarea', place);
+    return () => viewer.eventBus.off('updateviewarea', place);
+  }, [viewer, page, visibleRegion]);
   useEffect(() => {
-    if (ready && pdf) callbacks.current.onPageRendered?.(page, pdf.numPages, visibleRegion?.id);
+    if (ready && pdf) onPageRendered?.(page, pdf.numPages, visibleRegion?.id);
   }, [ready, pdf, page, visibleRegion?.id, location?.sequence, onPageRendered]);
-  useEffect(() => { if (error) callbacks.current.onPreviewError?.(); }, [error]);
-
-  useEffect(() => {
-    if (!visibleRegion) return;
-    const frame = canvas.current?.parentElement;
-    if (!frame || !viewport.current) return;
-    const x = visibleRegion.polygon.reduce((sum, point) => sum + point[0], 0) / visibleRegion.polygon.length;
-    const y = visibleRegion.polygon.reduce((sum, point) => sum + point[1], 0) / visibleRegion.polygon.length;
-    const frameBounds = frame.getBoundingClientRect(), viewportBounds = viewport.current.getBoundingClientRect();
-    viewport.current.scrollTo({ left: Math.max(0, viewport.current.scrollLeft + frameBounds.left - viewportBounds.left + x * frameBounds.width - viewport.current.clientWidth / 2),
-      top: Math.max(0, viewport.current.scrollTop + frameBounds.top - viewportBounds.top + y * frameBounds.height - viewport.current.clientHeight / 2) });
-  }, [visibleRegion, location?.sequence]);
+  useEffect(() => { if (error) onPreviewError?.(); }, [error]);
 
   const changePage = (next: number) => {
-    if (!pdf || disabled || !Number.isSafeInteger(next) || next < 1 || next > pdf.numPages) return;
-    setPage(next); setPageNotice(''); viewport.current?.scrollTo({ top: 0, left: 0 });
+    if (!viewer || disabled || !Number.isSafeInteger(next) || next < 1 || next > viewer.pagesCount) return;
+    // Manual navigation supersedes a location still waiting for pagesPromise.
+    navigation.current++;
+    setPageNotice('');
+    goToPage(viewer, next);
+    viewer.update();
   };
-  const scale = painted?.scale ?? 1;
+  const applyZoom = React.useCallback((value: string, x?: number, y?: number) => {
+    if (!viewer) return;
+    const container = viewer.container;
+    const area = container.getBoundingClientRect();
+    const px = x ?? area.left + area.width / 2;
+    const pointed = y === undefined ? null : document.elementFromPoint(px, y)?.closest('.page');
+    const frame = pointed ?? viewer.getPageView(viewer.currentPageNumber - 1).div;
+    const old = frame.getBoundingClientRect();
+    // Toolbar zoom keeps the first visible line; gestures keep the pointer.
+    const py = y ?? Math.max(area.top, old.top);
+    mode.current = value;
+    if (x !== undefined) viewer.zoomDuringGesture(Number(value) / CSS_UNITS);
+    else if (Number(value)) viewer.currentScale = Number(value) / CSS_UNITS;
+    else if (value === 'fit') viewer.currentScaleValue = 'page-width';
+    else fitPage(viewer);
+    const box = frame.getBoundingClientRect();
+    if (value === 'page') viewer.scrollPageIntoView({ pageNumber: fittedPage.current });
+    else container.scrollBy(Number(value) ? box.left + (px - old.left) * box.width / old.width - px : -container.scrollLeft,
+      box.top + (py - old.top) * box.height / old.height - py);
+    setZoom(value);
+    setScale(viewer.currentScale * CSS_UNITS);
+    viewer.update();
+  }, [viewer]);
+
+  useEffect(() => {
+    const container = viewport.current;
+    if (!container) return;
+    let frame = 0, pending = 0;
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      if (!viewer || disabled || !event.deltaY) return;
+      const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? container.clientHeight : 1;
+      const current = pending || viewer.currentScale * CSS_UNITS;
+      // Chromium encodes Mac pinch distances as Ctrl + pixel deltas of
+      // -100 * ln(scale). Command-wheel and Windows Ctrl-wheel use wheel gain.
+      const pinch = navigator.platform.startsWith('Mac') && event.ctrlKey && event.deltaMode === 0;
+      const next = current * Math.exp(-event.deltaY * units * (pinch ? .01 : .002));
+      pending = Math.max(Math.min(.2, current), Math.min(Math.max(4, current), next));
+      if (!frame) frame = requestAnimationFrame(() => {
+        applyZoom(String(pending), event.clientX, event.clientY);
+        frame = pending = 0;
+      });
+    };
+    container.addEventListener('wheel', wheel, { passive: false });
+    return () => { cancelAnimationFrame(frame); container.removeEventListener('wheel', wheel); };
+  }, [viewer, disabled, applyZoom]);
+
   const smaller = ZOOMS.filter(step => step < scale).pop();
   const larger = ZOOMS.find(step => step > scale);
-  return <section className="pdf-viewer" aria-label={preview.name} aria-busy={rendering}>
+  return <section className="pdf-viewer" aria-label={preview.name} aria-busy={!ready && !error}>
     <div className="pdf-controls">
-      <button type="button" aria-label={preview.previous} disabled={disabled || !pdf || page <= 1} onClick={() => changePage(page - 1)}><Icon name="left"/></button>
+      <button type="button" aria-label={preview.previous} disabled={disabled || !viewer || page <= 1} onClick={() => changePage(page - 1)}><Icon name="left"/></button>
       <input aria-label={preview.pageNumber} type="number" min={1} max={pdf?.numPages ?? 1} value={page}
-        disabled={disabled || !pdf} onChange={event => changePage(Number(event.target.value))} />
+        disabled={disabled || !viewer} onChange={event => changePage(Number(event.target.value))} />
       <span> / {pdf?.numPages ?? '—'}</span>
-      <button type="button" aria-label={preview.next} disabled={disabled || !pdf || page >= pdf.numPages} onClick={() => changePage(page + 1)}><Icon name="right"/></button>
-      <button type="button" aria-label={preview.zoomOut} disabled={disabled || !ready || !smaller} onClick={() => setZoom(String(smaller))}><Icon name="minus"/></button>
-      <select aria-label={preview.zoom} disabled={disabled || !pdf} value={zoom} onChange={event => setZoom(event.target.value)}>
-        {(zoom === 'page' || zoom === 'fit') && <option value={zoom} hidden>{painted ? `${Math.round(scale * 100)}%` : '—'}</option>}
+      <button type="button" aria-label={preview.next} disabled={disabled || !viewer || page >= viewer.pagesCount} onClick={() => changePage(page + 1)}><Icon name="right"/></button>
+      <button type="button" aria-label={preview.zoomOut} disabled={disabled || !ready || !smaller} onClick={() => applyZoom(String(smaller))}><Icon name="minus"/></button>
+      <select aria-label={preview.zoom} disabled={disabled || !viewer} value={zoom} onChange={event => applyZoom(event.target.value)}>
+        {(!ZOOMS.includes(Number(zoom))) && <option value={zoom} hidden>{viewer ? `${Math.round(scale * 1000) / 10}%` : '—'}</option>}
         {ZOOMS.map(value => <option key={value} value={value}>{value * 100}%</option>)}
       </select>
-      <button type="button" aria-label={preview.zoomIn} disabled={disabled || !ready || !larger} onClick={() => setZoom(String(larger))}><Icon name="plus"/></button>
-      <button type="button" aria-label={preview.fitPage} aria-pressed={zoom === 'page'} disabled={disabled || !pdf} onClick={() => setZoom('page')}><Icon name="fit"/>{preview.page}</button>
-      <button type="button" aria-label={preview.fitWidth} aria-pressed={zoom === 'fit'} disabled={disabled || !pdf} onClick={() => setZoom('fit')}>{preview.width}</button>
+      <button type="button" aria-label={preview.zoomIn} disabled={disabled || !ready || !larger} onClick={() => applyZoom(String(larger))}><Icon name="plus"/></button>
+      <button type="button" aria-label={preview.fitPage} aria-pressed={zoom === 'page'} disabled={disabled || !viewer} onClick={() => applyZoom('page')}><Icon name="fit"/>{preview.page}</button>
+      <button type="button" aria-label={preview.fitWidth} aria-pressed={zoom === 'fit'} disabled={disabled || !viewer} onClick={() => applyZoom('fit')}>{preview.width}</button>
     </div>
-    <div className={error || pageNotice ? 'pdf-feedback' : ready ? 'sr-only' : 'pdf-loading'}>
+    <div className={error || pageNotice ? 'pdf-feedback' : source ? 'sr-only' : 'pdf-loading'}>
       <div className="pdf-status" role="status" aria-live="polite">{error || pageNotice || (!ready ? preview.loading : preview.pageStatus(page, pdf?.numPages, !!visibleRegion))}</div>
       {error && <button type="button" className="btn-secondary" disabled={disabled} onClick={() => setAttempt(value => value + 1)}>{preview.retry}</button>}
     </div>
-    <div ref={viewport} className="pdf-viewport" tabIndex={0} aria-label={preview.viewport}>
-      <div className="pdf-page-frame" style={{ width: ready ? painted.viewWidth : undefined, height: ready ? painted.viewHeight : undefined }}>
-        <canvas key={`${page}:${zoom}:${width}:${height}:${attempt}`} ref={canvas} role="img" aria-label={preview.pageImage(page)} hidden={!ready} />
-        {visibleRegion && <svg className="pdf-region-marker" data-testid="pdf-region-marker" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+    <div className="pdf-scroll-frame">
+      <div ref={viewport} className="pdf-viewport" tabIndex={0} aria-label={preview.viewport}>
+        <div className="pdf-pages" />
+        {visibleRegion && <svg ref={marker} className="pdf-region-marker" data-testid="pdf-region-marker" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
           <polygon points={visibleRegion.polygon.map(point => point.join(',')).join(' ')} className="marker-halo" vectorEffect="non-scaling-stroke" />
           <polygon points={visibleRegion.polygon.map(point => point.join(',')).join(' ')} className="marker-outline" vectorEffect="non-scaling-stroke" />
         </svg>}
       </div>
     </div>
-    {!error && painted?.pdf === pdf && painted?.page === page &&
-      <PageText key={page} source={painted.source} />}
+    {!error && source && <PageText key={page} source={source} />}
   </section>;
 }
 
@@ -219,7 +409,7 @@ function PageText({ source }: { source: PDFPageProxy }) {
             if (item.str.length + 1 > MAX_PAGE_TEXT_UNITS - pageText.length) { overLimit = true; break; }
             pageText += item.str + (item.hasEOL ? '\n' : ' ');
           }
-          if (overLimit) { await reader.cancel(); break; }
+          if (overLimit) { await reader.cancel(new Error('Preview text limit')); break; }
         }
       } finally {
         textReader = undefined;
@@ -231,7 +421,7 @@ function PageText({ source }: { source: PDFPageProxy }) {
     })().catch(() => {
       if (!stopped) setTextNotice(preview.textError);
     });
-    return () => { stopped = true; void textReader?.cancel().catch(() => undefined); };
+    return () => { stopped = true; void textReader?.cancel(new Error('Preview page changed')).catch(() => undefined); };
   }, [source]);
 
   return <>

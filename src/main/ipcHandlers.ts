@@ -13,7 +13,7 @@ import type { UpdateAuthority } from './distribution';
 import type { PythonProcessManager } from './pythonProcessManager';
 import { diagnosticErrorKind } from './diagnostics';
 import { createDroppedPdfImporter, PdfImportLimitError } from './fileImport';
-import { BAIDU_OCR_ORIGIN, cloudOcrRecipient } from '../types/settings';
+import { BAIDU_OCR_ORIGIN, cloudOcrRecipient, supportsScope } from '../types/settings';
 import { RELEASES_PAGE_URL, RELEASES_REPOSITORY, TENCENT_RELEASES_PAGE_URL,
   type ChangelogEntry, type UpdateCheckResult, type UpdateDownload, type UpdateDownloadResult,
   type UpdateInstallResult, type VersionInfo } from '../types/updates';
@@ -233,6 +233,7 @@ export function registerCoreHandlers({
       const ocr = ocr_mode === 'paddle' || ocr_mode === 'baidu'
         ? settingsManager.readProcessingOcr({ ocr_mode, paddle_api_url: typeof paddle_api_url === 'string' ? paddle_api_url : '' })
         : { ocr_mode: 'local' as const };
+      if (!supportsScope(ocr.ocr_mode, redaction_scope)) throw new Error('Unsupported OCR redaction scope');
       cloudRecipient = cloudOcrRecipient({ ocr_mode: ocr.ocr_mode, paddle_api_url: ocr.paddle_api_url ?? '' });
       payload.settings = { export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope, ...ocr };
     }

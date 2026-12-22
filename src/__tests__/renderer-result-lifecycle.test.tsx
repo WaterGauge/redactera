@@ -122,6 +122,18 @@ describe('CR-015 warning meaning and preview location through the real App', () 
     expect(api.copyFile).toHaveBeenCalledWith(output.output_path, '/exports/result.pdf');
   });
 
+  it('does not replay a previous warning jump when returning from the original', async () => {
+    api.processAction.mockResolvedValueOnce({ ...output, warnings: [typed('cross_line')] });
+    await processed();
+    const jump = screen.getByRole('button', { name: '查看第 2 页' });
+    fireEvent.click(jump);
+    fireEvent.click(screen.getByRole('button', { name: '原件' }));
+    fireEvent.click(screen.getByRole('button', { name: '打码结果' }));
+    expect(screen.getByTitle('PDF 预览')).not.toHaveAttribute('data-page');
+    fireEvent.click(jump);
+    expect(screen.getByTitle('PDF 预览')).toHaveAttribute('data-page', '2');
+  });
+
   it('drops page location and warnings with the result when input changes', async () => {
     api.processAction.mockResolvedValueOnce({ ...output, warnings: [typed('cross_line')] });
     await processed();
@@ -191,7 +203,7 @@ describe('credential loading follows the OCR operation', () => {
   });
 
   it.each(['paddle', 'baidu'] as const)('requests authorized %s processing without reading credentials in the renderer', async ocr_mode => {
-    api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, ocr_mode, cloud_ocr_authorized: true,
+    api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, ocr_mode, redaction_scope: ocr_mode === 'baidu' ? 'line' : 'paragraph', cloud_ocr_authorized: true,
       paddle_api_url: 'https://example.invalid/ocr' });
     await ready();
     expect(api.getSettings.mock.calls).toEqual([[false]]);
@@ -201,6 +213,14 @@ describe('credential loading follows the OCR operation', () => {
       settings: expect.objectContaining({ ocr_mode }),
     }), expect.any(String));
     expect(api.processAction.mock.calls.find(([action]) => action === 'desensitize')?.[1].settings).not.toHaveProperty('paddle_token');
+  });
+
+  it('requires a supported scope before processing an authorized legacy cloud profile', async () => {
+    api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, ocr_mode: 'baidu', cloud_ocr_authorized: true });
+    await ready();
+    expect(screen.getByText('请重新选择遮盖范围')).toBeInTheDocument();
+    expect(start()).toBeDisabled();
+    expect(screen.getByTestId('open-export-button')).toBeDisabled();
   });
 
   it('uses local OCR for an older profile without consent', async () => {
@@ -906,7 +926,7 @@ describe('CR-004 result lifecycle through the real App', () => {
   it('does not use default settings while initial settings are pending or apply a superseded settings read', async () => {
     const initial = deferred<typeof DEFAULT_SETTINGS>(); api.getSettings.mockReturnValueOnce(initial.promise);
     await mount(); await select(); add('SECRET'); expect(start()).toBeDisabled();
-    api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, ocr_mode: 'baidu', cloud_ocr_authorized: true });
+    api.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, ocr_mode: 'baidu', redaction_scope: 'line', cloud_ocr_authorized: true });
     await closeSettings();
     await act(async () => { initial.resolve({ ...DEFAULT_SETTINGS }); });
     await act(async () => { fireEvent.click(start()); });

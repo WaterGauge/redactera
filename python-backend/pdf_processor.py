@@ -1172,6 +1172,7 @@ class PDFProcessor:
         scale_y_to_pdf: Optional[float] = None,
         match_details: Optional[list[tuple[fitz.Rect, bool]]] = None,
         gray: Any = None,
+        page_paragraphs: Optional[dict[str, fitz.Rect]] = None,
     ) -> tuple[list[fitz.Rect], list[WarningDict]]:
         """Find OCR redaction rectangles and warnings under the configured scope."""
 
@@ -1191,9 +1192,8 @@ class PDFProcessor:
         if not matches:
             return [], warnings
 
-        line_rects = self._build_ocr_group_rects(normalized_tokens, group="line")
-        block_rects = (self._local_paragraphs(line_rects, gray) if gray is not None and settings.redaction_scope == "paragraph"
-                       else self._build_ocr_group_rects(normalized_tokens, group="block"))
+        line_rects: dict[str, fitz.Rect] = {}
+        block_rects = page_paragraphs if page_paragraphs is not None else {}
         rects: list[fitz.Rect] = []
 
         def append_rect(rect: fitz.Rect, approximate: bool) -> None:
@@ -1211,8 +1211,16 @@ class PDFProcessor:
                 warnings.append(self._build_ocr_warning(keyword, match.line_ids, scope, normalized_tokens))
 
             if scope == "line":
+                if not line_rects:
+                    line_rects = self._build_ocr_group_rects(normalized_tokens, group="line")
                 group_rects = [line_rects[line_id] for line_id in match.line_ids if line_id in line_rects]
             elif scope == "paragraph":
+                if not block_rects:
+                    if gray is not None:
+                        line_rects = self._build_ocr_group_rects(normalized_tokens, group="line")
+                        block_rects.update(self._local_paragraphs(line_rects, gray))
+                    else:
+                        block_rects = self._build_ocr_group_rects(normalized_tokens, group="block")
                 group_rects = [block_rects[block_id] for block_id in match.block_ids if block_id in block_rects]
             else:
                 group_rects = [raw_rect]
@@ -1757,6 +1765,7 @@ class PDFProcessor:
                         warning["page"] = page_num + 1
                         warnings.append(warning)
 
+                page_paragraphs: dict[str, fitz.Rect] = {}
                 for keyword in keywords:
                     check_deadline()
                     rects: list[fitz.Rect] = []
@@ -1777,6 +1786,7 @@ class PDFProcessor:
                             scale_y_to_pdf=ocr_data.get("scale_y_to_pdf"),
                             match_details=ocr_details,
                             gray=ocr_data.get("gray"),
+                            page_paragraphs=page_paragraphs,
                         )
                         keyword_details.extend((keyword, rect * ocr_to_pdf, method)
                                                for rect, method in ocr_details)

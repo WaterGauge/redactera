@@ -3,7 +3,7 @@ import type { SettingsPage } from './components/SettingsModal';
 import type { ExportOptions } from './components/ExportDialog';
 import type { ReviewReport, ProcessingProgress } from './types/processing';
 import type { AppSettings, DesensitizationWarning, SanitizationSummary } from './types/settings';
-import { DEFAULT_SETTINGS, effectiveOcrMode } from './types/settings';
+import { DEFAULT_SETTINGS, effectiveOcrMode, supportsScope } from './types/settings';
 import { workbench as copy } from './data/workbench.zh-CN';
 import { actionErrors, type ErrorCode } from './data/errors.zh-CN';
 import { errorCode } from './utils/userError';
@@ -71,6 +71,7 @@ function discardResult(current: Session): Session {
 function canRun(current: Session) {
   return !current.operation && !current.backend && !current.backendUnavailable && !current.fileLoading &&
     current.settingsReady && !current.settingsOpen &&
+    supportsScope(effectiveOcrMode(current.input.settings), current.input.settings.redaction_scope) &&
     !!current.input.filePath && current.input.keywords.length > 0;
 }
 
@@ -404,7 +405,7 @@ export function useDocumentSession(initialStatus: string) {
   const selectPreview = (original: boolean) => {
     const current = sessionRef.current;
     if (current.result && current.result.input === current.input && !current.operation?.writing) {
-      commit({ ...current, showingOriginal: original });
+      commit({ ...current, showingOriginal: original, location: original ? null : current.location });
     }
   };
   const pageRendered = (result: ProcessedResult, _page: number, pageCount: number) => {

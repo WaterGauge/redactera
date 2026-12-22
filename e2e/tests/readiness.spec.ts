@@ -84,10 +84,10 @@ describe('Native startup and preview observations', () => {
         if (zoom === 'fit') await $('button[aria-label="适合宽度"]').click();
         else await $('select[aria-label="预览缩放"]').selectByAttribute('value', zoom);
         await browser.waitUntil(async () => browser.execute((expectedZoom) => {
-          const canvas = document.querySelector<HTMLCanvasElement>('.pdf-page-frame canvas');
+          const canvas = document.querySelector<HTMLCanvasElement>('.pdf-pages .page canvas');
           const viewport = document.querySelector<HTMLElement>('.pdf-viewport');
           if (!canvas || canvas.hidden || !viewport || document.querySelector('.pdf-viewer')?.getAttribute('aria-busy') !== 'false') return false;
-          const expectedWidth = expectedZoom === '1' ? 595 : viewport.clientWidth - 32;
+          const expectedWidth = expectedZoom === '1' ? 595 : viewport.clientWidth - 40;
           return Math.abs(canvas.getBoundingClientRect().width - expectedWidth) < 2;
         }, zoom));
         // The details element is closed; WebDriver getText() intentionally
@@ -103,7 +103,7 @@ describe('Native startup and preview observations', () => {
           const sample = () => {
             const viewer = document.querySelector('.pdf-viewer');
             const viewport = document.querySelector<HTMLElement>('.pdf-viewport');
-            const canvas = document.querySelector<HTMLCanvasElement>('.pdf-page-frame canvas');
+            const canvas = document.querySelector<HTMLCanvasElement>('.pdf-pages .page canvas');
             samples.push({ busy: viewer?.getAttribute('aria-busy') ?? null,
               width: viewport?.clientWidth ?? 0, hidden: !canvas || canvas.hidden });
             if (performance.now() < until) requestAnimationFrame(sample);
@@ -115,7 +115,7 @@ describe('Native startup and preview observations', () => {
         expect(stability.every(sample => sample.busy === 'false' && !sample.hidden)).toBe(true);
         expect(new Set(stability.map(sample => sample.width)).size).toBe(1);
         const data = await browser.execute(() => {
-          const canvas = document.querySelector<HTMLCanvasElement>('.pdf-page-frame canvas');
+          const canvas = document.querySelector<HTMLCanvasElement>('.pdf-pages .page canvas');
           if (!canvas || canvas.hidden) throw Error('No rendered canvas');
           const rect = canvas.getBoundingClientRect();
           return { image: canvas.toDataURL('image/png').split(',')[1],
@@ -150,11 +150,45 @@ describe('Native startup and preview observations', () => {
     expect(await $('.pdf-status').getProperty('textContent')).toContain('共 250 页');
     const firstPageMs = Date.now() - started;
     await browser.saveScreenshot(path.join(run, 'large-preview-first.png'));
+    // Bring the boundary into the middle of the viewport without using page controls.
+    await browser.execute(() => {
+      const area = document.querySelector<HTMLElement>('.pdf-viewport');
+      const second = document.querySelector<HTMLElement>('.pdf-pages [data-page-number="2"]');
+      if (!area || !second) throw Error('Missing continuous preview');
+      area.scrollTop = second.offsetTop - area.clientHeight / 2;
+    });
+    await browser.waitUntil(() => browser.execute(() => {
+      const area = document.querySelector('.pdf-viewport')?.getBoundingClientRect();
+      const first = document.querySelector('.pdf-pages [data-page-number="1"] canvas')?.getBoundingClientRect();
+      const second = document.querySelector('.pdf-pages [data-page-number="2"] canvas')?.getBoundingClientRect();
+      return !!area && !!first && !!second && first.bottom > area.top && first.bottom < second.top && second.top < area.bottom;
+    }));
+    await browser.execute(() => {
+      const area = document.querySelector('.pdf-viewport');
+      if (area) area.scrollBy(0, area.clientHeight / 3);
+    });
+    await browser.waitUntil(async () => (await previewText()).includes('PUBLIC LARGE PAGE 2'));
+    expect(await $('input[aria-label="预览页码"]').getValue()).toBe('2');
     await $('input[aria-label="预览页码"]').setValue('250');
     await browser.waitUntil(async () => (await previewText()).includes('PUBLIC LARGE PAGE 250'), { timeout: 60000 });
     expect(await $('.pdf-status').getProperty('textContent')).toContain('第 250 页');
     expect(await $('canvas[aria-label="PDF 第 250 页"]').isDisplayed()).toBe(true);
     await browser.saveScreenshot(path.join(run, 'large-preview-last.png'));
+    // At 400% an A4 page exceeds the backing bitmap budget even at 1x.
+    await browser.execute(() => {
+      const area = document.querySelector('.pdf-viewport');
+      if (!area) throw Error('Missing PDF viewport');
+      const rect = area.getBoundingClientRect();
+      area.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, cancelable: true, deltaY: -1000,
+        clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+    });
+    await browser.waitUntil(() => browser.execute(() => {
+      const page = document.querySelector('.pdf-pages [data-page-number="250"]');
+      const detail = page?.querySelector<HTMLCanvasElement>('canvas[aria-hidden="true"]');
+      return !!detail && detail.width > 0 && detail.height > 0 &&
+        detail.width / detail.getBoundingClientRect().width >= window.devicePixelRatio * .98;
+    }), { timeoutMsg: 'Missing native-resolution detail on the last page' });
+    expect(await $('input[aria-label="预览页码"]').getValue()).toBe('250');
     const mainRssAfter = await browser.electron.execute(() => process.memoryUsage().rss);
     fs.writeFileSync(path.join(run, 'large-preview-observation.json'), JSON.stringify({
       verified: true, ...manifest, firstPageMs, totalMs: Date.now() - started, mainRssBefore, mainRssAfter,

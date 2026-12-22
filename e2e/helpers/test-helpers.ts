@@ -13,24 +13,6 @@ interface Host {
     revealedExports: string[]; fileRevealReplaced: boolean; saveDialogs: { started: number; finished: number }; backendPids: number[]; readiness: Array<{ protocol: number; appVersion: string; elapsedMs: number }>; requests: Array<{ action: string; format?: string; dpi?: number; outputPath?: string; review?: { version: number; pageCount: number; regions: number } }> };
 }
 
-export async function waitForElement(selector: string, timeout = 10000) {
-  const element = await $(selector);
-  await element.waitForDisplayed({ timeout });
-  return element;
-}
-
-export async function waitForText(selector: string, text: string, timeout = 10000) {
-  const element = await $(selector);
-  await browser.waitUntil(
-    async () => {
-      const elementText = await element.getText();
-      return elementText.includes(text);
-    },
-    { timeout, timeoutMsg: `Element ${selector} did not contain text "${text}"` }
-  );
-  return element;
-}
-
 export function getTestPDFPath(filename: string): string {
   return path.join(run, 'fixtures', filename);
 }

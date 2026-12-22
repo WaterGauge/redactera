@@ -13,7 +13,7 @@ import { PdfPreview } from './components/PdfPreview';
 import { ExportDialog } from './components/ExportDialog';
 import { workbench as copy } from './data/workbench.zh-CN';
 import { errorMessages } from './data/errors.zh-CN';
-import { effectiveOcrMode } from './types/settings';
+import { effectiveOcrMode, supportsScope } from './types/settings';
 import { keywordMaskCount } from './workflow';
 import { useDocumentSession } from './useDocumentSession';
 import { applyTheme, readThemePreference, readMotionPreference, writeMotionPreference, type MotionPreference } from './utils/uiPreferences';
@@ -165,7 +165,8 @@ function App({ initialStatus = '', upgrade }: { initialStatus?: string; upgrade?
                 <Icon name="eye"/>{copy.previewMasks}
               </button>}
               <div className="rule-row">
-                <span>{copy.rules(currentSettings.fuzzy_match_enabled, currentSettings.redaction_scope)}</span>
+                <span>{supportsScope(ocrMode, currentSettings.redaction_scope)
+                  ? copy.rules(currentSettings.fuzzy_match_enabled, currentSettings.redaction_scope) : copy.chooseScope}</span>
                 <button className="btn-link-inline" onClick={() => openSettings('rules')} disabled={inputsLocked}>{copy.adjust}<Icon name="right"/></button>
               </div>
               {ocrMode !== 'local' && <p className="muted-text">{ocrMode === 'paddle' ? copy.paddleUpload : copy.baiduUpload}</p>}
@@ -200,7 +201,7 @@ function App({ initialStatus = '', upgrade }: { initialStatus?: string; upgrade?
             </div>}
             {session.previewError && !showingOriginal && <p className="preview-notice">{copy.previewFailed}</p>}
           </div>
-          {visiblePath ? <PdfPreview key={`${visiblePath}:${session.input.fileVersion}`} filePath={visiblePath} location={activeLocation}
+          {visiblePath ? <PdfPreview key={`${filePath}:${session.input.fileVersion}`} filePath={visiblePath} location={activeLocation}
             disabled={inputsLocked} region={showingOriginal ? null : selectedRegion}
             onPageRendered={!showingOriginal && currentResult ? (page, count) => pageRendered(currentResult, page, count) : undefined}
             onPreviewError={!showingOriginal && currentResult ? () => previewFailed(currentResult) : undefined} />

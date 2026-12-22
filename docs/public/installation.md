@@ -1,5 +1,12 @@
 # 安装与升级 / Installation and upgrades
 
+## 从 2.3.0 升级到 2.3.1
+
+先导出要保留的结果。在「设置」的「更新」页点击「检查更新」。看到 2.3.1 后，点击「下载更新」。
+
+- **Windows** 用户点击「安装更新」，确认退出页隐。在向导的「安装选项」页，可以沿用原目录或选择新目录。安装范围保持不变。
+- **Mac** 用户点击「显示安装文件」，退出页隐，打开 DMG，将页隐拖入「应用程序」并替换旧版。
+
 ## 从 2.2.0 升级到 2.3.0
 
 升级前请先导出要保留的结果。Mac 需配备 Apple Silicon 芯片并运行 macOS 14.0 或更高版本。Windows 仅支持 Windows 11 x64。
@@ -20,7 +27,9 @@
 
 运行离线 Setup。GitHub 提供的安装包未签名。安装向导默认只为当前用户安装。Microsoft Visual C++ 运行库随应用部署。选择全机安装时，请按系统提示授权。安装可能因系统策略耗时数分钟。需要计算文件摘要时，可在命令提示符中运行 `certutil -hashfile "安装包文件名.exe" SHA256`。
 
-新装默认勾选「创建桌面快捷方式」，覆盖升级时可在安装选项页勾选，默认关闭。勾选后补建缺失的入口，已有快捷方式保持原状。按用户安装使用自己的桌面，全机安装使用公共桌面。静默新装默认省略桌面入口，可加 `-quiet DesktopShortcut=1` 创建。
+新装时，向导默认勾选「创建桌面快捷方式」。使用 2.3.1 安装向导升级时，已有页隐桌面快捷方式就默认勾选，没有则默认不勾选。你可以更改选择。勾选后，向导会创建或保留快捷方式，并让它指向所选安装目录。取消勾选会移除原有的页隐桌面快捷方式。
+
+仅为当前用户安装时，向导使用个人桌面。全机安装时使用公共桌面。静默新装默认省略桌面快捷方式，可加 `-quiet DesktopShortcut=1` 创建。
 
 从正式版 1.2.0、2.0.0 或 2.0.1 升级时，请使用原安装账户运行 2.1.2 安装向导。按向导提示验证设置和凭据、移除旧版后，再安装最新版。打开同版 Setup 可进入修复或卸载流程。使用条款和隐私说明可在安装前离线阅读。 [2.1.2 过渡版](https://github.com/WaterGauge/redactera/releases/tag/v2.1.2)
 
@@ -29,6 +38,13 @@
 打开 arm64 DMG，将应用拖到「应用程序」。需要计算文件摘要时，可运行 `shasum -a 256 "安装包文件名.dmg"`。法律文件可在映像中离线阅读。首次打开和从旧名版本升级见 [macOS 专用说明](../handbook/mac-signing-notarization.md)。
 
 ## English
+
+### Upgrading from 2.3.0 to 2.3.1
+
+Export any results you want to keep. In **设置** (Settings), open **更新** (Updates) and select **检查更新** (Check for updates). When 2.3.1 appears, select **下载更新** (Download update).
+
+- On **Windows**, select **安装更新** (Install update) and confirm that Redactera can close. On the **Installation options** page, keep the existing folder or choose a new one. The installation scope stays the same.
+- On **Mac**, select **显示安装文件** (Reveal installer), quit Redactera, open the DMG and drag Redactera to Applications to replace the older version.
 
 ### Upgrading from 2.2.0 to 2.3.0
 
@@ -50,7 +66,9 @@ On **Windows 11 x64**, run the offline Setup. The GitHub installer is unsigned. 
 
 To upgrade from 1.2.0, 2.0.0, or 2.0.1, first run the 2.1.2 setup wizard from the original Windows account. Follow the wizard to verify your settings and credentials and remove the old app, then install the latest version. [2.1.2 transition release](https://github.com/WaterGauge/redactera/releases/tag/v2.1.2)
 
-The desktop shortcut option is selected for a fresh install and cleared for an upgrade. Selecting it creates a missing shortcut. Setup preserves any existing shortcut. An install for all users uses the public desktop. For a quiet fresh install, add `-quiet DesktopShortcut=1` to create the shortcut.
+The wizard selects **Create a desktop shortcut** by default for a fresh install. During an upgrade, the 2.3.1 wizard selects it only if you already have a Redactera desktop shortcut. You can change the selection. Selecting it creates or keeps the shortcut and points it to the chosen installation folder. Clearing it removes the existing Redactera desktop shortcut.
+
+Setup uses your desktop for a per-user installation and the public desktop for an all-users installation. A quiet fresh install omits the shortcut by default. Add `-quiet DesktopShortcut=1` to create it.
 
 On an **Apple Silicon Mac**, open the arm64 DMG and drag the app to Applications. To calculate the file digest, run `shasum -a 256 "installer.dmg"`. For first launch and upgrades from the old app name, see the [macOS guide](../handbook/mac-signing-notarization.md).
 
