@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-23
+
 ### 简体中文
 
 原件和打码结果现在支持连续阅读和无级缩放。Windows 升级时可以更换安装位置。
@@ -10,7 +12,7 @@
 
 #### Windows 安装与更新
 
-- 升级时，安装向导会根据已有桌面快捷方式的状态默认勾选或取消勾选。你可以更改选择，保留的快捷方式会指向新位置。
+- 升级时可以更换安装目录。已有页隐桌面快捷方式时，安装向导默认勾选“创建桌面快捷方式”，没有时默认不勾选。勾选后会创建或更新快捷方式，使其指向所选目录。取消勾选会移除已有的快捷方式。
 
 #### PDF 预览
 
@@ -36,7 +38,7 @@ Scroll continuously and zoom smoothly in both original and redacted PDFs. On Win
 
 #### Windows installation and updates
 
-- The installer preselects the desktop shortcut option if you already have one. You can change the selection. Any shortcut you keep points to the new location.
+- You can change the installation folder during an upgrade. The installer selects the desktop shortcut option by default only if you already have a Redactera shortcut on your desktop. Select it to create or update the shortcut for the chosen folder. Clear it to remove an existing shortcut.
 
 #### PDF preview
 
