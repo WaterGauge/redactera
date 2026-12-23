@@ -2,6 +2,13 @@
 
 # 页隐 · Redactera
 
+> [!WARNING]
+> **临时安全提示（2026-12-23）｜请勿直接外发用页隐处理的高敏感文件。**
+>
+> 已确认 2.3.1 处理部分 PDF 时可能显示成功且没有警告，但仍有敏感文字未被遮盖、遮错位置，或有肉眼不可见的文字可被提取。2.0.0 起的多个旧版本也存在相关风险，请勿依赖回退旧版解决。
+>
+> 请复查此前导出或已发送的敏感文件。请对照原件逐页核对，并独立检查是否仍能提取敏感内容。仅凭黑块或搜索不到关键词无法确认安全。无法确认时，请暂停转发并用其他经验证的方式重新脱敏。
+
 页隐可以按关键词移除 PDF 中的敏感内容。无论是文字版、扫描件，还是两者混排的文档，都可以先逐处核对，再导出副本。默认在本机识别，文档留在设备上。
 
 [从 GitHub 下载](https://github.com/WaterGauge/redactera/releases) · [从腾讯源下载](https://cnb.cool/redactera/mirror/-/releases) · [English](#english)
@@ -37,6 +44,13 @@
 - [安全问题报告](SECURITY.md)、[AGPLv3 项目许可证](LICENSE)、[第三方组件许可](docs/public/licensing.md)、[使用条款](docs/legal/TERMS_OF_USE.zh-CN.md)
 
 ## English
+
+> [!WARNING]
+> **Temporary security notice (2026-12-23) | Please pause use of Redactera for highly sensitive documents intended for sharing.**
+>
+> On some PDFs, version 2.3.1 can report success without warning while missing sensitive text, redacting the wrong text, or leaving hidden text recoverable. Several earlier versions dating back to 2.0.0 share related risks. Do not rely on downgrading.
+>
+> Review sensitive files already exported or shared. Compare each page with the original and independently check for recoverable sensitive content. Black boxes and empty search results alone cannot establish safety. If in doubt, stop further sharing and redact again using another verified method.
 
 Redactera removes sensitive content from PDFs by keyword. It handles text, scanned pages and mixed documents. The interface is in Simplified Chinese.
 
