@@ -485,7 +485,7 @@ def test_oversize_scan_is_rejected_before_rendering_or_upload(mode, dpi):
 @pytest.mark.parametrize("mode", ["local", "baidu"])
 def test_large_scan_uses_actual_render_scale(mode):
     processor = PDFProcessor()
-    page = Mock(rect=fitz.Rect(0, 0, 1200, 1400))
+    page = Mock(number=0, rect=fitz.Rect(0, 0, 1200, 1400))
     page.get_pixmap.return_value.tobytes.return_value = b"synthetic"
     settings = normalize_settings({"ocr_mode": mode, "export_dpi": 300,
                                    "baidu_api_key": "synthetic", "baidu_secret_key": "synthetic"})
