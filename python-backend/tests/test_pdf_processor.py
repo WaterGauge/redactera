@@ -43,24 +43,6 @@ class TestPDFProcessor:
             assert mock_remove.call_count == 2
             assert processor._temp_files == []
 
-    def test_is_scanned_with_text(self):
-        """测试检测有文本的页面"""
-        processor = PDFProcessor()
-        mock_page = Mock()
-        mock_page.get_text.return_value = "Some text content"
-
-        result = processor._is_scanned(mock_page)
-        assert result == False
-
-    def test_is_scanned_without_text(self):
-        """测试检测扫描页面（无文本）"""
-        processor = PDFProcessor()
-        mock_page = Mock()
-        mock_page.get_text.return_value = ""
-
-        result = processor._is_scanned(mock_page)
-        assert result == True
-
     @patch('pdf_processor.requests.post')
     def test_get_baidu_token_success(self, mock_post):
         """测试成功获取百度 token"""
@@ -444,8 +426,10 @@ class TestPDFProcessor:
 
         doc = fitz.open()
         page = doc.new_page()
-        page.insert_text((72, 72), f"普通命中 {keyword}")
-        page.insert_text((72, 102), "跨行命中 ABC")
+        page.insert_text((72, 72), "普通命中", fontname="china-s")
+        page.insert_text((128, 72), keyword)
+        page.insert_text((72, 102), "跨行命中", fontname="china-s")
+        page.insert_text((128, 102), "ABC")
         page.insert_text((72, 132), "DEF")
         doc.save(input_path)
         doc.close()

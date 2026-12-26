@@ -210,6 +210,7 @@ export function registerCoreHandlers({
   });
 
   type OwnedOperation = { id: string; sender: WebContents; cloudRecipient?: string; cancelled: boolean; done: Promise<void>; settled: () => void };
+  const generatedPaths = new Set<string>();
   let processing: OwnedOperation | null = null;
   let completed: OwnedOperation | null = null;
   ipcMain.handle('pdf:cancel', async (event, operationId: unknown) => {
@@ -236,6 +237,10 @@ export function registerCoreHandlers({
       if (!supportsScope(ocr.ocr_mode, redaction_scope)) throw new Error('Unsupported OCR redaction scope');
       cloudRecipient = cloudOcrRecipient({ ocr_mode: ocr.ocr_mode, paddle_api_url: ocr.paddle_api_url ?? '' });
       payload.settings = { export_dpi, fuzzy_match_enabled, fuzzy_match_threshold, redaction_scope, ...ocr };
+    }
+    if (action === 'desensitize') {
+      for (const generated of generatedPaths) pathValidator.revokePath(generated);
+      generatedPaths.clear();
     }
     let settled!: () => void;
     const work = { id: operationId, sender: event.sender, cloudRecipient, cancelled: false,
@@ -277,6 +282,7 @@ export function registerCoreHandlers({
       });
       if (work.cancelled) throw new Error('Request cancelled');
       pathValidator.addAllowedPath(retained);
+      generatedPaths.add(retained);
       published = true;
       logger.log(`PDF action completed: ${action}`);
       return { ...result, [field]: retained };

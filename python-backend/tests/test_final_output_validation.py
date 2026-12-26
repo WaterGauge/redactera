@@ -5,7 +5,7 @@ from typing import Any
 import pymupdf as fitz
 import pytest
 
-from pdf_processor import PDFProcessor
+from pdf_processor import PDFProcessor, PageText
 
 
 def source_pdf(path: Path, pages: int = 2) -> None:
@@ -66,4 +66,5 @@ def test_inconsistent_report_is_rejected(tmp_path: Path, report: dict[str, Any])
     target = tmp_path / "saved.pdf"
     source_pdf(target)
     with pytest.raises(ValueError, match="输出文件检查未通过"):
-        PDFProcessor._validate_final_output(str(target), report)
+        with fitz.open(target) as doc:
+            PDFProcessor._validate_final_output(str(target), report, [PageText.read(page) for page in doc])
