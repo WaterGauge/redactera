@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import time
 import zipfile
+from array import array
 from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence, Union
@@ -25,6 +26,52 @@ from request_context import check_deadline, report_progress, request_timeout, wa
 from diagnostics import UserFacingError, log_event
 from local_ocr import fit_local_span, read_ocr_data
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
+
+
+@dataclass
+class PageText:
+    text: str
+    origins: array
+
+    @classmethod
+    def read(cls, page: fitz.Page) -> PageText:
+        spans = page.get_texttrace()
+        check_pdf_errors(page.number)
+        letters = []
+        origins = array("f")
+        for span in spans:
+            if span["type"] not in (0, 1):
+                continue  # ignore_text is deliberately omitted by the PDF device.
+            if span["opacity"] == 0:
+                raise UserFacingError(f"第{page.number + 1}页含不可见文字，已停止处理。")
+            for code, _, origin, _ in span["chars"]:
+                letters.append(chr(code))
+                origins.extend(origin)
+        return cls("".join(letters), origins)
+
+    def verify(self, page: fitz.Page) -> None:
+        actual = PageText.read(page)
+        # Allow sub-point rounding from PDF number serialization.
+        if ("\ufffd" in actual.text or actual.text != self.text
+                or any(abs(a - b) > 0.1 for a, b in zip(actual.origins, self.origins))):
+            raise UserFacingError(f"第{page.number + 1}页文字或位置发生变化，已停止处理。")
+        # Suppress inferred spacing only. Keep encoded spaces and exclude
+        # clipped characters, without substituting CIDs for unknown Unicode.
+        flags = (fitz.TEXTFLAGS_TEXT & ~fitz.TEXT_USE_CID_FOR_UNKNOWN_UNICODE) | fitz.TEXT_INHIBIT_SPACES
+        extracted = page.get_text(flags=flags)
+        check_pdf_errors(page.number)
+        if extracted.replace("\n", "") != self.text:
+            raise UserFacingError(f"第{page.number + 1}页文字被裁剪或无法可靠识别，已停止处理。")
+
+
+def check_pdf_errors(index: Optional[int] = None) -> None:
+    warnings = fitz.TOOLS.mupdf_warnings()
+    location = "PDF" if index is None else f"第{index + 1}页"
+    if "the pdf device does not support image masks" in warnings:
+        raise UserFacingError(f"{location}图像蒙版无法可靠保留，已停止处理。")
+    if "error:" in warnings or "encountered syntax errors" in warnings:
+        raise UserFacingError(f"{location}内容解析失败，已停止处理。")
+
 
 ProgressCallback = Callable[[str], None]
 OcrTokenLike = Union[Mapping[str, Any], Sequence[Any]]
@@ -227,11 +274,6 @@ class PDFProcessor:
         except OSError as exc:
             log_event('cleanup.failed', error=exc)
 
-    def _is_scanned(self, page: fitz.Page) -> bool:
-        """Return True when a page has no text layer and likely needs OCR."""
-
-        return len(page.get_text().strip()) == 0
-
     @staticmethod
     def _fits_ocr_budget(page: fitz.Page, dpi: int) -> bool:
         width: float = page.rect.width * dpi / 72
@@ -325,6 +367,7 @@ class PDFProcessor:
         finally:
             mupdf.fz_close_device(device)
         buffer = mupdf.fz_new_buffer_from_pixmap_as_png(pixmap, mupdf.FzColorParams())
+        check_pdf_errors(page.number)
         return bytes(mupdf.fz_buffer_extract_copy(buffer))
 
     def _get_outline_ocr_data(self, page: fitz.Page, settings: RedactionSettings) -> tuple[dict[str, Any] | None, WarningDict | None]:
@@ -402,6 +445,7 @@ class PDFProcessor:
             raise ValueError("api_key and secret_key cannot be empty")
         dpi = self._scan_dpi(page, dpi)
         pix = page.get_pixmap(dpi=dpi, alpha=False)
+        check_pdf_errors(page.number)
         image_b64 = base64.b64encode(pix.tobytes("png")).decode()
         token = self._get_baidu_token(api_key, secret_key)
         url = f"https://aip.baidubce.com/rest/2.0/ocr/v1/general?access_token={token}"
@@ -1275,7 +1319,7 @@ class PDFProcessor:
 
     def _visible_page_copy(
         self, source: fitz.Document,
-    ) -> tuple[fitz.Document, list[list[fitz.Quad]], list[bool], dict[str, Any]]:
+    ) -> tuple[fitz.Document, list[list[fitz.Quad]], list[bool], dict[str, Any], list[PageText]]:
         """Rewrite visible drawing operations without grafting private objects."""
 
         if not source.is_pdf:
@@ -1302,6 +1346,7 @@ class PDFProcessor:
             ):
                 raise UserFacingError("暂不处理带数字签名的PDF，请先生成无签名的静态副本")
 
+        expected: list[PageText] = []
         geometry: list[tuple[Any, Any, int, float]] = []
         redactions: list[list[fitz.Quad]] = []
         inline_pages: list[bool] = []
@@ -1346,6 +1391,7 @@ class PDFProcessor:
                         summary["annotations"] += 1
             finally:
                 page.set_rotation(source_rotation)
+            expected.append(PageText.read(page))
             redactions.append(page_redactions)
             summary["applied_redactions"] += len(page_redactions)
 
@@ -1356,6 +1402,7 @@ class PDFProcessor:
         with fitz.open(stream=self._render_visible_pdf(source), filetype="pdf") as visible, fitz.open() as clean:
             for page in visible:
                 self._clear_outside_image_pixels(page)
+                check_pdf_errors(page.number)
             summary["font_programs"] = self._clean_font_metadata(visible)
             for index, (media, crop, rotation, unit) in enumerate(geometry):
                 page = clean.new_page(width=media.width, height=media.height)
@@ -1370,7 +1417,7 @@ class PDFProcessor:
             # Decode images before Flate compression so passthrough JPEG EXIF
             # and other compressed-image wrappers cannot retain private data.
             data = clean.tobytes(garbage=4, deflate=True, expand=1)
-        return fitz.open(stream=data, filetype="pdf"), redactions, inline_pages, summary
+        return fitz.open(stream=data, filetype="pdf"), redactions, inline_pages, summary, expected
 
     @staticmethod
     def _render_visible_pdf(
@@ -1400,6 +1447,7 @@ class PDFProcessor:
                     mupdf.fz_run_page(page, device, mupdf.FzMatrix(), mupdf.FzCookie())
             finally:
                 mupdf.fz_close_device(device)
+            check_pdf_errors(index)
             obj = mupdf.pdf_add_page(output, bounds, 0, resources, contents)
             mupdf.pdf_insert_page(output, -1, obj)
         options = mupdf.PdfWriteOptions()
@@ -1410,6 +1458,7 @@ class PDFProcessor:
         target = mupdf.FzOutput(buffer)
         mupdf.pdf_write_document(output, target, options)
         target.fz_close_output()
+        check_pdf_errors()
         return bytes(mupdf.fz_buffer_extract_copy(buffer))
 
     @staticmethod
@@ -1502,7 +1551,8 @@ class PDFProcessor:
     def _apply_page_redactions(
         self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], source_inline: bool = False,
         *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
-    ) -> None:
+    ) -> Optional[PageText]:
+        expected = None
         image_hit = any((rect.rect if isinstance(rect, fitz.Quad) else rect).intersects(fitz.Rect(info["bbox"]))
                         for rect in rects for info in page.get_image_info())
         if image_hit and (source_inline or self._page_has_inline_images(page)):
@@ -1516,6 +1566,7 @@ class PDFProcessor:
             if rects:
                 page.apply_redactions(fitz.mupdf.PDF_REDACT_IMAGE_PIXELS,
                                       fitz.mupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED, 0)
+                expected = PageText.read(page)
                 # Remove now-empty clip scopes before checking retained
                 # geometry. This also handles a Form viewport intersecting a
                 # padded keyword or entirely covered by an existing Redact.
@@ -1538,6 +1589,10 @@ class PDFProcessor:
                 shape.commit()
         finally:
             page.set_rotation(rotation)
+
+        if expected is not None:
+            expected.verify(page)
+        return expected
 
     def _review_region(
         self, page: fitz.Page, rect: Union[fitz.Rect, fitz.Quad], origin: str,
@@ -1692,30 +1747,42 @@ class PDFProcessor:
         matched_keywords: set[str] = set()
         review_regions: list[dict[str, Any]] = []
 
+        fitz.TOOLS.reset_mupdf_warnings()
         with fitz.open(normalized_path) as source:
-            clean_document, existing_redactions, source_inline, sanitization = self._visible_page_copy(source)
+            clean_document, existing_redactions, source_inline, sanitization, expected = self._visible_page_copy(source)
         with ExitStack() as processing:
             # The serial worker can reuse the token across pages of this document.
             processing.callback(self._baidu_token_cache.clear)
             document = processing.enter_context(clean_document)
+            check_pdf_errors()
+            ocr_pages = set()
             for index, prior_rects in enumerate(existing_redactions):
+                check_deadline()
+                page = document[index]
+                expected[index].verify(page)
                 if prior_rects:
-                    self._apply_page_redactions(document[index], prior_rects, source_inline[index], mask_rects=[])
+                    updated = self._apply_page_redactions(page, prior_rects, source_inline[index], mask_rects=[])
+                    if updated is not None:
+                        expected[index] = updated
                     for prior_rect in prior_rects:
                         region = self._review_region(document[index], prior_rect, "existing", [], f"r{len(review_regions) + 1}")
                         if region is not None:
                             review_regions.append(region)
-            has_text = [not self._is_scanned(page) for page in document]
-            # Inspect displayed images, including inline and Form images,
-            # rather than counting possibly unused resource-table entries.
-            page_images = [page.get_image_info() for page in document]
-            ocr_pages = {index for index in range(len(document))
-                         if not has_text[index] or page_images[index]}
+                # Only displayed images require OCR, including inline and Form images.
+                if not expected[index].text.strip() or page.get_image_info():
+                    ocr_pages.add(index)
+                check_pdf_errors(index)
             if normalized_settings.ocr_mode == "paddle" and ocr_pages:
                 fd, ocr_path = tempfile.mkstemp(suffix=".pdf")
                 os.close(fd)
                 self._temp_files.append(ocr_path)
                 document.save(ocr_path, garbage=4, deflate=True)
+                with fitz.open(ocr_path) as upload:
+                    if upload.page_count != len(expected):
+                        raise UserFacingError("PDF内容解析失败，已停止处理。")
+                    for page in upload:
+                        check_deadline()
+                        expected[page.number].verify(page)
                 all_pages = self._fetch_paddle_all_pages(
                     ocr_path,
                     normalized_settings.paddle_api_url,
@@ -1765,13 +1832,14 @@ class PDFProcessor:
                         warning["page"] = page_num + 1
                         warnings.append(warning)
 
+                has_text = bool(expected[page_num].text.strip())
                 page_paragraphs: dict[str, fitz.Rect] = {}
                 for keyword in keywords:
                     check_deadline()
                     rects: list[fitz.Rect] = []
                     keyword_warnings: list[WarningDict] = []
                     text_details: list[tuple[fitz.Rect, bool]] = []
-                    if has_text[page_num]:
+                    if has_text:
                         rects, keyword_warnings = self._find_text_rects(page, keyword, normalized_settings, text_details)
                     keyword_details.extend((keyword, rect, method) for rect, method in text_details)
                     if ocr_data is not None:
@@ -1813,8 +1881,11 @@ class PDFProcessor:
                     if rects:
                         matched_keywords.add(keyword)
 
-                self._apply_page_redactions(page, page_redactions, source_inline[page_num],
+                updated = self._apply_page_redactions(page, page_redactions, source_inline[page_num],
                     mask_rects=[*existing_redactions[page_num], *page_redactions])
+                check_pdf_errors(page_num)
+                if updated is not None:
+                    expected[page_num] = updated
                 for rect in page_redactions:
                     region = self._review_region(page, rect, "keyword",
                         [keyword for keyword, candidate in keyword_rects if rect.contains(candidate)],
@@ -1846,14 +1917,14 @@ class PDFProcessor:
                     "请核对原件和输入内容，必要时更换识别方式重试。", "document"))
         review = {"version": 1, "pageCount": len(existing_redactions), "regions": review_regions}
         report_progress('validating', '正在检查输出文件…')
-        self._validate_final_output(output_path, review)
+        self._validate_final_output(output_path, review, expected)
         result: dict[str, Any] = {"output_path": output_path, "sanitization": sanitization, "review": review}
         if warnings:
             result["warnings"] = warnings
         return result
 
     @staticmethod
-    def _validate_final_output(output_path: str, report: dict[str, Any]) -> None:
+    def _validate_final_output(output_path: str, report: dict[str, Any], expected: Sequence[PageText]) -> None:
         """Check the closed, saved file before it can become an exportable result.
 
         This checks file/report integrity, not whether OCR found every secret.
@@ -1873,6 +1944,9 @@ class PDFProcessor:
                     check_deadline()
                     if not all(math.isfinite(value) and value > 0 for value in (page.rect.width, page.rect.height)):
                         raise ValueError(invalid)
+                    expected[page.number].verify(page)
+        except UserFacingError:
+            raise
         except (RuntimeError, fitz.FileDataError, fitz.EmptyFileError) as error:
             raise ValueError(invalid) from error
         ids: set[str] = set()

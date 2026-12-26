@@ -27,6 +27,9 @@ if __name__ == '__main__' and sys.argv[1:] == ['--session-probe']:
     sys.exit(0)
 
 import logging
+if __name__ == '__main__':
+    # Keep native messages off the JSON stream, including during import.
+    os.environ['PYMUPDF_MESSAGE'] = 'logging:'
 from pymupdf import FileDataError, EmptyFileError
 from windows_lifecycle import worker_identity
 from datetime import datetime
