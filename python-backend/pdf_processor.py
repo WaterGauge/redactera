@@ -28,6 +28,34 @@ from local_ocr import fit_local_span, read_ocr_data
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
 
 
+class _TextClipCheck(fitz.mupdf.FzDevice2):
+    """Extraction uses clip bounds, which can include holes and gaps."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.complex_depth = 0
+        self.unsafe = False
+        self.use_virtual_clip_path()
+        self.use_virtual_pop_clip()
+        self.use_virtual_fill_text()
+        self.use_virtual_stroke_text()
+
+    def clip_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, scissor: Any) -> None:
+        if not self.complex_depth and not fitz.mupdf.ll_fz_path_is_rect(path, ctm):
+            self.complex_depth = self.m_internal.container_len
+
+    def pop_clip(self, ctx: Any) -> None:
+        # MuPDF has already popped this scope. Keep any outer complex clip.
+        if self.m_internal.container_len < self.complex_depth:
+            self.complex_depth = 0
+
+    def fill_text(self, ctx: Any, text: Any, *args: Any) -> None:
+        if self.complex_depth:
+            self.unsafe = True
+
+    stroke_text = fill_text
+
+
 @dataclass
 class PageText:
     text: str
@@ -36,6 +64,12 @@ class PageText:
     @classmethod
     def read(cls, page: fitz.Page) -> PageText:
         spans = page.get_texttrace()
+        if spans:
+            clips = _TextClipCheck()
+            fitz.mupdf.fz_run_page_contents(page.this, clips, fitz.mupdf.FzMatrix(), fitz.mupdf.FzCookie())
+            fitz.mupdf.fz_close_device(clips)
+            if clips.unsafe:
+                raise UserFacingError(f"第{page.number + 1}页文字受复杂裁剪，无法确认可见范围，已停止处理。")
         check_pdf_errors(page.number)
         letters = []
         origins = array("f")

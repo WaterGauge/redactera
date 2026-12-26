@@ -38,6 +38,54 @@ def test_bad_second_page_stops_before_cloud_or_delivery(tmp_path, kind):
         processor.cleanup()
 
 
+@pytest.mark.parametrize("clip", [
+    b"0 0 595 842 re 30 710 250 55 re W* n",
+    b"0 0 m 595 0 l 595 842 l h W n",
+    b"0 0 15 842 re 560 0 30 842 re W n",
+])
+def test_unselected_text_inside_complex_clip_stops_delivery_and_upload(tmp_path, clip):
+    source = tmp_path / "source.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((50, 60), "TARGET")
+        page = doc.new_page()
+        page.insert_text((50, 50), "PUBLIC")
+        page.insert_text((50, 100), "PRIVATE")
+        xref = page.get_contents()[-1]
+        doc.update_stream(xref, b"q " + clip + b" " + doc.xref_stream(xref) + b" Q")
+        doc.save(source)
+        doc.new_page()
+        doc.save(tmp_path / "scan.pdf")
+    processor = PDFProcessor()
+    try:
+        with pytest.raises(UserFacingError, match="第2页.*裁剪"):
+            processor.desensitize(str(source), ["TARGET"])
+        with patch.object(processor, "_fetch_paddle_all_pages") as upload:
+            with pytest.raises(UserFacingError, match="第2页.*裁剪"):
+                processor.desensitize(str(tmp_path / "scan.pdf"), ["TARGET"], settings("paddle"))
+            upload.assert_not_called()
+    finally:
+        processor.cleanup()
+
+
+def test_finished_complex_clip_and_ordinary_text_clip_are_safe(tmp_path):
+    source = tmp_path / "source.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((50, 100), "PUBLIC")
+        xref = page.get_contents()[-1]
+        doc.update_stream(xref, b"q 0 0 m 50 0 l 50 50 l h W n 0 0 40 10 re f Q "
+                          b"q 20 700 250 100 re W n " + doc.xref_stream(xref) + b" Q")
+        page.insert_text((50, 200), "TARGET")
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        result = processor.desensitize(str(source), ["TARGET"])
+        with fitz.open(result["output_path"]) as saved:
+            assert saved[0].get_text().strip() == "PUBLIC"
+    finally:
+        processor.cleanup()
+
+
 def test_saved_text_changed_without_changing_page_count(tmp_path, monkeypatch):
     source = tmp_path / "source.pdf"
     with fitz.open() as doc:
