@@ -28,6 +28,9 @@ from local_ocr import fit_local_span, read_ocr_data
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
 
 
+CLIPPED_TEXT_ERROR = "第{}页文字被裁剪或无法可靠识别，已停止处理。"
+
+
 class _TextClipCheck(fitz.mupdf.FzDevice2):
     """Extraction uses clip bounds, which can include holes and gaps."""
 
@@ -69,7 +72,7 @@ class PageText:
             fitz.mupdf.fz_run_page_contents(page.this, clips, fitz.mupdf.FzMatrix(), fitz.mupdf.FzCookie())
             fitz.mupdf.fz_close_device(clips)
             if clips.unsafe:
-                raise UserFacingError(f"第{page.number + 1}页文字受复杂裁剪，无法确认可见范围，已停止处理。")
+                raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
         check_pdf_errors(page.number)
         letters = []
         origins = array("f")
@@ -95,7 +98,7 @@ class PageText:
         extracted = page.get_text(flags=flags)
         check_pdf_errors(page.number)
         if extracted.replace("\n", "") != self.text:
-            raise UserFacingError(f"第{page.number + 1}页文字被裁剪或无法可靠识别，已停止处理。")
+            raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
 
 
 def check_pdf_errors(index: Optional[int] = None) -> None:

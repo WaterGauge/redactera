@@ -57,10 +57,11 @@ def test_unselected_text_inside_complex_clip_stops_delivery_and_upload(tmp_path,
         doc.save(tmp_path / "scan.pdf")
     processor = PDFProcessor()
     try:
-        with pytest.raises(UserFacingError, match="第2页.*裁剪"):
+        reason = "^第2页文字被裁剪或无法可靠识别，已停止处理。$"
+        with pytest.raises(UserFacingError, match=reason):
             processor.desensitize(str(source), ["TARGET"])
         with patch.object(processor, "_fetch_paddle_all_pages") as upload:
-            with pytest.raises(UserFacingError, match="第2页.*裁剪"):
+            with pytest.raises(UserFacingError, match=reason):
                 processor.desensitize(str(tmp_path / "scan.pdf"), ["TARGET"], settings("paddle"))
             upload.assert_not_called()
     finally:

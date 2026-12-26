@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { errorCode, pdfIntegrityError, userError } from '../utils/userError';
 
 describe('actionable error messages', () => {
-  it('displays only the controlled PDF reason and page number', () => {
-    const reason = '第9页文字或位置发生变化，已停止处理。';
+  it.each([
+    '第9页文字或位置发生变化，已停止处理。',
+    '第2页文字被裁剪或无法可靠识别，已停止处理。',
+  ])('displays only the controlled PDF reason and page number: %s', (reason) => {
+    expect(pdfIntegrityError(reason)).toBe(reason);
     expect(pdfIntegrityError(new Error("Error invoking remote method 'pdf:process': Error: " + reason))).toBe(reason);
     expect(pdfIntegrityError(reason + ' private')).toBeUndefined();
   });
