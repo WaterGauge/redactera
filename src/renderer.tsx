@@ -215,7 +215,7 @@ function App({ initialStatus = '', upgrade }: { initialStatus?: string; upgrade?
       <footer className="bottom">
         {noticeError && <span role="alert">{noticeError}<button className="btn-inline" onClick={() => setNoticeError('')}>{copy.close}</button></span>}
         <div data-testid="status-bar" className={`status-bar ${statusClass}`} role="status" aria-live="polite" aria-atomic="true">
-          <span>{isError ? copy.error(errorMessages[status.error]) : status || (currentResult ? copy.generated : fileName ? copy.imported : copy.ready)}</span>
+          <span>{isError ? copy.error(status.detail ?? errorMessages[status.error]) : status || (currentResult ? copy.generated : fileName ? copy.imported : copy.ready)}</span>
           {isProcessing && <div className="progress-track" role="progressbar" aria-label={copy.progress} aria-valuemin={0}
             aria-valuemax={measured ? progress?.total : undefined} aria-valuenow={measured ? progress?.completed : undefined}>
             <span className={measured ? 'progress-measured' : 'progress-indeterminate'}

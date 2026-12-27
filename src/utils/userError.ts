@@ -7,6 +7,13 @@ for (const key of Object.keys(actionErrors) as (keyof typeof actionErrors)[]) {
   if (key !== 'available') knownErrors.set(actionErrors[key], key);
 }
 
+export function pdfIntegrityError(error: unknown): string | undefined {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const message = raw.replace(/^Error invoking remote method 'pdf:process': (?:Error: )?/, '');
+  return /^(?:第[1-9]\d*页|PDF)(?:内容解析失败|图像蒙版无法可靠保留|含不可见文字|文字或位置发生变化|文字被裁剪或无法可靠识别)，已停止处理。$/.test(message)
+    ? message : undefined;
+}
+
 /** Translate known failures; never echo arbitrary paths, provider bodies or credentials. */
 export function errorCode(error: unknown, context: ErrorContext): ErrorCode {
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';

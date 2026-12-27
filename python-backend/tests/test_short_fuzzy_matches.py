@@ -4,7 +4,7 @@ from pathlib import Path
 import pymupdf as fitz
 import pytest
 
-from pdf_processor import PDFProcessor, normalize_settings
+from pdf_processor import PDFProcessor, PageText, normalize_settings
 
 
 @pytest.fixture
@@ -130,4 +130,5 @@ def test_final_report_rejects_invalid_match_kind_extensions(processor, tmp_path,
     result = processor.desensitize(str(source), ["SECRET"], {})
     result["review"]["regions"][0]["matchKinds"] = kinds
     with pytest.raises(ValueError, match="输出文件检查未通过"):
-        processor._validate_final_output(result["output_path"], result["review"])
+        with fitz.open(result["output_path"]) as doc:
+            processor._validate_final_output(result["output_path"], result["review"], [PageText.read(doc[0])])

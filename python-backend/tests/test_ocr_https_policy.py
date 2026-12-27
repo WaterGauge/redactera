@@ -73,7 +73,7 @@ def test_baidu_never_follows_a_redirect_to_http(monkeypatch, stage, status):
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     monkeypatch.setattr("pdf_processor.time.sleep", lambda _: None)
     processor = PDFProcessor()
-    page = Mock(rect=Mock(width=600, height=800))
+    page = Mock(number=0, rect=Mock(width=600, height=800))
     page.get_pixmap.return_value.tobytes.return_value = b"synthetic image"
     with pytest.raises(RuntimeError, match="redirect"):
         if stage == "token":
@@ -107,7 +107,7 @@ def test_baidu_https_success_keeps_original_body_and_auth_flow(monkeypatch, stag
         assert "client_secret=synthetic" in str(sent[0].body)
     else:
         monkeypatch.setattr(processor, "_get_baidu_token", lambda *args: "synthetic")
-        page = Mock(rect=Mock(width=600, height=800)); page.get_pixmap.return_value.tobytes.return_value = b"synthetic image"
+        page = Mock(number=0, rect=Mock(width=600, height=800)); page.get_pixmap.return_value.tobytes.return_value = b"synthetic image"
         assert processor._get_page_ocr_data_baidu(page, "synthetic", "synthetic")["tokens"] == []
         assert "access_token=synthetic" in sent[0].url
     assert len(sent) == 1 and sent[0].url.startswith("https://")

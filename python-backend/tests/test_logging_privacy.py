@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pymupdf as fitz
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,13 +15,22 @@ SECRET = 'SYNTHETIC_凭证_"token\\keyword\nDOC_CONTENT'
 @pytest.mark.parametrize('debug', [False, True])
 def test_cli_diagnostics_do_not_echo_inputs_or_errors_but_keep_protocol(tmp_path, enabled, debug):
     path = tmp_path / 'SYNTHETIC_DOCUMENT.pdf'
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((50, 60), "PUBLIC")
+        doc.save(tmp_path / "good.pdf")
+        stream = page.get_contents()[0]
+        doc.update_stream(stream, doc.xref_stream(stream) + b" /SYNTHETIC_PRIVATE Do")
+        doc.save(path)
     logfile = tmp_path / 'application.log'
     env = {**os.environ, 'LOG_ENABLED': str(int(enabled)), 'LOG_FILE_PATH': str(logfile), 'DEBUG_MODE': str(int(debug))}
     for key in ('PDF_DESENSITIZATION_TEMP_ROOT', 'PDF_DESENSITIZATION_SESSION', 'PDF_DESENSITIZATION_GENERATION'):
         env.pop(key, None)
     payload = {'file_path': str(path), 'keywords': [SECRET], 'settings': {'paddle_token': SECRET}}
     lines = [f'{{"token":{json.dumps(SECRET)}, BROKEN', json.dumps({'action': SECRET, 'generation': 'one', 'requestId': SECRET, 'payload': payload}),
-             json.dumps({'action': 'desensitize', 'generation': 'one', 'requestId': 'req-control', 'payload': payload})]
+             json.dumps({'action': 'desensitize', 'generation': 'one', 'requestId': 'req-control', 'payload': payload}),
+             json.dumps({'action': 'desensitize', 'generation': 'one', 'requestId': 'next',
+                         'payload': {**payload, 'file_path': str(tmp_path / 'good.pdf')}})]
     result = subprocess.run([sys.executable, str(ROOT / 'main.py')], input='\n'.join(lines) + '\n', text=True,
                             capture_output=True, env=env, timeout=20, check=True)
     logs = (logfile.read_text() if logfile.exists() else '') + result.stderr
@@ -29,11 +39,12 @@ def test_cli_diagnostics_do_not_echo_inputs_or_errors_but_keep_protocol(tmp_path
     from build_info import source_contract
     assert responses[0] == {'type': 'ready', **source_contract()}
     responses = [row for row in responses if row['type'] != 'progress']
-    assert len(responses) == 3
+    assert len(responses) == 4
+    assert responses[3]["success"] and responses[3]["requestId"] == "next"
     assert all(row['type'] == 'result' and row['generation'] == 'one' for row in responses[1:])
     assert responses[1]['requestId'] == SECRET and responses[1]['success'] is False
     assert responses[2]['requestId'] == 'req-control' and responses[2]['success'] is False
-    assert 'SYNTHETIC' not in responses[2]['error'] and str(path) not in responses[2]['error']
+    assert responses[2]["error"] == "第1页内容解析失败，已停止处理。"
     assert not enabled or 'desensitize' in logs
     assert 'ERROR' in logs  # Errors remain observable without their bodies.
 

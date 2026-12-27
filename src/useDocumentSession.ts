@@ -6,7 +6,7 @@ import type { AppSettings, DesensitizationWarning, SanitizationSummary } from '.
 import { DEFAULT_SETTINGS, effectiveOcrMode, supportsScope } from './types/settings';
 import { workbench as copy } from './data/workbench.zh-CN';
 import { actionErrors, type ErrorCode } from './data/errors.zh-CN';
-import { errorCode } from './utils/userError';
+import { errorCode, pdfIntegrityError } from './utils/userError';
 import { backendStartupCode } from './utils/backendStartupFailure';
 import { readKeywords, keywordMaskCount, needsExportDecision, exportName } from './workflow';
 
@@ -42,7 +42,7 @@ interface Session {
   input: InputSnapshot;
   result: ProcessedResult | null;
   operation: Operation | null;
-  status: string | { error: ErrorCode };
+  status: string | { error: ErrorCode; detail?: string };
   progress: ProcessingProgress | null;
   fileLoading: boolean;
   settingsReady: boolean;
@@ -271,7 +271,8 @@ export function useDocumentSession(initialStatus: string) {
     const current = sessionRef.current;
     const options = current.operation?.options;
     const retryExport = options && current.result && resultReady(current) ? { result: current.result, options } : null;
-    commit({ ...current, status: { error: errorCode(error, retryExport ? 'export' : 'process') }, retryExport });
+    commit({ ...current, status: { error: errorCode(error, retryExport ? 'export' : 'process'),
+      detail: pdfIntegrityError(error) }, retryExport });
   };
 
   const runBackend = async (operation: Operation, action: string, payload: Record<string, unknown>) => {

@@ -45,6 +45,7 @@ function createHarness() {
     mainWindowProvider: vi.fn(() => ({ isDestroyed: vi.fn(() => false), webContents: sender })),
     pathValidator: {
       addAllowedPath: vi.fn(),
+      revokePath: vi.fn(),
       setWriteTarget: vi.fn(),
       clearWriteTarget: vi.fn(),
       claimWriteTarget: vi.fn((file: string | null): WriteTarget | null => file ? ({filePath: file, realParent: path.dirname(file)}) : null),
@@ -262,6 +263,10 @@ describe('registerCoreHandlers', () => {
       expect(await save({}, {})).toBe(exported);
       await expect(copy({}, result.output_path, exported)).resolves.toEqual({ success: true });
       expect(fs.readFileSync(exported)).toEqual(bytes);
+      dependencies.pythonProcessManager.send.mockRejectedValueOnce(new Error('第2页内容解析失败，已停止处理。'));
+      await expect(processPDF({}, { operationId: 'ui-2', action: 'desensitize',
+        payload: { file_path: selected, keywords: ['SECOND'] } })).rejects.toThrow('第2页');
+      await expect(copy({}, result.output_path, exported)).rejects.toThrow('source file is not allowlisted');
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
 });

@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { errorCode, userError } from '../utils/userError';
+import { errorCode, pdfIntegrityError, userError } from '../utils/userError';
 
 describe('actionable error messages', () => {
+  it.each([
+    '第9页文字或位置发生变化，已停止处理。',
+    '第2页文字被裁剪或无法可靠识别，已停止处理。',
+  ])('displays only the controlled PDF reason and page number: %s', (reason) => {
+    expect(pdfIntegrityError(reason)).toBe(reason);
+    expect(pdfIntegrityError(new Error("Error invoking remote method 'pdf:process': Error: " + reason))).toBe(reason);
+    expect(pdfIntegrityError(reason + ' private')).toBeUndefined();
+  });
+
   it('explains an actual Electron file permission rejection without its path or channel', () => {
     const error = new Error("Error invoking remote method 'pdf:process': Error: EPERM: operation not permitted, open '/private/customer.pdf'");
     expect(errorCode(error, 'open')).toBe('openDenied');
