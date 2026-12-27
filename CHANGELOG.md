@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-27
+
+### 简体中文
+
+这是一次安全更新。为降低漏遮、错遮和隐藏文字残留的风险，页隐会停止处理部分无法可靠核对的 PDF。请复查此前导出或发送的敏感文件。
+
+**安全**
+
+- 2.3.1 和部分旧版本处理某些 PDF 时，可能在未发出警告的情况下漏掉敏感文字、遮错位置，或留下仍能提取的隐藏文字。回退旧版无法规避这些风险。
+- 页隐会在识别前、删除内容后和保存时核对文字及其位置。发现文字丢失、错位，或因复杂裁剪、图像蒙版等原因无法可靠处理时，会停止整份任务并提示原因。即使文字在屏幕上显示正常，页隐也可能因无法核实裁剪范围而停止处理。
+- 未通过清理检查的副本不会提交给在线识别服务。处理失败后，无法导出部分结果或本次处理前的旧结果。
+- 请对照原件逐页核对，并独立检查敏感内容是否仍能提取。仅凭黑块或搜索不到关键词无法确认安全。无法确认时，请暂停转发并使用其他经验证的方式重新脱敏。
+
+### English
+
+This security update reduces the risk of missed or misplaced redactions and recoverable hidden text. Redactera now stops processing some PDFs it cannot reliably verify. Please review sensitive files you previously exported or shared.
+
+**Security**
+
+- On some PDFs, version 2.3.1 and several earlier versions could miss sensitive text, redact the wrong location, or leave hidden text recoverable without warning. Downgrading cannot reliably prevent these problems.
+- Redactera checks text and its position before recognition, after removing content, and when saving. If text disappears or moves, or if complex clipping or image masks prevent reliable processing, Redactera stops the entire job and explains why. This can also affect PDFs whose text looks correct on screen.
+- Redactera only sends copies to online recognition services after they pass the cleanup checks. If processing fails, you cannot export a partial result or a previous result from the same session.
+- Compare each page with the original and independently check whether sensitive content can still be extracted. Black boxes or an unsuccessful keyword search alone cannot establish that a file is safe to share. If in doubt, stop sharing the file and redact it again using another verified method.
+
 ## [2.3.1] - 2026-12-23
 
 ### 简体中文
