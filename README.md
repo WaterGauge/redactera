@@ -7,7 +7,9 @@
 >
 > 2.3.1 和部分更早版本处理某些 PDF 时，可能在没有警告的情况下漏遮、遮错位置，或留下仍可提取的隐藏文字。升级不会改变已导出的文件。请对照原件逐页核对，并独立检查敏感内容能否提取。仅凭黑块或搜索不到关键词无法确认安全。无法确认时，请暂停转发，用其他经验证的方式重新脱敏。
 >
-> 2.3.2 加强了对文字和位置的核对。遇到无法可靠处理的 PDF，页隐会停止整份任务并说明原因。请勿回退旧版绕过提示。我们计划在 2.3.3 中保留这些安全检查，改善对部分含嵌入中文字体、图片或表格的 PDF 的支持。
+> **导出前请检查关键词前后需要保留的文字。** 在 2.3.2 中，如果关键词是连续中文或英文单词的一部分，「常规」和「严格」都可能把整串文字一起删除，且没有额外提示。若预览中缺少应保留的内容，请勿使用该结果。
+>
+> 2.3.2 加强了对文字和位置的核对。遇到无法可靠处理的 PDF，页隐会停止整份任务并说明原因。请勿回退旧版绕过提示。我们计划在 2.3.3 中保留这些安全检查，改善对嵌入中文字体、图片和表格的处理。
 
 页隐可以按关键词移除 PDF 中的敏感内容。无论是文字版、扫描件，还是两者混排的文档，都可以先逐处核对，再导出副本。默认在本机识别，文档留在设备上。
 
@@ -50,7 +52,9 @@
 >
 > On some PDFs, version 2.3.1 and several earlier versions could miss sensitive text, redact the wrong location, or leave hidden text recoverable without warning. Upgrading does not change existing exports. Compare each page with the original and independently check whether sensitive content can still be extracted. Black boxes or an unsuccessful keyword search alone cannot establish safety. If in doubt, stop sharing the file and redact it again using another verified method.
 >
-> Version 2.3.2 adds checks for text and its position. If Redactera cannot process a PDF reliably, it stops the entire job and explains why. Do not downgrade to bypass these checks. Version 2.3.3 is planned to improve support for some PDFs with embedded Chinese fonts, images, or tables while keeping these safeguards in place.
+> **Before exporting, check the text on both sides of each match.** In 2.3.2, if a keyword is part of a continuous run of Chinese characters or an English word, both **常规** (normal) and **严格** (strict) can remove the entire run or word without an additional warning. If the preview is missing text you need to keep, do not use that result.
+>
+> Version 2.3.2 adds checks for text and its position. If Redactera cannot process a PDF reliably, it stops the entire job and explains why. Do not downgrade to bypass these checks. Version 2.3.3 is planned to improve support for embedded Chinese fonts, images, and tables while keeping these safeguards in place.
 
 Redactera removes sensitive content from PDFs by keyword. It handles text, scanned pages and mixed documents. The interface is in Simplified Chinese.
 
