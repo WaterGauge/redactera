@@ -3,11 +3,11 @@
 # 页隐 · Redactera
 
 > [!WARNING]
-> **临时安全提示（2026-12-23）｜请勿直接外发用页隐处理的高敏感文件。**
+> **安全更新｜建议立即升级到 [2.3.2](https://github.com/WaterGauge/redactera/releases/tag/v2.3.2)，并复查此前导出或已发送的敏感文件。**
 >
-> 已确认 2.3.1 处理部分 PDF 时可能显示成功且没有警告，但仍有敏感文字未被遮盖、遮错位置，或有肉眼不可见的文字可被提取。2.0.0 起的多个旧版本也存在相关风险，请勿依赖回退旧版解决。
+> 2.3.1 和部分更早版本处理某些 PDF 时，可能在没有警告的情况下漏遮、遮错位置，或留下仍可提取的隐藏文字。升级不会改变已导出的文件。请对照原件逐页核对，并独立检查敏感内容能否提取。仅凭黑块或搜索不到关键词无法确认安全。无法确认时，请暂停转发，用其他经验证的方式重新脱敏。
 >
-> 请复查此前导出或已发送的敏感文件。请对照原件逐页核对，并独立检查是否仍能提取敏感内容。仅凭黑块或搜索不到关键词无法确认安全。无法确认时，请暂停转发并用其他经验证的方式重新脱敏。
+> 2.3.2 加强了对文字和位置的核对。遇到无法可靠处理的 PDF，页隐会停止整份任务并说明原因。请勿回退旧版绕过提示。我们计划在 2.3.3 中保留这些安全检查，改善对部分含嵌入中文字体、图片或表格的 PDF 的支持。
 
 页隐可以按关键词移除 PDF 中的敏感内容。无论是文字版、扫描件，还是两者混排的文档，都可以先逐处核对，再导出副本。默认在本机识别，文档留在设备上。
 
@@ -20,7 +20,7 @@
 3. 在「原件」和「打码结果」之间切换，分别核对原件已有的遮盖和本次打码的内容。
 4. 点击「导出 PDF」保存副本。需要图片时，在旁边的菜单中选择「导出为图片…」，将各页 PNG 打包成 ZIP。
 
-在 2.3.1 中，原件和打码结果都可以连续滚动阅读。点击「整页」查看当前页全貌，点击「宽度」让页面适应预览区宽度。将指针移到要细看的位置，按住 Ctrl 滚动鼠标滚轮即可无级缩放。Mac 上还可以用触控板双指捏合，或按住 Command 滚动鼠标滚轮。
+原件和打码结果都可以连续滚动阅读。点击「整页」查看当前页全貌，点击「宽度」让页面适应预览区宽度。将指针移到要细看的位置，按住 Ctrl 滚动鼠标滚轮即可无级缩放。Mac 上还可以用触控板双指捏合，或按住 Command 滚动鼠标滚轮。
 
 ![页隐工作台显示合成文档的打码结果](docs/public/images/redactera.png)
 
@@ -46,11 +46,11 @@
 ## English
 
 > [!WARNING]
-> **Temporary security notice (2026-12-23) | Please pause use of Redactera for highly sensitive documents intended for sharing.**
+> **Security update | We recommend upgrading to [2.3.2](https://github.com/WaterGauge/redactera/releases/tag/v2.3.2) now and reviewing sensitive files you previously exported or shared.**
 >
-> On some PDFs, version 2.3.1 can report success without warning while missing sensitive text, redacting the wrong text, or leaving hidden text recoverable. Several earlier versions dating back to 2.0.0 share related risks. Do not rely on downgrading.
+> On some PDFs, version 2.3.1 and several earlier versions could miss sensitive text, redact the wrong location, or leave hidden text recoverable without warning. Upgrading does not change existing exports. Compare each page with the original and independently check whether sensitive content can still be extracted. Black boxes or an unsuccessful keyword search alone cannot establish safety. If in doubt, stop sharing the file and redact it again using another verified method.
 >
-> Review sensitive files already exported or shared. Compare each page with the original and independently check for recoverable sensitive content. Black boxes and empty search results alone cannot establish safety. If in doubt, stop further sharing and redact again using another verified method.
+> Version 2.3.2 adds checks for text and its position. If Redactera cannot process a PDF reliably, it stops the entire job and explains why. Do not downgrade to bypass these checks. Version 2.3.3 is planned to improve support for some PDFs with embedded Chinese fonts, images, or tables while keeping these safeguards in place.
 
 Redactera removes sensitive content from PDFs by keyword. It handles text, scanned pages and mixed documents. The interface is in Simplified Chinese.
 
@@ -59,7 +59,7 @@ Redactera removes sensitive content from PDFs by keyword. It handles text, scann
 3. Switch between the original and the result to compare existing redactions with the new ones.
 4. Select **导出 PDF** to save a copy, or use the adjacent menu to export a ZIP of PNG images.
 
-In 2.3.1, scroll continuously through the original or redacted PDF. Select **整页** to see the whole page or **宽度** to fit the page to the preview width. To zoom smoothly around a detail, point at it and hold Ctrl while scrolling the mouse wheel. On Mac, you can also pinch on the trackpad or hold Command while scrolling.
+You can scroll continuously through the original or redacted PDF. Select **整页** to see the whole page or **宽度** to fit the page to the preview width. To zoom smoothly around a detail, point at it and hold Ctrl while scrolling the mouse wheel. On Mac, you can also pinch on the trackpad or hold Command while scrolling.
 
 RapidOCR runs locally by default. Cloud OCR requires approval for the selected service. PaddleOCR receives a static copy of the original PDF. Baidu OCR receives images of pages that need recognition. Sensitive text that goes undetected or unmatched may remain in the output. Check the exported copy before sharing. [Privacy Notice](docs/legal/PRIVACY.en.md) · [Terms of Use](docs/legal/TERMS_OF_USE.en.md)
 
