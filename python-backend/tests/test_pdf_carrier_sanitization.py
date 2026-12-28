@@ -13,7 +13,9 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.cffLib import CFFFontSet
 from fontTools.ttLib import TTFont
 
+from diagnostics import UserFacingError
 from pdf_processor import PDFProcessor
+from .test_redaction_mixed_pages import settings
 from .test_redaction_rotation import display_rect, new_page, visible_pixels
 
 PRIVATE = "CR005_PRIVATE_CARRIER"
@@ -431,6 +433,90 @@ def test_embedded_font_name_metadata_is_absent_from_result_and_cloud_copy(proces
         with fitz.open(path) as document:
             assert "PUBLIC" in document[0].get_text()
             assert document[0].get_pixmap(dpi=72, alpha=False).samples == expected
+
+
+def test_nested_transparency_keeps_image_in_upload_and_after_text_removal(processor, tmp_path):
+    source = tmp_path / "groups.pdf"
+    box = fitz.Rect(20, 80, 100, 120)
+    tile = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 8, 4), False)
+    tile.clear_with(64)
+    tile.set_pixel(1, 2, (30, 80, 160))
+    with fitz.open() as leaf, fitz.open() as inner, fitz.open() as doc:
+        leaf.new_page(width=200, height=160).insert_image(box, pixmap=tile)
+        for parent, child in ((inner, leaf), (doc, inner)):
+            page = parent.new_page(width=200, height=160)
+            ref = page.show_pdf_page(page.rect, child, 0)
+            parent.xref_set_key(ref, "Group", "<< /S /Transparency /I true /CS /DeviceRGB >>")
+        page.insert_text((20, 40), "TARGET")
+        expected = page.get_pixmap(clip=box).samples
+        doc.save(source)
+
+    def check_image(path):
+        with fitz.open(path) as saved:
+            page = saved[0]
+            image, = page.get_image_info(xrefs=True)
+            assert fitz.Rect(image["bbox"]) == box
+            assert fitz.Pixmap(saved, image["xref"]).samples == tile.samples
+            assert page.get_pixmap(clip=box).samples == expected
+            return page.get_text().strip()
+
+    def fetch(path, *args, **kwargs):
+        assert check_image(path) == "TARGET"
+        return [{"tokens": [], "img_w": 200, "img_h": 160}]
+
+    with patch.object(processor, "_fetch_paddle_all_pages", side_effect=fetch) as upload:
+        result = processor.desensitize(str(source), ["TARGET"], settings("paddle"))
+    upload.assert_called_once()
+    assert not check_image(result["output_path"])
+
+
+@pytest.mark.parametrize("kind", ["clipped", "hole", "covered", "annotation", "image"])
+def test_hidden_image_pixels_stop_before_upload_or_delivery(processor, tmp_path, kind):
+    source = tmp_path / "hidden.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((20, 40), "TARGET")
+        page = doc.new_page(width=200, height=180)
+        box = fitz.Rect(30, 50, 150, 110)
+        tile = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 120, 60), False)
+        tile.clear_with(81)
+        page.insert_image(box, pixmap=tile)
+        if kind == "covered":
+            page.draw_rect(box, color=None, fill=(1, 1, 1))
+        elif kind == "annotation":
+            cover = page.add_rect_annot(box + (-5, -5, 5, 5))
+            cover.set_colors(fill=(1, 1, 1))
+            cover.update()
+        elif kind == "image":
+            cover_tile = fitz.Pixmap(fitz.csRGB, tile.irect, False)
+            cover_tile.clear_with(245)
+            page.insert_image(box, pixmap=cover_tile)
+        else:
+            stream = page.get_contents()[-1]
+            clip = b"0 0 80 180 re W n" if kind == "clipped" else b"0 0 200 180 re 60 100 10 20 re W* n"
+            doc.update_stream(stream, b"q " + clip + b" " + doc.xref_stream(stream) + b" Q")
+        doc.save(source)
+    with patch.object(processor, "_fetch_paddle_all_pages") as upload:
+        with pytest.raises(UserFacingError, match="第2页.*图像"):
+            processor.desensitize(str(source), ["TARGET"], settings("paddle"))
+        upload.assert_not_called()
+
+
+def test_public_image_allows_background_and_partial_overlap(processor, tmp_path):
+    source = tmp_path / "visible.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page(width=200, height=180)
+        page.draw_rect(page.rect, color=None, fill=(1, 1, 1))
+        tile = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 60), False)
+        tile.clear_with(81)
+        ref = page.insert_image((30, 30, 90, 90), pixmap=tile)
+        page.insert_image((80, 80, 140, 140), xref=ref)
+        page.draw_rect(page.rect, color=None, fill=(0, 0, 1), fill_opacity=0.5)
+        doc.save(source)
+    with patch.object(processor, "_get_page_ocr_data_by_mode", return_value={"tokens": [], "scale_to_pdf": 1}):
+        result = processor.desensitize(str(source), ["ABSENT"])
+    with fitz.open(source) as original, fitz.open(result["output_path"]) as saved:
+        assert len(saved[0].get_image_info()) == 2
+        assert saved[0].get_pixmap().samples == original[0].get_pixmap().samples
 
 
 def test_cropbox_hidden_image_pixels_are_removed_while_public_pixels_are_unchanged(processor, tmp_path):
