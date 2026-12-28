@@ -32,7 +32,7 @@ CLIPPED_TEXT_ERROR = "第{}页文字被裁剪或无法可靠识别，已停止�
 
 
 class _RectangleFill(fitz.mupdf.FzPathWalker2):
-    """Recognize closed and implicitly closed rectangles in a fill path."""
+    """Split axis-aligned fills into painted rectangles, preserving holes."""
 
     def __init__(self, ctm: Any) -> None:
         super().__init__()
@@ -56,32 +56,43 @@ class _RectangleFill(fitz.mupdf.FzPathWalker2):
         self.curved = True
 
     def closepath(self, ctx: Any) -> None:
-        pass  # Filling also closes open subpaths.
+        self.parts[-1].append(self.parts[-1][0])
 
-    def rectangles(self, path: Any, even_odd: int) -> list[fitz.Rect]:
+    def rectangles(self, path: Any, even_odd: int) -> Iterator[fitz.Rect]:
         fitz.mupdf.ll_fz_walk_path(path, self.m_internal, self.m_internal)
         if self.curved:
-            return []
-        boxes: list[fitz.Rect] = []
-        directions: list[bool] = []
+            return
+        # Horizontal strips change only at vertical edge endpoints. Signed
+        # crossings cancel duplicate points and join split edges exactly.
+        events: dict[float, list[tuple[float, int]]] = {}
         for points in self.parts:
-            if points[-1] == points[0]:
-                points.pop()
-            if len(points) != 4 or len(set(points)) != 4:
-                return []
-            if any(x != u and y != v for (x, y), (u, v) in zip(points, points[1:] + points[:1])):
-                return []
-            (x, y), (u, v), (a, b), _ = points
-            box = fitz.Rect(x, y, a, b).normalize()
-            clockwise = (u - x) * (b - y) > (v - y) * (a - x)
-            # Overlapping contours may form holes. Only use a union when
-            # the fill rule and winding order establish that it is painted.
-            if any((even_odd or clockwise != direction) and box.intersects(other)
-                   for other, direction in zip(boxes, directions)):
-                return []
-            boxes.append(box)
-            directions.append(clockwise)
-        return boxes
+            x, y = points[-1]  # Filling implicitly closes open contours.
+            for u, v in points:
+                if y != v:
+                    if x != u:
+                        return
+                    events.setdefault(y, []).append((x, 1))
+                    events.setdefault(v, []).append((x, -1))
+                x, y = u, v
+
+        active: dict[float, int] = {}
+        levels = sorted(events)
+        for top, bottom in zip(levels, levels[1:]):
+            for x, change in events[top]:
+                active[x] = active.get(x, 0) + change
+                if not active[x]:
+                    del active[x]
+            winding = 0
+            left: Optional[float] = None
+            for x in sorted(active):
+                winding += active[x]
+                if even_odd:
+                    winding %= 2
+                if winding and left is None:
+                    left = x
+                elif not winding and left is not None:
+                    yield fitz.Rect(left, top, x, bottom)
+                    left = None
 
 
 def _fully_covered(image: fitz.Rect, covers: list[fitz.Rect]) -> bool:

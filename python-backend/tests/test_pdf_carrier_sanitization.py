@@ -476,7 +476,7 @@ def test_nested_transparency_keeps_image_in_upload_and_after_text_removal(proces
     assert not check_image(result["output_path"])
 
 
-@pytest.mark.parametrize("kind", ["quad", "polyline", "compound", "split", "tiles"])
+@pytest.mark.parametrize("kind", ["quad", "polyline", "segmented", "compound", "outside-hole", "split", "tiles"])
 def test_opaque_rectangles_covering_nested_image_stop_before_upload_or_delivery(processor, tmp_path, kind):
     source = tmp_path / "covered.pdf"
     box = fitz.Rect(30, 50, 150, 110)
@@ -490,11 +490,13 @@ def test_opaque_rectangles_covering_nested_image_stop_before_upload_or_delivery(
             page.draw_quad(cover.quad, **white)
         elif kind == "polyline":
             page.draw_polyline([cover.tl, cover.tr, cover.br, cover.bl, cover.tl], **white)
-        elif kind == "compound":
+        elif kind == "segmented":
+            page.draw_polyline([cover.tl, (90, 48), (90, 48), cover.tr, cover.br, cover.bl, cover.tl], **white)
+        elif kind in ("compound", "outside-hole"):
             path = page.new_shape()
             path.draw_rect(cover)
-            path.draw_rect(fitz.Rect(170, 60, 185, 80))
-            path.finish(**white)
+            path.draw_rect(fitz.Rect(151 if kind == "outside-hole" else 170, 65, 180, 85))
+            path.finish(even_odd=kind == "outside-hole", **white)
             path.commit()
         elif kind == "split":
             page.draw_rect((28, 48, 92, 112), **white)
@@ -544,7 +546,7 @@ def test_hidden_image_pixels_stop_before_upload_or_delivery(processor, tmp_path,
         upload.assert_not_called()
 
 
-@pytest.mark.parametrize("kind", ["gap", "hole", "triangle"])
+@pytest.mark.parametrize("kind", ["gap", "hole", "reverse-hole", "triangle"])
 def test_fill_bounds_alone_do_not_hide_the_image(processor, tmp_path, kind):
     source = tmp_path / "visible-pixels.pdf"
     box = fitz.Rect(30, 50, 150, 110)
@@ -557,11 +559,15 @@ def test_fill_bounds_alone_do_not_hide_the_image(processor, tmp_path, kind):
         if kind == "gap":
             page.draw_rect((28, 48, 88, 112), **white)
             page.draw_rect((92, 48, 152, 112), **white)
-        elif kind == "hole":
+        elif kind in ("hole", "reverse-hole"):
             path = page.new_shape()
             path.draw_rect(box)
-            path.draw_rect(fitz.Rect(65, 70, 110, 90))
-            path.finish(even_odd=True, **white)
+            hole = fitz.Rect(65, 70, 110, 90)
+            if kind == "reverse-hole":
+                path.draw_polyline([hole.tl, hole.tr, hole.br, hole.bl, hole.tl])
+            else:
+                path.draw_rect(hole)
+            path.finish(even_odd=kind == "hole", **white)
             path.commit()
         else:
             page.draw_polyline([box.tl, box.tr, box.br], **white)
