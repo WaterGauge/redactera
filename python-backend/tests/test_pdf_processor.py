@@ -4,25 +4,30 @@ import pytest
 import pymupdf as fitz
 import zipfile
 from unittest.mock import Mock, patch, MagicMock
-from pdf_processor import PDFProcessor, normalize_settings, validate_paddle_api_url
+from pdf_processor import PDFProcessor, TextSelection, normalize_settings, validate_paddle_api_url
 
 
 class MockTextPage:
-    def __init__(self, text, words, search_map=None, blocks=None):
-        self._text = text
-        self._words = words
-        self._search_map = search_map or {}
-        self._blocks = blocks or []
+    number = 0
+    rect = fitz.Rect(0, 0, 600, 800)
 
-    def get_text(self, mode=None, sort=False):
-        if mode == "words":
-            return self._words
-        if mode == "blocks":
-            return self._blocks
-        return self._text
+    def get_bboxlog(self):
+        return []
 
-    def search_for(self, query):
-        return self._search_map.get(query, [])
+    def __init__(self, words):
+        self.words = words
+
+    def get_text(self, mode, flags):
+        assert mode == "rawdict"
+        blocks = {}
+        for x0, y0, x1, y1, word, block, row, _ in self.words:
+            line = blocks.setdefault(block, {}).setdefault(row, {"bbox": fitz.Rect(), "spans": []})
+            line["bbox"] |= fitz.Rect(x0, y0, x1, y1)
+            step = (x1 - x0) / len(word)
+            chars = [{"c": c, "bbox": (x0 + i * step, y0, x0 + (i + 1) * step, y1)}
+                     for i, c in enumerate(word)]
+            line["spans"].append({"chars": chars})
+        return {"blocks": [{"number": b, "lines": list(lines.values())} for b, lines in blocks.items()]}
 
 
 class TestPDFProcessor:
@@ -130,19 +135,16 @@ class TestPDFProcessor:
         """跨行匹配应忽略行尾空白并正确回投影坐标"""
         processor = PDFProcessor()
         page = MockTextPage(
-            text="ABCD   \n1234\n",
             words=[
                 (10.0, 10.0, 60.0, 20.0, "ABCD", 0, 0, 0),
+                (60.0, 10.0, 72.0, 20.0, "   ", 0, 0, 1),
                 (10.0, 30.0, 50.0, 40.0, "1234", 0, 1, 0),
             ],
-            search_map={"ABCD": [fitz.Rect(10, 10, 60, 20)], "1234": [fitz.Rect(10, 30, 50, 40)]},
         )
 
-        rects, warnings = processor._find_text_rects(page, "ABCD1234", normalize_settings({}))
+        rects, warnings = processor._find_text_rects(page, ["ABCD1234"], normalize_settings({}))
 
-        assert len(rects) == 1
-        assert rects[0].y0 == pytest.approx(8.0)
-        assert rects[0].y1 == pytest.approx(42.0)
+        assert [tuple(r) for r in rects] == [(8, 8, 62, 22), (8, 28, 52, 42)]
         warning, = warnings
         assert warning["keyword"] == "ABCD1234"
         assert warning["lines"] == ["ABCD", "1234"]
@@ -150,12 +152,7 @@ class TestPDFProcessor:
     def test_search_cross_line_avoids_repeated_fragment_mislocation(self):
         """重复文本片段应定位到各自出现位置，不可总是首个 search_for 结果"""
         processor = PDFProcessor()
-        first_abc = fitz.Rect(10, 10, 60, 20)
-        first_123 = fitz.Rect(10, 30, 50, 40)
-        second_abc = fitz.Rect(10, 110, 60, 120)
-        second_123 = fitz.Rect(10, 130, 50, 140)
         page = MockTextPage(
-            text="ABC\n123\nX\nABC\n123\n",
             words=[
                 (10.0, 10.0, 60.0, 20.0, "ABC", 0, 0, 0),
                 (10.0, 30.0, 50.0, 40.0, "123", 0, 1, 0),
@@ -163,15 +160,14 @@ class TestPDFProcessor:
                 (10.0, 110.0, 60.0, 120.0, "ABC", 0, 3, 0),
                 (10.0, 130.0, 50.0, 140.0, "123", 0, 4, 0),
             ],
-            search_map={"ABC": [first_abc, second_abc], "123": [first_123, second_123]},
         )
 
-        matches = processor._search_text_stream(page, "ABC123")
+        matches = processor._search_text_stream(TextSelection.read(page), "ABC123")
 
         assert len(matches) == 2
-        assert matches[0].rect.y0 == pytest.approx(10.0)
-        assert matches[1].rect.y0 == pytest.approx(110.0)
-        assert matches[1].rect.y1 == pytest.approx(140.0)
+        assert matches[0].letters[0].rect.y0 == pytest.approx(10.0)
+        assert matches[1].letters[0].rect.y0 == pytest.approx(110.0)
+        assert matches[1].letters[-1].rect.y1 == pytest.approx(140.0)
 
     def test_find_rects_for_keyword_matches_ocr_across_tokens(self):
         """OCR 模式下应支持跨 token 匹配关键词"""
@@ -232,39 +228,28 @@ class TestPDFProcessor:
     def test_find_text_rects_strict_scope_allows_cross_line_match(self):
         processor = PDFProcessor()
         page = MockTextPage(
-            text="ABCD\n1234\n",
             words=[
                 (10.0, 10.0, 60.0, 20.0, "ABCD", 0, 0, 0),
                 (10.0, 30.0, 50.0, 40.0, "1234", 0, 1, 0),
             ],
-            search_map={},
-            blocks=[
-                (10.0, 10.0, 60.0, 40.0, "ABCD\n1234\n", 0, 0),
-            ],
         )
 
-        rects, warnings = processor._find_text_rects(page, "ABCD1234", normalize_settings({"redaction_scope": "strict"}))
+        rects, warnings = processor._find_text_rects(page, ["ABCD1234"], normalize_settings({"redaction_scope": "strict"}))
 
         assert rects
         assert warnings
 
     def test_find_text_rects_line_scope_expands_to_full_line(self):
         processor = PDFProcessor()
-        partial = fitz.Rect(42, 10, 58, 20)
         page = MockTextPage(
-            text="prefix SECRET suffix\n",
             words=[
                 (10.0, 10.0, 35.0, 20.0, "prefix", 0, 0, 0),
                 (40.0, 10.0, 60.0, 20.0, "SECRET", 0, 0, 1),
                 (65.0, 10.0, 95.0, 20.0, "suffix", 0, 0, 2),
             ],
-            search_map={"SECRET": [partial]},
-            blocks=[
-                (10.0, 10.0, 95.0, 20.0, "prefix SECRET suffix", 0, 0),
-            ],
         )
 
-        rects, warnings = processor._find_text_rects(page, "SECRET", normalize_settings({"redaction_scope": "line"}))
+        rects, warnings = processor._find_text_rects(page, ["SECRET"], normalize_settings({"redaction_scope": "line"}))
 
         assert warnings == []
         assert len(rects) == 1
@@ -273,9 +258,7 @@ class TestPDFProcessor:
 
     def test_find_text_rects_paragraph_scope_expands_to_block(self):
         processor = PDFProcessor()
-        partial = fitz.Rect(42, 30, 58, 40)
         page = MockTextPage(
-            text="line one\nprefix SECRET suffix\nline three\n",
             words=[
                 (10.0, 10.0, 40.0, 20.0, "line", 0, 0, 0),
                 (45.0, 10.0, 65.0, 20.0, "one", 0, 0, 1),
@@ -285,20 +268,12 @@ class TestPDFProcessor:
                 (10.0, 50.0, 40.0, 60.0, "line", 0, 2, 0),
                 (45.0, 50.0, 80.0, 60.0, "three", 0, 2, 1),
             ],
-            search_map={"SECRET": [partial]},
-            blocks=[
-                (10.0, 10.0, 95.0, 60.0, "line one\nprefix SECRET suffix\nline three\n", 0, 0),
-            ],
         )
 
-        rects, warnings = processor._find_text_rects(page, "SECRET", normalize_settings({"redaction_scope": "paragraph"}))
+        rects, warnings = processor._find_text_rects(page, ["SECRET"], normalize_settings({"redaction_scope": "paragraph"}))
 
         assert warnings == []
-        assert len(rects) == 1
-        assert rects[0].x0 == pytest.approx(8.0)
-        assert rects[0].y0 == pytest.approx(8.0)
-        assert rects[0].x1 == pytest.approx(97.0)
-        assert rects[0].y1 == pytest.approx(62.0)
+        assert [tuple(r) for r in rects] == [(8, 8, 67, 22), (8, 28, 97, 42), (8, 48, 82, 62)]
 
     def test_find_ocr_rects_strict_scope_allows_cross_token_match(self):
         processor = PDFProcessor()
@@ -437,7 +412,7 @@ class TestPDFProcessor:
         with fitz.open(str(input_path)) as source_doc:
             source_page = source_doc[0]
             assert len(source_page.search_for(keyword)) == 1
-            matches = processor._search_text_stream(source_page, keyword)
+            matches = processor._search_text_stream(TextSelection.read(source_page), keyword)
             assert len(matches) >= 2
 
         result = processor.desensitize(str(input_path), [keyword], settings={})
@@ -446,7 +421,7 @@ class TestPDFProcessor:
         with fitz.open(output_path) as output_doc:
             output_page = output_doc[0]
             assert len(output_page.search_for(keyword)) == 0
-            assert not processor._search_text_stream(output_page, keyword)
+            assert not processor._search_text_stream(TextSelection.read(output_page), keyword)
 
     def test_export_creates_png_zip(self, tmp_path):
         processor = PDFProcessor()

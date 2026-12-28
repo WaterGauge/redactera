@@ -34,7 +34,7 @@ def test_text_cross_line_has_a_typed_readable_explanation(processor, scope):
     with fitz.open() as document:
         page = document.new_page(width=200, height=200)
         page.insert_text((20, 40), "SEC\nRET", fontsize=12)
-        rects, warnings = processor._find_text_rects(page, "SECRET", normalize_settings({"redaction_scope": scope}))
+        rects, warnings = processor._find_text_rects(page, ["SECRET"], normalize_settings({"redaction_scope": scope}))
     assert rects and warnings
     for warning in warnings:
         assert_contract(warning, "cross_line")

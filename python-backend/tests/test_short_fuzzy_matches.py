@@ -25,7 +25,7 @@ def test_short_keyword_false_positive_goldens(processor, layer, keyword, candida
         with fitz.open() as doc:
             page = doc.new_page()
             page.insert_text((40, 70), candidate, fontname="china-s", fontsize=14)
-            rects = processor._find_text_rects(page, keyword, settings)[0]
+            rects = processor._find_text_rects(page, [keyword], settings)[0]
     else:
         rects = processor._find_ocr_rects_with_warnings([
             {"text": candidate, "x": 40, "y": 55, "w": 100, "h": 20,
@@ -45,7 +45,7 @@ def test_exact_short_and_intended_long_matches_remain(processor, layer, keyword,
         with fitz.open() as doc:
             page = doc.new_page()
             page.insert_text((40, 70), candidate, fontname="china-s", fontsize=14)
-            rects = processor._find_text_rects(page, keyword, settings)[0]
+            rects = processor._find_text_rects(page, [keyword], settings)[0]
     else:
         rects = processor._find_ocr_rects_with_warnings([
             {"text": candidate, "x": 40, "y": 55, "w": 100, "h": 20,
@@ -117,8 +117,8 @@ def test_ocr_metadata_uses_actual_method_with_scaled_final_boxes(processor):
         {"text": "SECRE7", "x": 40, "y": 150, "w": 100, "h": 20, "line_id": "l2", "block_id": "b"},
     ], "SECRET", 400, 500, 0.5, normalize_settings({"fuzzy_match_enabled": True}),
         scale_y_to_pdf=0.75, match_details=details)
-    assert rects and {method for _, method in details} == {False, True}
-    assert all(any(rect.contains(candidate) for rect in rects) for candidate, _ in details)
+    assert rects and {method for _, _, method in details} == {False, True}
+    assert all(any(rect.contains(candidate) for rect in rects) for _, candidate, _ in details)
 
 
 @pytest.mark.parametrize("kinds", [None, [], {"OTHER": "exact"}, {"SECRET": "unknown"}])
