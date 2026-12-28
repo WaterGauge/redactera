@@ -1095,7 +1095,7 @@ class PDFProcessor:
             ranges = [(i, i + len(key)) for i in self._iter_match_positions(source, key)]
         spans: list[tuple[int, int]] = []
         for start, end in ranges:
-            if approximate and stream[start].line != stream[end - 1].line:
+            if approximate and any(g.line != stream[start].line for g in stream[start + 1:end]):
                 continue
             if spans and start < spans[-1][1]:
                 spans[-1] = spans[-1][0], max(end, spans[-1][1])

@@ -62,6 +62,25 @@ def test_offset_baselines_follow_reading_order_for_selection(processor, tmp_path
         assert PageText.read(saved[1]).text == ("" if matched else "丙丁甲乙")
 
 
+@pytest.mark.parametrize("scope", ["strict", "normal", "loose", "line", "paragraph"])
+def test_approximate_match_cannot_include_an_interleaved_line(processor, tmp_path, scope):
+    source = tmp_path / "interleaved.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((50, 60), "ABCD", fontsize=14)
+        page = doc.new_page()
+        page.insert_text((50, 60), "AB      CD", fontsize=14)
+        page.insert_text((76, 60), "X", fontsize=14)
+        doc.new_page().insert_text((50, 60), "ABXCD", fontsize=14)
+        doc.save(source)
+    result = processor.desensitize(str(source), ["ABCD"], {
+        "fuzzy_match_enabled": True, "redaction_scope": scope,
+    })
+    assert [r["page"] for r in result["review"]["regions"]] == [1, 3]
+    assert not result.get("warnings")
+    with fitz.open(result["output_path"]) as saved:
+        assert [PageText.read(page).text for page in saved] == ["", "AB      CDX", ""]
+
+
 def test_inferred_space_separates_native_words_without_becoming_a_glyph(processor, tmp_path):
     source = tmp_path / "gap.pdf"
     with fitz.open() as doc:
