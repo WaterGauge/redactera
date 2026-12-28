@@ -17,8 +17,14 @@ class MockTextPage:
     def __init__(self, words):
         self.words = words
 
-    def get_text(self, mode, flags):
-        assert mode == "rawdict"
+    def get_textpage(self, flags):
+        return self
+
+    def get_text(self, mode, textpage, sort):
+        assert mode == "words" and textpage is self and sort
+        return [word for word in self.words if word[4].strip()]
+
+    def extractRAWDICT(self):
         blocks = {}
         for x0, y0, x1, y1, word, block, row, _ in self.words:
             line = blocks.setdefault(block, {}).setdefault(row, {"bbox": fitz.Rect(), "spans": []})

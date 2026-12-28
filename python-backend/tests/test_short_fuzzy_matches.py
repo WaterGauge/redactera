@@ -42,6 +42,26 @@ def test_native_case_and_stream_whitespace_rules_stay_separate(
         assert PageText.read(saved[1]).text == kept
 
 
+@pytest.mark.parametrize("scope", ["strict", "normal", "loose", "line", "paragraph"])
+@pytest.mark.parametrize("keyword, matched", [("甲乙丙丁", True), ("丙丁甲乙", False)])
+def test_offset_baselines_follow_reading_order_for_selection(processor, tmp_path, scope, keyword, matched):
+    source = tmp_path / "baselines.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((45, 60), keyword, fontname="china-s", fontsize=15)
+        page = doc.new_page()
+        page.insert_text((75, 60), "丙丁", fontname="china-s", fontsize=15)
+        page.insert_text((45, 60.5), "甲乙", fontname="china-s", fontsize=15)
+        doc.save(source)
+    result = processor.desensitize(str(source), [keyword], {
+        "fuzzy_match_enabled": False, "redaction_scope": scope,
+    })
+    regions = [r for r in result["review"]["regions"] if r["page"] == 2]
+    assert len(regions) == (2 if matched else 0)
+    with fitz.open(result["output_path"]) as saved:
+        assert PageText.read(saved[0]).text == ""
+        assert PageText.read(saved[1]).text == ("" if matched else "丙丁甲乙")
+
+
 def test_inferred_space_separates_native_words_without_becoming_a_glyph(processor, tmp_path):
     source = tmp_path / "gap.pdf"
     with fitz.open() as doc:
@@ -174,3 +194,16 @@ def test_final_report_rejects_invalid_match_kind_extensions(processor, tmp_path,
     with pytest.raises(ValueError, match="输出文件检查未通过"):
         with fitz.open(result["output_path"]) as doc:
             processor._validate_final_output(result["output_path"], result["review"], [PageText.read(doc[0])])
+
+
+def test_reordered_words_only_remove_selected_drawn_characters(processor, tmp_path):
+    source = tmp_path / "rotated.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((180, 200), "AB CD EF", rotate=90)
+        assert [w[4] for w in page.get_text("words", sort=True)] == ["EF", "CD", "AB"]
+        doc.save(source)
+    result = processor.desensitize(str(source), ["FC"], {})
+    assert len(result["review"]["regions"]) == 2
+    with fitz.open(result["output_path"]) as saved:
+        assert PageText.read(saved[0]).text == "AB D E"

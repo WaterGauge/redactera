@@ -368,7 +368,8 @@ class TextSelection:
         native: list[Optional[Letter]] = []
         lines = []
         flags = TEXT_FLAGS & ~fitz.TEXT_INHIBIT_SPACES
-        for block in page.get_text("rawdict", flags=flags)["blocks"]:
+        textpage = page.get_textpage(flags=flags)
+        for block in textpage.extractRAWDICT()["blocks"]:
             for n, line in enumerate(block.get("lines", [])):
                 row = []
                 for span in line["spans"]:
@@ -392,12 +393,28 @@ class TextSelection:
                     lines.append((fitz.Rect(line["bbox"]), row))
                     if native[-1] is not None:
                         native.append(None)
-        lines.sort(key=lambda line: (line[0].y1, line[0].x0))
         if expected is not None and len(glyphs) != len(expected.text):
             raise UserFacingError(POSITION_ERROR.format(page.number + 1))
         graphics = [fitz.Rect(box) for kind, box in page.get_bboxlog()
                     if kind in ("fill-image", "fill-path", "stroke-path", "fill-shade")]
-        stream = [g for _, row in lines for g in row]
+        # Use the engine's reading order, including its alignment of nearby
+        # baselines. Block, line and word numbers still refer to draw order.
+        words = page.get_text("words", textpage=textpage, sort=True)
+        drawn = iter(g for _, row in lines for g in row)
+        by_word: dict[tuple[int, int, int], list[Letter]] = {}
+        for word in sorted(words, key=lambda w: w[5:8]):
+            letters = []
+            for char in word[4]:
+                if char.isspace():
+                    continue
+                letter = next(drawn, None)
+                if letter is None or letter.line != word[5:7] or letter.text != char:
+                    raise UserFacingError(POSITION_ERROR.format(page.number + 1))
+                letters.append(letter)
+            by_word[word[5:8]] = letters
+        if next(drawn, None) is not None:
+            raise UserFacingError(POSITION_ERROR.format(page.number + 1))
+        stream = [g for word in words for g in by_word[word[5:8]]]
         normalized = "".join(g.text for g in stream)
         spaced = "".join(g.text if g else " " for g in native).translate(ASCII_LOWER)
         return cls(glyphs, stream, normalized, spaced, native, lines, graphics, page.number + 1)
@@ -411,17 +428,22 @@ class TextSelection:
             hit = [g for g in self.stream if g.line in lines]
         # A selected line fragment includes the encoded spaces between
         # its endpoints. Spaces outside the selected text remain public.
-        groups: dict[tuple[int, int], tuple[int, int]] = {}
-        for g in hit:
-            first = groups.get(g.line, (g.index, g.index))[0]
-            groups[g.line] = (first, g.index)
-        regions = []
-        for first, last in groups.values():
-            rect = fitz.Rect()
-            for g in self.glyphs[first:last + 1]:
-                self.selected.add(g.index)
-                rect |= g.rect
-            regions.append(rect)
+        regions: list[fitz.Rect] = []
+        previous = None
+        for g in sorted(hit, key=lambda letter: letter.index):
+            if previous is None or previous.line != g.line:
+                regions.append(fitz.Rect())
+            else:
+                gap = self.glyphs[previous.index + 1:g.index]
+                if any(not space.text.isspace() for space in gap):
+                    regions.append(fitz.Rect())
+                else:
+                    for space in gap:
+                        self.selected.add(space.index)
+                        regions[-1] |= space.rect
+            self.selected.add(g.index)
+            regions[-1] |= g.rect
+            previous = g
         return regions
 
     def protect(self, box: fitz.Rect, mask: fitz.Rect, *, ocr: bool = False) -> fitz.Rect:
