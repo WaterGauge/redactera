@@ -435,18 +435,24 @@ def test_embedded_font_name_metadata_is_absent_from_result_and_cloud_copy(proces
             assert document[0].get_pixmap(dpi=72, alpha=False).samples == expected
 
 
+def nested_image(doc, box, tile):
+    with fitz.open() as leaf, fitz.open() as inner:
+        leaf.new_page(width=200, height=160).insert_image(box, pixmap=tile)
+        for parent, child in ((inner, leaf), (doc, inner)):
+            page = parent.new_page(width=200, height=160)
+            ref = page.show_pdf_page(page.rect, child, 0)
+            parent.xref_set_key(ref, "Group", "<< /S /Transparency /I true /CS /DeviceRGB >>")
+        return page
+
+
 def test_nested_transparency_keeps_image_in_upload_and_after_text_removal(processor, tmp_path):
     source = tmp_path / "groups.pdf"
     box = fitz.Rect(20, 80, 100, 120)
     tile = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 8, 4), False)
     tile.clear_with(64)
     tile.set_pixel(1, 2, (30, 80, 160))
-    with fitz.open() as leaf, fitz.open() as inner, fitz.open() as doc:
-        leaf.new_page(width=200, height=160).insert_image(box, pixmap=tile)
-        for parent, child in ((inner, leaf), (doc, inner)):
-            page = parent.new_page(width=200, height=160)
-            ref = page.show_pdf_page(page.rect, child, 0)
-            parent.xref_set_key(ref, "Group", "<< /S /Transparency /I true /CS /DeviceRGB >>")
+    with fitz.open() as doc:
+        page = nested_image(doc, box, tile)
         page.insert_text((20, 40), "TARGET")
         expected = page.get_pixmap(clip=box).samples
         doc.save(source)
@@ -468,6 +474,43 @@ def test_nested_transparency_keeps_image_in_upload_and_after_text_removal(proces
         result = processor.desensitize(str(source), ["TARGET"], settings("paddle"))
     upload.assert_called_once()
     assert not check_image(result["output_path"])
+
+
+@pytest.mark.parametrize("kind", ["quad", "polyline", "compound", "split", "tiles"])
+def test_opaque_rectangles_covering_nested_image_stop_before_upload_or_delivery(processor, tmp_path, kind):
+    source = tmp_path / "covered.pdf"
+    box = fitz.Rect(30, 50, 150, 110)
+    cover = box + (-2, -2, 2, 2)
+    tile = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 120, 60), False)
+    tile.clear_with(81)
+    with fitz.open() as doc:
+        page = nested_image(doc, box, tile)
+        white = dict(color=None, fill=(1, 1, 1))
+        if kind == "quad":
+            page.draw_quad(cover.quad, **white)
+        elif kind == "polyline":
+            page.draw_polyline([cover.tl, cover.tr, cover.br, cover.bl, cover.tl], **white)
+        elif kind == "compound":
+            path = page.new_shape()
+            path.draw_rect(cover)
+            path.draw_rect(fitz.Rect(170, 60, 185, 80))
+            path.finish(**white)
+            path.commit()
+        elif kind == "split":
+            page.draw_rect((28, 48, 92, 112), **white)
+            page.draw_rect((88, 48, 152, 112), **white)
+        else:
+            page.draw_rect((28, 48, 152, 82), **white)
+            page.draw_rect((28, 80, 90, 112), **white)
+            page.draw_rect((90, 80, 152, 112), **white)
+        page.insert_text((20, 30), "TARGET")
+        assert set(page.get_pixmap(clip=box).samples) == {255}
+        doc.save(source)
+
+    with patch.object(processor, "_fetch_paddle_all_pages") as upload:
+        with pytest.raises(UserFacingError, match="第1页图像"):
+            processor.desensitize(str(source), ["TARGET"], settings("paddle"))
+        upload.assert_not_called()
 
 
 @pytest.mark.parametrize("kind", ["clipped", "hole", "covered", "annotation", "image"])
@@ -499,6 +542,36 @@ def test_hidden_image_pixels_stop_before_upload_or_delivery(processor, tmp_path,
         with pytest.raises(UserFacingError, match="第2页.*图像"):
             processor.desensitize(str(source), ["TARGET"], settings("paddle"))
         upload.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["gap", "hole", "triangle"])
+def test_fill_bounds_alone_do_not_hide_the_image(processor, tmp_path, kind):
+    source = tmp_path / "visible-pixels.pdf"
+    box = fitz.Rect(30, 50, 150, 110)
+    tile = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 120, 60), False)
+    tile.clear_with(81)
+    with fitz.open() as doc:
+        page = doc.new_page(width=200, height=160)
+        page.insert_image(box, pixmap=tile)
+        white = dict(color=None, fill=(1, 1, 1))
+        if kind == "gap":
+            page.draw_rect((28, 48, 88, 112), **white)
+            page.draw_rect((92, 48, 152, 112), **white)
+        elif kind == "hole":
+            path = page.new_shape()
+            path.draw_rect(box)
+            path.draw_rect(fitz.Rect(65, 70, 110, 90))
+            path.finish(even_odd=True, **white)
+            path.commit()
+        else:
+            page.draw_polyline([box.tl, box.tr, box.br], **white)
+        expected = page.get_pixmap(clip=box).samples
+        assert set(expected) >= {81, 255}
+        doc.save(source)
+    with patch.object(processor, "_get_page_ocr_data_by_mode", return_value={"tokens": [], "scale_to_pdf": 1}):
+        result = processor.desensitize(str(source), ["ABSENT"])
+    with fitz.open(result["output_path"]) as saved:
+        assert saved[0].get_pixmap(clip=box).samples == expected
 
 
 def test_public_image_allows_background_and_partial_overlap(processor, tmp_path):

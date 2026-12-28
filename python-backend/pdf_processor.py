@@ -31,6 +31,80 @@ from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_ap
 CLIPPED_TEXT_ERROR = "第{}页文字被裁剪或无法可靠识别，已停止处理。"
 
 
+class _RectangleFill(fitz.mupdf.FzPathWalker2):
+    """Recognize closed and implicitly closed rectangles in a fill path."""
+
+    def __init__(self, ctm: Any) -> None:
+        super().__init__()
+        self.ctm = ctm
+        self.parts: list[list[tuple[float, float]]] = []
+        self.curved = False
+        self.use_virtual_moveto()
+        self.use_virtual_lineto()
+        self.use_virtual_curveto()
+        self.use_virtual_closepath()
+
+    def moveto(self, ctx: Any, x: float, y: float) -> None:
+        self.parts.append([])
+        self.lineto(ctx, x, y)
+
+    def lineto(self, ctx: Any, x: float, y: float) -> None:
+        point = fitz.mupdf.ll_fz_transform_point_xy(x, y, self.ctm)
+        self.parts[-1].append((point.x, point.y))
+
+    def curveto(self, *args: Any) -> None:
+        self.curved = True
+
+    def closepath(self, ctx: Any) -> None:
+        pass  # Filling also closes open subpaths.
+
+    def rectangles(self, path: Any, even_odd: int) -> list[fitz.Rect]:
+        fitz.mupdf.ll_fz_walk_path(path, self.m_internal, self.m_internal)
+        if self.curved:
+            return []
+        boxes: list[fitz.Rect] = []
+        directions: list[bool] = []
+        for points in self.parts:
+            if points[-1] == points[0]:
+                points.pop()
+            if len(points) != 4 or len(set(points)) != 4:
+                return []
+            if any(x != u and y != v for (x, y), (u, v) in zip(points, points[1:] + points[:1])):
+                return []
+            (x, y), (u, v), (a, b), _ = points
+            box = fitz.Rect(x, y, a, b).normalize()
+            clockwise = (u - x) * (b - y) > (v - y) * (a - x)
+            # Overlapping contours may form holes. Only use a union when
+            # the fill rule and winding order establish that it is painted.
+            if any((even_odd or clockwise != direction) and box.intersects(other)
+                   for other, direction in zip(boxes, directions)):
+                return []
+            boxes.append(box)
+            directions.append(clockwise)
+        return boxes
+
+
+def _fully_covered(image: fitz.Rect, covers: list[fitz.Rect]) -> bool:
+    """Check horizontal coverage at the top and where a cover ends."""
+    if not covers:
+        return False
+    covers.sort(key=lambda rect: rect.x0)
+    y = image.y0
+    while y < image.y1:
+        x, bottom = image.x0, image.y1
+        for rect in covers:
+            if rect.x0 > x:
+                break
+            if rect.y0 <= y < rect.y1 and rect.x1 > x:
+                x, bottom = rect.x1, min(bottom, rect.y1)
+                if x >= image.x1:
+                    break
+        if x < image.x1:
+            return False
+        y = bottom
+    return True
+
+
 class _PageClipCheck(fitz.mupdf.FzDevice2):
     """Inspect active clips in drawing order, including nested Forms."""
 
@@ -39,7 +113,7 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
         self.complex_depth = 0
         self.clipped_text = False
         self.frame = frame
-        self.images: list[fitz.Rect] = []
+        self.images: list[tuple[fitz.Rect, list[fitz.Rect]]] = []
         self.hidden_pixels = False
         self.use_virtual_clip_path()
         self.use_virtual_pop_clip()
@@ -75,8 +149,12 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
     clip_stroke_path = clip_text = clip_stroke_text = clip_image_mask
 
     def _check_cover(self, paint: fitz.Rect) -> None:
-        if any(paint.contains(box) for box in self.images):
-            self.hidden_pixels = True
+        for box, covers in self.images:
+            if paint.contains(box):
+                self.hidden_pixels = True
+                return
+            if paint.intersects(box):
+                covers.append(paint)
 
     def fill_image(self, ctx: Any, image: Any, ctm: Any, alpha: float, params: Any) -> None:
         # Pixels beyond the viewport are removed separately. Within it, a
@@ -89,18 +167,20 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
         if (alpha == 1 and not image.mask and not image.use_colorkey
                 and mupdf.ll_fz_is_rectilinear(ctm)):
             self._check_cover(box)
-        self.images.append(box)
+        self.images.append((box, []))
 
     def fill_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, cs: Any,
                   color: Any, alpha: float, params: Any) -> None:
-        # Only later opaque rectangles covering the entire image count.
-        if not self.images or alpha != 1 or self.complex_depth:
+        if not self.images or self.hidden_pixels or alpha != 1 or self.complex_depth:
             return
         mupdf = fitz.mupdf
+        clip = fitz.Rect(mupdf.fz_device_current_scissor(self))
+        bounds = fitz.Rect(mupdf.ll_fz_bound_path(path, None, ctm)) & clip
         if mupdf.ll_fz_path_is_rect(path, ctm):
-            paint = fitz.Rect(mupdf.ll_fz_bound_path(path, None, ctm))
-            paint &= fitz.Rect(mupdf.fz_device_current_scissor(self))
-            self._check_cover(paint)
+            self._check_cover(bounds)
+        elif any(bounds.intersects(box) for box, _ in self.images):
+            for rect in _RectangleFill(ctm).rectangles(path, even_odd):
+                self._check_cover(rect & clip)
 
 
 @dataclass
@@ -118,7 +198,7 @@ class PageText:
             run = mupdf.fz_run_page if check_images else mupdf.fz_run_page_contents
             run(page.this, clips, mupdf.FzMatrix(), mupdf.FzCookie())
             mupdf.fz_close_device(clips)
-            if clips.hidden_pixels:
+            if clips.hidden_pixels or any(_fully_covered(box, covers) for box, covers in clips.images):
                 raise UserFacingError(f"第{page.number + 1}页图像含无法安全清除的裁剪或遮挡内容，已停止处理。")
             if clips.clipped_text:
                 raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
