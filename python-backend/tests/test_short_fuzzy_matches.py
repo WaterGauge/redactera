@@ -14,6 +14,48 @@ def processor():
     value.cleanup()
 
 
+@pytest.mark.parametrize("keyword, second, fuzzy, kept", [
+    ("ABC", "a b c", False, "a b c"),
+    ("ABCE", "aBcD", True, "aBcD"),
+    ("ABCD", "abcD", False, ""),
+    ("abc", "a b c", False, ""),
+    ("ABC", "a\nb\nc", False, "abc"),
+    ("A B C", "abc", False, "abc"),
+    ("A B C", "a   b c", False, ""),
+    ("A BC", "a\nbc", False, ""),
+    ("ABC", "XaBcY", False, "XY"),
+    ("ABCE", "ABCD", True, ""),
+])
+def test_native_case_and_stream_whitespace_rules_stay_separate(
+    processor, tmp_path, keyword, second, fuzzy, kept,
+):
+    source = tmp_path / "boundaries.pdf"
+    with fitz.open() as doc:
+        for text in (keyword, second):
+            doc.new_page().insert_text((40, 70), text)
+        doc.save(source)
+    result = processor.desensitize(str(source), [keyword], {"fuzzy_match_enabled": fuzzy})
+    regions = result["review"]["regions"]
+    assert {r["page"] for r in regions} == ({1} if kept == second.replace("\n", "") else {1, 2})
+    with fitz.open(result["output_path"]) as saved:
+        assert PageText.read(saved[0]).text == ""
+        assert PageText.read(saved[1]).text == kept
+
+
+def test_inferred_space_separates_native_words_without_becoming_a_glyph(processor, tmp_path):
+    source = tmp_path / "gap.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 70), "aB")
+        page.insert_text((40 + fitz.get_text_length("aB") + 3, 70), "c")
+        assert page.get_text().strip() == "aB c"
+        doc.save(source)
+    for keyword, kept in (("ABC", "aBc"), ("AB C", ""), ("aBc", "")):
+        result = processor.desensitize(str(source), [keyword])
+        with fitz.open(result["output_path"]) as saved:
+            assert PageText.read(saved[0]).text == kept
+
+
 @pytest.mark.parametrize("layer", ["text", "ocr"])
 @pytest.mark.parametrize("keyword,candidate", [
     ("张三", "张某三"), ("李明", "李小明"), ("ID", "IXD"),

@@ -352,6 +352,8 @@ class TextSelection:
     glyphs: list[Letter]
     stream: list[Letter]
     normalized: str
+    native: str
+    native_letters: list[Optional[Letter]]
     rows: list[tuple[fitz.Rect, list[Letter]]]
     graphics: list[fitz.Rect]
     page_number: int
@@ -360,15 +362,21 @@ class TextSelection:
 
     @classmethod
     def read(cls, page: fitz.Page, expected: Optional[PageText] = None) -> TextSelection:
-        # The source order matches the checked draw trace. Keep encoded spaces
-        # in that order even though keyword matching skips whitespace.
+        # Native search folds ASCII case but keeps word and line boundaries.
+        # Only actual encoded characters have an ordinal in the draw trace.
         glyphs: list[Letter] = []
+        native: list[Optional[Letter]] = []
         lines = []
-        for block in page.get_text("rawdict", flags=TEXT_FLAGS)["blocks"]:
+        flags = TEXT_FLAGS & ~fitz.TEXT_INHIBIT_SPACES
+        for block in page.get_text("rawdict", flags=flags)["blocks"]:
             for n, line in enumerate(block.get("lines", [])):
                 row = []
                 for span in line["spans"]:
                     for char in span["chars"]:
+                        if char["c"].isspace() and native and native[-1] is not None:
+                            native.append(None)
+                        if char.get("synthetic") and char["c"] == " ":
+                            continue
                         g = Letter(len(glyphs), char["c"], fitz.Rect(char["bbox"]), (block["number"], n))
                         if expected is not None:
                             i = g.index
@@ -379,16 +387,20 @@ class TextSelection:
                         glyphs.append(g)
                         if not g.text.isspace():
                             row.append(g)
+                            native.append(g)
                 if row:
                     lines.append((fitz.Rect(line["bbox"]), row))
+                    if native[-1] is not None:
+                        native.append(None)
         lines.sort(key=lambda line: (line[0].y1, line[0].x0))
         if expected is not None and len(glyphs) != len(expected.text):
             raise UserFacingError(POSITION_ERROR.format(page.number + 1))
         graphics = [fitz.Rect(box) for kind, box in page.get_bboxlog()
                     if kind in ("fill-image", "fill-path", "stroke-path", "fill-shade")]
         stream = [g for _, row in lines for g in row]
-        normalized = "".join(g.text for g in stream).translate(ASCII_LOWER)
-        return cls(glyphs, stream, normalized, lines, graphics, page.number + 1)
+        normalized = "".join(g.text for g in stream)
+        spaced = "".join(g.text if g else " " for g in native).translate(ASCII_LOWER)
+        return cls(glyphs, stream, normalized, spaced, native, lines, graphics, page.number + 1)
 
     def fragments(self, hit: list[Letter], scope: str) -> list[fitz.Rect]:
         if scope == "paragraph":
@@ -1052,9 +1064,8 @@ class PDFProcessor:
         self, selection: TextSelection, keyword: str, approximate: bool = False,
         threshold: float = DEFAULT_FUZZY_THRESHOLD,
     ) -> list[TextStreamMatch]:
-        # Preserve native search's ASCII case folding. Stream indices map
-        # directly to glyph instances, even for repeated words and overlaps.
-        key = self._normalize_for_match(keyword).translate(ASCII_LOWER)
+        # Whitespace-insensitive exact and approximate searches are case sensitive.
+        key = self._normalize_for_match(keyword)
         source, stream = selection.normalized, selection.stream
         if approximate:
             ranges = sorted(self._iter_approximate_ranges(source, key, threshold))
@@ -1068,7 +1079,23 @@ class PDFProcessor:
                 spans[-1] = spans[-1][0], max(end, spans[-1][1])
             else:
                 spans.append((start, end))
-        return [TextStreamMatch(stream[start:end], approximate) for start, end in spans]
+        matches = [TextStreamMatch(stream[start:end], approximate) for start, end in spans]
+        if not approximate:
+            # Native literal matches are non-overlapping. Map both kinds of
+            # exact hits to the same glyph instances before expanding scope.
+            covered = {g.index for match in matches for g in match.letters}
+            literal = " ".join(keyword.split()).translate(ASCII_LOWER)
+            start = 0
+            while literal:
+                start = selection.native.find(literal, start)
+                if start < 0:
+                    break
+                end = start + len(literal)
+                letters = [g for g in selection.native_letters[start:end] if g is not None]
+                if any(g.index not in covered for g in letters):
+                    matches.append(TextStreamMatch(letters, False))
+                start = end
+        return matches
 
     def _pad_rect(self, rect: fitz.Rect, padding: float, page_width: float, page_height: float) -> fitz.Rect:
         """Pad a rectangle and clip it to the page bounds."""
