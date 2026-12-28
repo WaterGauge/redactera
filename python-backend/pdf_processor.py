@@ -31,17 +31,112 @@ from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_ap
 CLIPPED_TEXT_ERROR = "第{}页文字被裁剪或无法可靠识别，已停止处理。"
 
 
-class _TextClipCheck(fitz.mupdf.FzDevice2):
-    """Extraction uses clip bounds, which can include holes and gaps."""
+class _RectangleFill(fitz.mupdf.FzPathWalker2):
+    """Split axis-aligned fills into painted rectangles, preserving holes."""
 
-    def __init__(self) -> None:
+    def __init__(self, ctm: Any) -> None:
+        super().__init__()
+        self.ctm = ctm
+        self.parts: list[list[tuple[float, float]]] = []
+        self.curved = False
+        self.use_virtual_moveto()
+        self.use_virtual_lineto()
+        self.use_virtual_curveto()
+        self.use_virtual_closepath()
+
+    def moveto(self, ctx: Any, x: float, y: float) -> None:
+        self.parts.append([])
+        self.lineto(ctx, x, y)
+
+    def lineto(self, ctx: Any, x: float, y: float) -> None:
+        point = fitz.mupdf.ll_fz_transform_point_xy(x, y, self.ctm)
+        self.parts[-1].append((point.x, point.y))
+
+    def curveto(self, *args: Any) -> None:
+        self.curved = True
+
+    def closepath(self, ctx: Any) -> None:
+        self.parts[-1].append(self.parts[-1][0])
+
+    def rectangles(self, path: Any, even_odd: int) -> Iterator[fitz.Rect]:
+        fitz.mupdf.ll_fz_walk_path(path, self.m_internal, self.m_internal)
+        if self.curved:
+            return
+        # Horizontal strips change only at vertical edge endpoints. Signed
+        # crossings cancel duplicate points and join split edges exactly.
+        events: dict[float, list[tuple[float, int]]] = {}
+        for points in self.parts:
+            x, y = points[-1]  # Filling implicitly closes open contours.
+            for u, v in points:
+                if y != v:
+                    if x != u:
+                        return
+                    events.setdefault(y, []).append((x, 1))
+                    events.setdefault(v, []).append((x, -1))
+                x, y = u, v
+
+        active: dict[float, int] = {}
+        levels = sorted(events)
+        for top, bottom in zip(levels, levels[1:]):
+            for x, change in events[top]:
+                active[x] = active.get(x, 0) + change
+                if not active[x]:
+                    del active[x]
+            winding = 0
+            left: Optional[float] = None
+            for x in sorted(active):
+                winding += active[x]
+                if even_odd:
+                    winding %= 2
+                if winding and left is None:
+                    left = x
+                elif not winding and left is not None:
+                    yield fitz.Rect(left, top, x, bottom)
+                    left = None
+
+
+def _fully_covered(image: fitz.Rect, covers: list[fitz.Rect]) -> bool:
+    """Check horizontal coverage at the top and where a cover ends."""
+    if not covers:
+        return False
+    covers.sort(key=lambda rect: rect.x0)
+    y = image.y0
+    while y < image.y1:
+        x, bottom = image.x0, image.y1
+        for rect in covers:
+            if rect.x0 > x:
+                break
+            if rect.y0 <= y < rect.y1 and rect.x1 > x:
+                x, bottom = rect.x1, min(bottom, rect.y1)
+                if x >= image.x1:
+                    break
+        if x < image.x1:
+            return False
+        y = bottom
+    return True
+
+
+class _PageClipCheck(fitz.mupdf.FzDevice2):
+    """Inspect active clips in drawing order, including nested Forms."""
+
+    def __init__(self, frame: Optional[fitz.Rect]) -> None:
         super().__init__()
         self.complex_depth = 0
-        self.unsafe = False
+        self.clipped_text = False
+        self.frame = frame
+        self.images: list[tuple[fitz.Rect, list[fitz.Rect]]] = []
+        self.hidden_pixels = False
         self.use_virtual_clip_path()
         self.use_virtual_pop_clip()
         self.use_virtual_fill_text()
         self.use_virtual_stroke_text()
+        if frame is not None:
+            self.use_virtual_fill_image()
+            self.use_virtual_fill_path()
+            self.use_virtual_clip_image_mask()
+            self.use_virtual_clip_stroke_path()
+            self.use_virtual_clip_text()
+            self.use_virtual_clip_stroke_text()
 
     def clip_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, scissor: Any) -> None:
         if not self.complex_depth and not fitz.mupdf.ll_fz_path_is_rect(path, ctm):
@@ -54,9 +149,49 @@ class _TextClipCheck(fitz.mupdf.FzDevice2):
 
     def fill_text(self, ctx: Any, text: Any, *args: Any) -> None:
         if self.complex_depth:
-            self.unsafe = True
+            self.clipped_text = True
 
     stroke_text = fill_text
+
+    def clip_image_mask(self, *args: Any) -> None:
+        if not self.complex_depth:
+            self.complex_depth = self.m_internal.container_len
+
+    clip_stroke_path = clip_text = clip_stroke_text = clip_image_mask
+
+    def _check_cover(self, paint: fitz.Rect) -> None:
+        for box, covers in self.images:
+            if paint.contains(box):
+                self.hidden_pixels = True
+                return
+            if paint.intersects(box):
+                covers.append(paint)
+
+    def fill_image(self, ctx: Any, image: Any, ctm: Any, alpha: float, params: Any) -> None:
+        # Pixels beyond the viewport are removed separately. Within it, a
+        # source image survives intact even when only part of it was painted.
+        mupdf = fitz.mupdf
+        box = fitz.Rect(mupdf.ll_fz_transform_rect(mupdf.fz_unit_rect, ctm)) & self.frame
+        clip = fitz.Rect(mupdf.fz_device_current_scissor(self))
+        if self.complex_depth or not alpha or not clip.contains(box):
+            self.hidden_pixels = True
+        if (alpha == 1 and not image.mask and not image.use_colorkey
+                and mupdf.ll_fz_is_rectilinear(ctm)):
+            self._check_cover(box)
+        self.images.append((box, []))
+
+    def fill_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, cs: Any,
+                  color: Any, alpha: float, params: Any) -> None:
+        if not self.images or self.hidden_pixels or alpha != 1 or self.complex_depth:
+            return
+        mupdf = fitz.mupdf
+        clip = fitz.Rect(mupdf.fz_device_current_scissor(self))
+        bounds = fitz.Rect(mupdf.ll_fz_bound_path(path, None, ctm)) & clip
+        if mupdf.ll_fz_path_is_rect(path, ctm):
+            self._check_cover(bounds)
+        elif any(bounds.intersects(box) for box, _ in self.images):
+            for rect in _RectangleFill(ctm).rectangles(path, even_odd):
+                self._check_cover(rect & clip)
 
 
 @dataclass
@@ -65,13 +200,18 @@ class PageText:
     origins: array
 
     @classmethod
-    def read(cls, page: fitz.Page) -> PageText:
+    def read(cls, page: fitz.Page, *, check_images: bool = False) -> PageText:
         spans = page.get_texttrace()
-        if spans:
-            clips = _TextClipCheck()
-            fitz.mupdf.fz_run_page_contents(page.this, clips, fitz.mupdf.FzMatrix(), fitz.mupdf.FzCookie())
-            fitz.mupdf.fz_close_device(clips)
-            if clips.unsafe:
+        if spans or check_images:
+            clips = _PageClipCheck(page.rect if check_images else None)
+            mupdf = fitz.mupdf
+            # A visible annotation appearance can cover an underlying image.
+            run = mupdf.fz_run_page if check_images else mupdf.fz_run_page_contents
+            run(page.this, clips, mupdf.FzMatrix(), mupdf.FzCookie())
+            mupdf.fz_close_device(clips)
+            if clips.hidden_pixels or any(_fully_covered(box, covers) for box, covers in clips.images):
+                raise UserFacingError(f"第{page.number + 1}页图像含无法安全清除的裁剪或遮挡内容，已停止处理。")
+            if clips.clipped_text:
                 raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
         check_pdf_errors(page.number)
         letters = []
@@ -1402,7 +1542,8 @@ class PDFProcessor:
             if not math.isfinite(unit) or unit <= 0:
                 raise RuntimeError("PDF页面缩放值无效")
             geometry.append((fitz.Rect(page.mediabox), fitz.Rect(page.cropbox), page.rotation, unit))
-            inline_pages.append(bool(page.get_image_info()) and self._page_has_inline_images(page))
+            has_images = bool(page.get_image_info())
+            inline_pages.append(has_images and self._page_has_inline_images(page))
             page_redactions: list[fitz.Quad] = []
             source_rotation = page.rotation
             try:
@@ -1428,7 +1569,7 @@ class PDFProcessor:
                         summary["annotations"] += 1
             finally:
                 page.set_rotation(source_rotation)
-            expected.append(PageText.read(page))
+            expected.append(PageText.read(page, check_images=has_images))
             redactions.append(page_redactions)
             summary["applied_redactions"] += len(page_redactions)
 
@@ -1486,6 +1627,10 @@ class PDFProcessor:
                 mupdf.fz_close_device(device)
             check_pdf_errors(index)
             obj = mupdf.pdf_add_page(output, bounds, 0, resources, contents)
+            # Generated transparency Forms inherit these resources. With the
+            # indirect page dictionary, MuPDF's sanitizer treats a nested
+            # reuse as recursion and drops the inner image reference.
+            mupdf.pdf_dict_puts(obj, "Resources", resources)
             mupdf.pdf_insert_page(output, -1, obj)
         options = mupdf.PdfWriteOptions()
         options.do_garbage = 4

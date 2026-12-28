@@ -428,6 +428,15 @@ describe('approved direct-export and optional-preview workflow', () => {
     expect(api.saveFile.mock.calls[0][0].defaultPath).toBe('A_副本.pdf');
     expect(api.copyFile).toHaveBeenCalledOnce();
   });
+  it('shows the affected page and reason when hidden image pixels block processing', async () => {
+    const reason = '第2页图像含无法安全清除的裁剪或遮挡内容，已停止处理。';
+    api.processAction.mockRejectedValueOnce(new Error(`Error invoking remote method 'pdf:process': Error: ${reason}`));
+    await ready();
+    await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
+    noResult();
+    expect(api.saveFile).not.toHaveBeenCalled();
+    expect(status()).toContain(reason);
+  });
   it('blocks export when Main rejects the position report', async () => {
     api.processAction.mockRejectedValueOnce(new Error('无法读取遮盖位置，请重新处理'));
     await ready(); await act(async () => { fireEvent.click(screen.getByTestId('open-export-button')); });
