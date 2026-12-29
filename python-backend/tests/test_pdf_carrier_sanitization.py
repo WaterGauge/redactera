@@ -887,3 +887,32 @@ def test_cff_copyright_metadata_is_removed_without_changing_glyphs(processor, tm
         assert_no_carriers(path)
         with fitz.open(path) as document:
             assert document[0].get_pixmap(dpi=72, alpha=False).samples == expected
+
+
+@pytest.mark.parametrize("scope", ["strict", "normal"])
+@pytest.mark.parametrize("x", [101.5, 103])
+def test_restored_corner_preserves_overhanging_public_ink(processor, tmp_path, scope, x):
+    source = tmp_path / "overhang.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page(width=320, height=300)
+        page.insert_text((110, 150), "LO", fontsize=20)
+        page.insert_text((103, 174), "ABCDEF", fontsize=20)
+        page.insert_text((x, 150), "f", fontname="heit", fontsize=20, color=(1, 0, 0))
+        doc.save(source)
+
+    def red_pixels(page):
+        pix = page.get_pixmap(dpi=288, clip=fitz.Rect(95, 125, 120, 155))
+        rgb = pix.samples
+        return {i for i, (r, g) in enumerate(zip(rgb[::3], rgb[1::3])) if r > 175 and g < 75}
+
+    result = processor.desensitize(str(source), ["LO"], {"redaction_scope": scope})
+    with fitz.open(result["output_path"]) as doc:
+        page = doc[0]
+        painted = red_pixels(page)
+        mask, = page.get_drawings()
+        region, = result["review"]["regions"]
+        assert region["polygon"][0][0] * page.rect.width == pytest.approx(mask["rect"].x0)
+        assert mask["rect"].x0 < 112
+        doc.update_stream(page.get_contents()[-1], b"")
+        assert "".join(page.get_text().split()) == "ABCDEFf"
+        assert painted and painted == red_pixels(page)

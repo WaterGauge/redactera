@@ -339,6 +339,53 @@ class OCRMatch:
     approximate: bool = False
 
 
+class _PublicInk(fitz.mupdf.FzDevice2):
+    """Measure overhangs in the same draw order as native selection."""
+
+    def __init__(self, selection: TextSelection) -> None:
+        super().__init__()
+        self.selection = selection
+        self.index = 0
+        self.bounds: list[fitz.Rect] = []
+        self.error: Optional[Exception] = None
+        self.use_virtual_fill_text()
+        self.use_virtual_stroke_text()
+
+    def fill_text(self, ctx: Any, text: Any, ctm: Any, *args: Any) -> None:
+        self.stroke_text(ctx, text, None, ctm)
+
+    def stroke_text(self, ctx: Any, text: Any, stroke: Any, ctm: Any, *args: Any) -> None:
+        if self.error:
+            return
+        m = fitz.mupdf
+        try:
+            span = text.head
+            while span:
+                run = m.FzTextSpan(span)
+                font, matrix = run.font(), run.trm()
+                for n in range(span.len):
+                    i = self.index
+                    self.index += 1
+                    if i % 256 == 0:
+                        check_deadline()
+                    if i in self.selection.selected:
+                        continue
+                    item = run.items(n)
+                    letter = self.selection.glyphs[i]
+                    if item.ucs != ord(letter.text) or item.gid < 0:
+                        raise UserFacingError(POSITION_ERROR.format(self.selection.page.number + 1))
+                    trm = m.FzMatrix(matrix.a, matrix.b, matrix.c, matrix.d, item.x, item.y)
+                    ink = m.fz_bound_glyph(font, item.gid, m.fz_concat(trm, m.FzMatrix(ctm)))
+                    if stroke:
+                        ink = m.ll_fz_adjust_rect_for_stroke(ink.internal(), stroke, ctm)
+                    bounds = fitz.Rect(ink)
+                    if letter.text.isspace() or not letter.rect.contains(bounds):
+                        self.bounds.append(bounds)
+                span = span.next
+        except Exception as exc:
+            self.error = exc
+
+
 @dataclass(frozen=True)
 class Letter:
     index: int
@@ -356,7 +403,8 @@ class TextSelection:
     native_letters: list[Optional[Letter]]
     rows: list[tuple[fitz.Rect, list[Letter]]]
     graphics: list[fitz.Rect]
-    page_number: int
+    page: fitz.Page
+    overhangs: Optional[list[fitz.Rect]] = None
     selected: set[int] = field(default_factory=set)
     areas: list[fitz.Rect] = field(default_factory=list)
 
@@ -417,7 +465,7 @@ class TextSelection:
         stream = [g for word in words for g in by_word[word[5:8]]]
         normalized = "".join(g.text for g in stream)
         spaced = "".join(g.text if g else " " for g in native).translate(ASCII_LOWER)
-        return cls(glyphs, stream, normalized, spaced, native, lines, graphics, page.number + 1)
+        return cls(glyphs, stream, normalized, spaced, native, lines, graphics, page)
 
     def fragments(self, hit: list[Letter], scope: str) -> list[fitz.Rect]:
         if scope == "paragraph":
@@ -464,10 +512,10 @@ class TextSelection:
                 continue
             if ocr and box.intersects(other):
                 # An OCR hit cannot override an unselected native character.
-                raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page_number))
+                raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page.number + 1))
             self._trim_margin(box, mask, other)
         if not mask.intersects(box):
-            raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page_number))
+            raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page.number + 1))
 
         # A corner glyph can force a horizontal cut before the rest of its
         # line limits the height. Only neighbors crossing the final band
@@ -481,8 +529,38 @@ class TextSelection:
                     left = max(left, other.x1)
                 else:
                     right = min(right, other.x0)
-            mask.x0, mask.x1 = left, right
+            if left < mask.x0 or right > mask.x1:
+                # A side bearing can put ink inside the restored strip even
+                # when the public character box missed the original padding.
+                for ink in self._public_overhangs():
+                    if ink.y1 <= mask.y0 or ink.y0 >= mask.y1:
+                        continue
+                    if ink.x0 < mask.x0:
+                        left = max(left, min(mask.x0, ink.x1))
+                    if ink.x1 > mask.x1:
+                        right = min(right, max(mask.x1, ink.x0))
+                mask.x0, mask.x1 = left, right
         return mask
+
+    def _public_overhangs(self) -> list[fitz.Rect]:
+        if self.overhangs is None:
+            device = _PublicInk(self)
+            rotation = self.page.rotation
+            m = fitz.mupdf
+            try:
+                if rotation:
+                    self.page.set_rotation(0)
+                m.fz_run_page_contents(self.page.this, device, m.FzMatrix(), m.FzCookie())
+                m.fz_close_device(device)
+            finally:
+                if rotation:
+                    self.page.set_rotation(rotation)
+            if device.error:
+                raise device.error
+            if device.index != len(self.glyphs):
+                raise UserFacingError(POSITION_ERROR.format(self.page.number + 1))
+            self.overhangs = device.bounds
+        return self.overhangs
 
     def _trim_margin(self, box: fitz.Rect, mask: fitz.Rect, other: fitz.Rect) -> None:
         # Choose a separating edge before reducing a kerned character's box.
@@ -503,7 +581,7 @@ class TextSelection:
         elif other.y1 > box.y1 and other.y0 >= box.y0:
             mask.y1 = min(mask.y1, other.y0)
         else:
-            raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page_number))
+            raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page.number + 1))
 
 
 class _TextRemovalFilter(fitz.mupdf.PdfSanitizeFilterOptions2):
