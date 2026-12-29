@@ -30,6 +30,7 @@ from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_ap
 
 
 CLIPPED_TEXT_ERROR = "第{}页文字被裁剪或无法可靠识别，已停止处理。"
+SHADE_ERROR = "第{}页渐变范围无法可靠保留，已停止处理。"
 POSITION_ERROR = "第{}页文字或位置发生变化，已停止处理。"
 TEXT_FLAGS = (fitz.TEXTFLAGS_TEXT & ~fitz.TEXT_USE_CID_FOR_UNKNOWN_UNICODE) | fitz.TEXT_INHIBIT_SPACES
 ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
@@ -129,6 +130,8 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
         self.clipped_text = False
         self.frame = frame
         self.images: list[tuple[fitz.Rect, list[fitz.Rect]]] = []
+        self.shades: list[tuple[fitz.Rect, fitz.Rect]] = []
+        self.use_virtual_fill_shade()
         self.hidden_pixels = False
         self.use_virtual_clip_path()
         self.use_virtual_pop_clip()
@@ -171,6 +174,10 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
             if paint.intersects(box):
                 covers.append(paint)
 
+    def fill_shade(self, ctx: Any, shade: Any, ctm: Any, alpha: float, params: Any) -> None:
+        # Keep the shading-space BBox for writing and the displayed extent for verification.
+        self.shades.append((fitz.Rect(shade.bbox), fitz.Rect(fitz.mupdf.ll_fz_bound_shade(shade, ctm))))
+
     def fill_image(self, ctx: Any, image: Any, ctm: Any, alpha: float, params: Any) -> None:
         # Pixels beyond the viewport are removed separately. Within it, a
         # source image survives intact even when only part of it was painted.
@@ -204,17 +211,20 @@ class PageText:
     origins: array
     glyphs: array
     modes: bytes
+    shades: list[tuple[fitz.Rect, fitz.Rect]]
 
     @classmethod
-    def read(cls, page: fitz.Page, *, check_images: bool = False) -> PageText:
+    def read(cls, page: fitz.Page, *, check_images: bool = False, check_shades: bool = False) -> PageText:
         spans = page.get_texttrace()
-        if spans or check_images:
+        shades = []
+        if spans or check_images or check_shades:
             clips = _PageClipCheck(page.rect if check_images else None)
             mupdf = fitz.mupdf
             # A visible annotation appearance can cover an underlying image.
             run = mupdf.fz_run_page if check_images else mupdf.fz_run_page_contents
             run(page.this, clips, mupdf.FzMatrix(), mupdf.FzCookie())
             mupdf.fz_close_device(clips)
+            shades = clips.shades
             if clips.hidden_pixels or any(_fully_covered(box, covers) for box, covers in clips.images):
                 raise UserFacingError(f"第{page.number + 1}页图像含无法安全清除的裁剪或遮挡内容，已停止处理。")
             if clips.clipped_text:
@@ -234,7 +244,7 @@ class PageText:
                 origins.extend(origin)
                 glyphs.append(glyph)
                 modes.append(span["type"])
-        return cls("".join(letters), origins, glyphs, bytes(modes))
+        return cls("".join(letters), origins, glyphs, bytes(modes), shades)
 
     def without(self, selected: set[int]) -> PageText:
         keep = [i for i in range(len(self.text)) if i not in selected]
@@ -242,11 +252,16 @@ class PageText:
             "".join(self.text[i] for i in keep),
             array("f", (v for i in keep for v in self.origins[2 * i:2 * i + 2])),
             array("i", (self.glyphs[i] for i in keep)),
-            bytes(self.modes[i] for i in keep),
+            bytes(self.modes[i] for i in keep), self.shades,
         )
 
     def verify(self, page: fitz.Page) -> None:
-        actual = PageText.read(page)
+        actual = PageText.read(page, check_shades=bool(self.shades))
+        if len(self.shades) != len(actual.shades) or any(
+            box != saved or any(abs(old[i] - new[i]) > 0.1 for i in range(4))
+            for (box, old), (saved, new) in zip(self.shades, actual.shades)
+        ):
+            raise UserFacingError(SHADE_ERROR.format(page.number + 1))
         # Allow sub-point rounding from PDF number serialization.
         if ("\ufffd" in actual.text or actual.text != self.text
                 or actual.glyphs != self.glyphs or actual.modes != self.modes
@@ -1680,7 +1695,8 @@ class PDFProcessor:
         # appearances, not the source's metadata, forms, Names/AF or actions.
         # Unlike bake(), it respects Invisible/Hidden/NoView annotations and
         # the active layer configuration. Restore the original page geometry.
-        with fitz.open(stream=self._render_visible_pdf(source), filetype="pdf") as visible, fitz.open() as clean:
+        encoded = self._render_visible_pdf(source, pages=enumerate(expected))
+        with fitz.open(stream=encoded, filetype="pdf") as visible, fitz.open() as clean:
             for page in visible:
                 self._clear_outside_image_pixels(page)
                 check_pdf_errors(page.number)
@@ -1702,14 +1718,14 @@ class PDFProcessor:
 
     @staticmethod
     def _render_visible_pdf(
-        source: fitz.Document, *, page_indices: Optional[Sequence[int]] = None,
+        source: fitz.Document, *, pages: Iterable[tuple[int, PageText]],
         prune_empty: bool = False,
     ) -> bytes:
         """Pinned MuPDF PDF-device conversion with invisible text disabled."""
 
         mupdf = fitz.mupdf
         output = mupdf.PdfDocument()
-        for index in range(len(source)) if page_indices is None else page_indices:
+        for index, expected in pages:
             check_deadline()
             page = mupdf.fz_load_page(source.this, index)
             bounds = mupdf.fz_bound_page(page)
@@ -1729,6 +1745,16 @@ class PDFProcessor:
             finally:
                 mupdf.fz_close_device(device)
             check_pdf_errors(index)
+            if expected.shades:
+                # The pinned PDF device emits one shading per paint in drawing
+                # order but drops its optional BBox. Restore only the four numbers.
+                shades = mupdf.pdf_dict_gets(resources, "Shading")
+                if mupdf.pdf_dict_len(shades) != len(expected.shades):
+                    raise UserFacingError(SHADE_ERROR.format(index + 1))
+                for i, (box, _) in enumerate(expected.shades):
+                    if not box.is_infinite:
+                        shade = mupdf.pdf_dict_get_val(shades, i)
+                        mupdf.pdf_dict_puts(shade, "BBox", mupdf.pdf_new_rect(output, mupdf.FzRect(*box)))
             obj = mupdf.pdf_add_page(output, bounds, 0, resources, contents)
             # Generated transparency Forms inherit these resources. With the
             # indirect page dictionary, MuPDF's sanitizer treats a nested
@@ -1859,7 +1885,7 @@ class PDFProcessor:
                 # Remove now-empty clip scopes before checking retained
                 # geometry. This also handles a Form viewport intersecting a
                 # padded keyword or entirely covered by an existing Redact.
-                encoded = self._render_visible_pdf(page.parent, page_indices=[page.number], prune_empty=True)
+                encoded = self._render_visible_pdf(page.parent, pages=[(page.number, expected)], prune_empty=True)
                 with fitz.open(stream=encoded, filetype="pdf") as visible:
                     contents = page.parent.get_new_xref()
                     page.parent.update_object(contents, "<<>>")
