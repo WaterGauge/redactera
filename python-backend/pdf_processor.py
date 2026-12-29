@@ -456,18 +456,32 @@ class TextSelection:
             elif not ocr:
                 # A native text match authorizes no extra image pixels.
                 mask &= box
-        for bounds, row in self.rows:
-            if not mask.intersects(bounds):
+        neighbors = [g.rect for bounds, row in self.rows if mask.intersects(bounds)
+                     for g in row if g.index not in self.selected and mask.intersects(g.rect)]
+        left, right = mask.x0, mask.x1
+        for other in neighbors:
+            if not mask.intersects(other):
                 continue
-            for glyph in row:
-                if glyph.index in self.selected or not mask.intersects(glyph.rect):
-                    continue
-                if ocr and box.intersects(glyph.rect):
-                    # An OCR hit cannot override an unselected native character.
-                    raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page_number))
-                self._trim_margin(box, mask, glyph.rect)
+            if ocr and box.intersects(other):
+                # An OCR hit cannot override an unselected native character.
+                raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page_number))
+            self._trim_margin(box, mask, other)
         if not mask.intersects(box):
             raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page_number))
+
+        # A corner glyph can force a horizontal cut before the rest of its
+        # line limits the height. Only neighbors crossing the final band
+        # constrain its width. Keep the earlier graphic limits.
+        if (not ocr and (mask.x0 > box.x0 or mask.x1 < box.x1)
+                and (mask.y0 > box.y0 or mask.y1 < box.y1)):
+            for other in neighbors:
+                if other.y1 <= mask.y0 or other.y0 >= mask.y1:
+                    continue
+                if other.x1 <= mask.x0:
+                    left = max(left, other.x1)
+                else:
+                    right = min(right, other.x0)
+            mask.x0, mask.x1 = left, right
         return mask
 
     def _trim_margin(self, box: fitz.Rect, mask: fitz.Rect, other: fitz.Rect) -> None:
