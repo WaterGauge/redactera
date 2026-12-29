@@ -2115,9 +2115,11 @@ class PDFProcessor:
                             rotation = page.rotation
                             try:
                                 page.set_rotation(0)
-                                if not self._has_outline_candidates(page):
+                                outlines = self._has_outline_candidates(page)
+                                if not outlines or not self._fits_ocr_budget(page, normalized_settings.export_dpi):
                                     self._check_redacted_vectors(page, plan.areas)
-                                    plan.native_only = True
+                                    # Oversized outline pages still need the skipped-OCR warning.
+                                    plan.native_only = not outlines
                             finally:
                                 page.set_rotation(rotation)
                 check_pdf_errors(index)

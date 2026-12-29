@@ -191,15 +191,17 @@ def test_paddle_uses_native_hits_after_existing_removal(tmp_path):
 
 
 @pytest.mark.parametrize("mode", ["baidu", "paddle"])
-@pytest.mark.parametrize("graphic", ["line", "inline"])
+@pytest.mark.parametrize("graphic", ["line", "oversize", "inline"])
 @pytest.mark.parametrize("overlap", [True, False])
 def test_later_native_graphic_conflict_before_first_request(tmp_path, mode, graphic, overlap):
     source = tmp_path / "graphic.pdf"
     with fitz.open() as doc:
         doc.new_page()
         doc.new_page().insert_text((50, 60), "TARGET")
-        page = doc.new_page(width=320, height=300)
-        if graphic == "line":
+        page = doc.new_page(width=1191, height=1684) if graphic == "oversize" else doc.new_page(width=320, height=300)
+        if graphic == "oversize":
+            page.draw_circle((40, 225), 10)  # Outline candidate beyond the 300 dpi limit.
+        if graphic != "inline":
             y = 96 if overlap else 125
             page.draw_line((45, y), (240, y), width=0.6)
         else:
@@ -221,14 +223,16 @@ def test_later_native_graphic_conflict_before_first_request(tmp_path, mode, grap
         with patch.object(processor, "_fetch_paddle_all_pages", return_value=pages) as paddle, \
                 patch.object(processor, "_get_page_ocr_data_baidu", return_value=empty) as baidu:
             if overlap:
-                message = "第3页图形跨越" if graphic == "line" else "第3页图像无法安全"
+                message = "第3页图形跨越" if graphic != "inline" else "第3页图像无法安全"
                 with pytest.raises((RuntimeError, UserFacingError), match=message):
-                    processor.desensitize(str(source), ["TARGET"], settings(mode))
+                    processor.desensitize(str(source), ["TARGET"], dict(settings(mode), export_dpi=300))
                 baidu.assert_not_called()
                 paddle.assert_not_called()
             else:
-                result = processor.desensitize(str(source), ["TARGET"], settings(mode))
+                result = processor.desensitize(str(source), ["TARGET"], dict(settings(mode), export_dpi=300))
                 assert (paddle if mode == "paddle" else baidu).called
+                if graphic == "oversize":
+                    assert any(w["page"] == 3 and "尺寸过大" in str(w) for w in result["warnings"])
                 with fitz.open(result["output_path"]) as saved:
                     assert saved[2].get_text().strip() == "PUBLIC"
     finally:
