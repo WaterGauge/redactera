@@ -7,13 +7,14 @@ import difflib
 import io
 import math
 import os
+import re
 import shutil
 import tempfile
 import time
 import zipfile
 from array import array
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence, Union
 from urllib.parse import quote
 
@@ -29,6 +30,9 @@ from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_ap
 
 
 CLIPPED_TEXT_ERROR = "第{}页文字被裁剪或无法可靠识别，已停止处理。"
+POSITION_ERROR = "第{}页文字或位置发生变化，已停止处理。"
+TEXT_FLAGS = (fitz.TEXTFLAGS_TEXT & ~fitz.TEXT_USE_CID_FOR_UNKNOWN_UNICODE) | fitz.TEXT_INHIBIT_SPACES
+ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 class _RectangleFill(fitz.mupdf.FzPathWalker2):
@@ -198,6 +202,8 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
 class PageText:
     text: str
     origins: array
+    glyphs: array
+    modes: bytes
 
     @classmethod
     def read(cls, page: fitz.Page, *, check_images: bool = False) -> PageText:
@@ -216,26 +222,39 @@ class PageText:
         check_pdf_errors(page.number)
         letters = []
         origins = array("f")
+        glyphs = array("i")
+        modes = bytearray()
         for span in spans:
             if span["type"] not in (0, 1):
                 continue  # ignore_text is deliberately omitted by the PDF device.
             if span["opacity"] == 0:
                 raise UserFacingError(f"第{page.number + 1}页含不可见文字，已停止处理。")
-            for code, _, origin, _ in span["chars"]:
+            for code, glyph, origin, _ in span["chars"]:
                 letters.append(chr(code))
                 origins.extend(origin)
-        return cls("".join(letters), origins)
+                glyphs.append(glyph)
+                modes.append(span["type"])
+        return cls("".join(letters), origins, glyphs, bytes(modes))
+
+    def without(self, selected: set[int]) -> PageText:
+        keep = [i for i in range(len(self.text)) if i not in selected]
+        return PageText(
+            "".join(self.text[i] for i in keep),
+            array("f", (v for i in keep for v in self.origins[2 * i:2 * i + 2])),
+            array("i", (self.glyphs[i] for i in keep)),
+            bytes(self.modes[i] for i in keep),
+        )
 
     def verify(self, page: fitz.Page) -> None:
         actual = PageText.read(page)
         # Allow sub-point rounding from PDF number serialization.
         if ("\ufffd" in actual.text or actual.text != self.text
+                or actual.glyphs != self.glyphs or actual.modes != self.modes
                 or any(abs(a - b) > 0.1 for a, b in zip(actual.origins, self.origins))):
-            raise UserFacingError(f"第{page.number + 1}页文字或位置发生变化，已停止处理。")
+            raise UserFacingError(POSITION_ERROR.format(page.number + 1))
         # Suppress inferred spacing only. Keep encoded spaces and exclude
         # clipped characters, without substituting CIDs for unknown Unicode.
-        flags = (fitz.TEXTFLAGS_TEXT & ~fitz.TEXT_USE_CID_FOR_UNKNOWN_UNICODE) | fitz.TEXT_INHIBIT_SPACES
-        extracted = page.get_text(flags=flags)
+        extracted = page.get_text(flags=TEXT_FLAGS)
         check_pdf_errors(page.number)
         if extracted.replace("\n", "") != self.text:
             raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
@@ -321,13 +340,212 @@ class OCRMatch:
 
 
 @dataclass(frozen=True)
-class TextStreamMatch:
-    """Internal text-layer match result produced from the page character stream."""
-
+class Letter:
+    index: int
+    text: str
     rect: fitz.Rect
-    line_ids: tuple[tuple[int, int], ...]
-    block_ids: tuple[int, ...]
-    approximate: bool = False
+    line: tuple[int, int]
+
+
+@dataclass
+class TextSelection:
+    glyphs: list[Letter]
+    stream: list[Letter]
+    normalized: str
+    native: str
+    native_letters: list[Optional[Letter]]
+    rows: list[tuple[fitz.Rect, list[Letter]]]
+    graphics: list[fitz.Rect]
+    page_number: int
+    selected: set[int] = field(default_factory=set)
+    areas: list[fitz.Rect] = field(default_factory=list)
+
+    @classmethod
+    def read(cls, page: fitz.Page, expected: Optional[PageText] = None) -> TextSelection:
+        # Native search folds ASCII case but keeps word and line boundaries.
+        # Only actual encoded characters have an ordinal in the draw trace.
+        glyphs: list[Letter] = []
+        native: list[Optional[Letter]] = []
+        lines = []
+        flags = TEXT_FLAGS & ~fitz.TEXT_INHIBIT_SPACES
+        textpage = page.get_textpage(flags=flags)
+        for block in textpage.extractRAWDICT()["blocks"]:
+            for n, line in enumerate(block.get("lines", [])):
+                row = []
+                for span in line["spans"]:
+                    for char in span["chars"]:
+                        if char["c"].isspace() and native and native[-1] is not None:
+                            native.append(None)
+                        if char.get("synthetic") and char["c"] == " ":
+                            continue
+                        g = Letter(len(glyphs), char["c"], fitz.Rect(char["bbox"]), (block["number"], n))
+                        if expected is not None:
+                            i = g.index
+                            if (i >= len(expected.text) or expected.text[i] != g.text
+                                    or abs(char["origin"][0] - expected.origins[2 * i]) > 0.1
+                                    or abs(char["origin"][1] - expected.origins[2 * i + 1]) > 0.1):
+                                raise UserFacingError(POSITION_ERROR.format(page.number + 1))
+                        glyphs.append(g)
+                        if not g.text.isspace():
+                            row.append(g)
+                            native.append(g)
+                if row:
+                    lines.append((fitz.Rect(line["bbox"]), row))
+                    if native[-1] is not None:
+                        native.append(None)
+        if expected is not None and len(glyphs) != len(expected.text):
+            raise UserFacingError(POSITION_ERROR.format(page.number + 1))
+        graphics = [fitz.Rect(box) for kind, box in page.get_bboxlog()
+                    if kind in ("fill-image", "fill-path", "stroke-path", "fill-shade")]
+        # Use the engine's reading order, including its alignment of nearby
+        # baselines. Block, line and word numbers still refer to draw order.
+        words = page.get_text("words", textpage=textpage, sort=True)
+        drawn = iter(g for _, row in lines for g in row)
+        by_word: dict[tuple[int, int, int], list[Letter]] = {}
+        for word in sorted(words, key=lambda w: w[5:8]):
+            letters = []
+            for char in word[4]:
+                if char.isspace():
+                    continue
+                letter = next(drawn, None)
+                if letter is None or letter.line != word[5:7] or letter.text != char:
+                    raise UserFacingError(POSITION_ERROR.format(page.number + 1))
+                letters.append(letter)
+            by_word[word[5:8]] = letters
+        if next(drawn, None) is not None:
+            raise UserFacingError(POSITION_ERROR.format(page.number + 1))
+        stream = [g for word in words for g in by_word[word[5:8]]]
+        normalized = "".join(g.text for g in stream)
+        spaced = "".join(g.text if g else " " for g in native).translate(ASCII_LOWER)
+        return cls(glyphs, stream, normalized, spaced, native, lines, graphics, page.number + 1)
+
+    def fragments(self, hit: list[Letter], scope: str) -> list[fitz.Rect]:
+        if scope == "paragraph":
+            blocks = {g.line[0] for g in hit}
+            hit = [g for g in self.stream if g.line[0] in blocks]
+        elif scope == "line":
+            lines = {g.line for g in hit}
+            hit = [g for g in self.stream if g.line in lines]
+        # A selected line fragment includes the encoded spaces between
+        # its endpoints. Spaces outside the selected text remain public.
+        regions: list[fitz.Rect] = []
+        previous = None
+        for g in sorted(hit, key=lambda letter: letter.index):
+            if previous is None or previous.line != g.line:
+                regions.append(fitz.Rect())
+            else:
+                gap = self.glyphs[previous.index + 1:g.index]
+                if any(not space.text.isspace() for space in gap):
+                    regions.append(fitz.Rect())
+                else:
+                    for space in gap:
+                        self.selected.add(space.index)
+                        regions[-1] |= space.rect
+            self.selected.add(g.index)
+            regions[-1] |= g.rect
+            previous = g
+        return regions
+
+    def protect(self, box: fitz.Rect, mask: fitz.Rect, *, ocr: bool = False) -> fitz.Rect:
+        """Constrain margins only after all keywords have selected their glyphs."""
+        for graphic in self.graphics:
+            if not mask.intersects(graphic):
+                continue
+            if not box.intersects(graphic):
+                self._trim_margin(box, mask, graphic)
+            elif not ocr:
+                # A native text match authorizes no extra image pixels.
+                mask &= box
+        for bounds, row in self.rows:
+            if not mask.intersects(bounds):
+                continue
+            for glyph in row:
+                if glyph.index in self.selected or not mask.intersects(glyph.rect):
+                    continue
+                if ocr and box.intersects(glyph.rect):
+                    # An OCR hit cannot override an unselected native character.
+                    raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page_number))
+                self._trim_margin(box, mask, glyph.rect)
+        if not mask.intersects(box):
+            raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page_number))
+        return mask
+
+    def _trim_margin(self, box: fitz.Rect, mask: fitz.Rect, other: fitz.Rect) -> None:
+        # Choose a separating edge before reducing a kerned character's box.
+        if other.x1 <= box.x0:
+            mask.x0 = max(mask.x0, other.x1)
+        elif other.x0 >= box.x1:
+            mask.x1 = min(mask.x1, other.x0)
+        elif other.y1 <= box.y0:
+            mask.y0 = max(mask.y0, other.y1)
+        elif other.y0 >= box.y1:
+            mask.y1 = min(mask.y1, other.y0)
+        elif other.x0 < box.x0 and other.x1 <= box.x1:
+            mask.x0 = max(mask.x0, other.x1)
+        elif other.x1 > box.x1 and other.x0 >= box.x0:
+            mask.x1 = min(mask.x1, other.x0)
+        elif other.y0 < box.y0 and other.y1 <= box.y1:
+            mask.y0 = max(mask.y0, other.y1)
+        elif other.y1 > box.y1 and other.y0 >= box.y0:
+            mask.y1 = min(mask.y1, other.y0)
+        else:
+            raise UserFacingError(CLIPPED_TEXT_ERROR.format(self.page_number))
+
+
+class _TextRemovalFilter(fitz.mupdf.PdfSanitizeFilterOptions2):
+    """Delete only selected instances in the verified, static page stream."""
+
+    def __init__(self, page: fitz.Page, expected: PageText, selected: set[int]) -> None:
+        super().__init__()
+        self.use_virtual_text_filter()
+        self.before = expected
+        self.selected = selected
+        self.index = 0
+        self.transform = page.transformation_matrix
+        self.error: Optional[Exception] = None
+        self.reason = POSITION_ERROR.format(page.number + 1)
+
+    def text_filter(self, ctx: Any, ucs: Any, n: int, trm: Any, ctm: Any, box: Any,
+                    mode: int, fill: float, stroke: float) -> int:
+        if self.error:
+            return 0
+        try:
+            i = self.index
+            self.index += 1
+            if i % 256 == 0:
+                check_deadline()
+            if (n != 1 or i >= len(self.before.text) or mode != self.before.modes[i]
+                    or fitz.mupdf.pint_value(ucs) != ord(self.before.text[i])):
+                raise UserFacingError(self.reason)
+            x = ctm.a * trm.e + ctm.c * trm.f + ctm.e
+            y = ctm.b * trm.e + ctm.d * trm.f + ctm.f
+            origin = fitz.Point(x, y) * self.transform
+            if (abs(origin.x - self.before.origins[2 * i]) > 0.1
+                    or abs(origin.y - self.before.origins[2 * i + 1]) > 0.1):
+                raise UserFacingError(self.reason)
+            return int(i in self.selected)
+        except Exception as exc:
+            # Never let the native director log or swallow a Python error.
+            self.error = exc
+            return 0
+
+    def apply(self, page: fitz.Page) -> PageText:
+        after = self.before.without(self.selected)
+        opts = fitz._make_PdfFilterOptions(instance_forms=1, sanitize=1, sopts=self)
+        native = fitz._as_pdf_page(page.this)
+        fitz.mupdf.pdf_filter_page_contents(native.doc(), native, opts)
+        if self.error:
+            raise self.error
+        if self.index != len(self.before.text):
+            raise UserFacingError(self.reason)
+        check_pdf_errors(page.number)
+        return after
+
+
+@dataclass(frozen=True)
+class TextStreamMatch:
+    letters: list[Letter]
+    approximate: bool
 
 
 def _unique_in_order(values: Sequence[Any]) -> list[Any]:
@@ -864,103 +1082,42 @@ class PDFProcessor:
         rects[:] = [existing for existing in rects if not rect.contains(existing)]
         rects.append(rect)
 
-    def _build_page_char_stream(
-        self,
-        page: Any,
-    ) -> tuple[str, list[dict[str, Any]], dict[tuple[int, int], fitz.Rect], dict[int, fitz.Rect], dict[tuple[int, int], str]]:
-        """Build a normalized character stream for a text PDF page."""
-
-        words = page.get_text("words", sort=True) or []
-        stream_chars: list[str] = []
-        char_meta: list[dict[str, Any]] = []
-        line_rects: dict[tuple[int, int], fitz.Rect] = {}
-        block_rects: dict[int, fitz.Rect] = {}
-        line_text_by_id: dict[tuple[int, int], str] = {}
-        line_words: dict[tuple[int, int], list[str]] = {}
-
-        for word in words:
-            if len(word) < 8:
-                continue
-            x0, y0, x1, y1, text, block_no, line_no, _ = word[:8]
-            if not text:
-                continue
-            line_id = (int(block_no), int(line_no))
-            block_id = int(block_no)
-            rect = fitz.Rect(float(x0), float(y0), float(x1), float(y1))
-            line_rects[line_id] = line_rects.get(line_id, rect) | rect if line_id in line_rects else fitz.Rect(rect)
-            block_rects[block_id] = block_rects.get(block_id, rect) | rect if block_id in block_rects else fitz.Rect(rect)
-            line_words.setdefault(line_id, []).append(str(text))
-            for character in str(text):
-                if character.isspace():
-                    continue
-                stream_chars.append(character)
-                char_meta.append({"rect": rect, "line_id": line_id, "block_id": block_id})
-
-        for line_id, parts in line_words.items():
-            line_text_by_id[line_id] = " ".join(parts).strip()
-
-        return "".join(stream_chars), char_meta, line_rects, block_rects, line_text_by_id
-
     def _search_text_stream(
-        self,
-        page: Any,
-        keyword: str,
-        approximate: bool = False,
+        self, selection: TextSelection, keyword: str, approximate: bool = False,
         threshold: float = DEFAULT_FUZZY_THRESHOLD,
     ) -> list[TextStreamMatch]:
-        """Search the text-layer character stream for normalized exact or approximate matches."""
-
-        normalized_keyword = self._normalize_for_match(keyword)
-        if not normalized_keyword:
-            return []
-
-        stream_text, char_meta, _, _, _ = self._build_page_char_stream(page)
-        if not stream_text:
-            return []
-
-        ranges: Iterator[tuple[int, int]]
+        # Whitespace-insensitive exact and approximate searches are case sensitive.
+        key = self._normalize_for_match(keyword)
+        source, stream = selection.normalized, selection.stream
         if approximate:
-            ranges = self._iter_approximate_ranges(stream_text, normalized_keyword, threshold)
+            ranges = sorted(self._iter_approximate_ranges(source, key, threshold))
         else:
-            ranges = ((start, start + len(normalized_keyword)) for start in self._iter_match_positions(stream_text, normalized_keyword))
-
-        matches: list[TextStreamMatch] = []
+            ranges = [(i, i + len(key)) for i in self._iter_match_positions(source, key)]
+        spans: list[tuple[int, int]] = []
         for start, end in ranges:
-            matched = char_meta[start:end]
-            if not matched:
+            if approximate and any(g.line != stream[start].line for g in stream[start + 1:end]):
                 continue
-            rects = [item["rect"] for item in matched]
-            line_ids = tuple(_unique_in_order([item["line_id"] for item in matched]))
-            block_ids = tuple(_unique_in_order([item["block_id"] for item in matched]))
-            if approximate and len(line_ids) != 1:
-                continue
-            match = TextStreamMatch(
-                rect=fitz.Rect(
-                    min(rect.x0 for rect in rects),
-                    min(rect.y0 for rect in rects),
-                    max(rect.x1 for rect in rects),
-                    max(rect.y1 for rect in rects),
-                ),
-                line_ids=line_ids,
-                block_ids=block_ids,
-                approximate=approximate,
-            )
-            if not any(existing.rect.intersects(match.rect) and existing.line_ids == match.line_ids for existing in matches):
-                matches.append(match)
+            if spans and start < spans[-1][1]:
+                spans[-1] = spans[-1][0], max(end, spans[-1][1])
+            else:
+                spans.append((start, end))
+        matches = [TextStreamMatch(stream[start:end], approximate) for start, end in spans]
+        if not approximate:
+            # Native literal matches are non-overlapping. Map both kinds of
+            # exact hits to the same glyph instances before expanding scope.
+            covered = {g.index for match in matches for g in match.letters}
+            literal = " ".join(keyword.split()).translate(ASCII_LOWER)
+            start = 0
+            while literal:
+                start = selection.native.find(literal, start)
+                if start < 0:
+                    break
+                end = start + len(literal)
+                letters = [g for g in selection.native_letters[start:end] if g is not None]
+                if any(g.index not in covered for g in letters):
+                    matches.append(TextStreamMatch(letters, False))
+                start = end
         return matches
-
-    def _get_text_blocks(self, page: Any) -> list[tuple[int, fitz.Rect]]:
-        """Return text block rectangles keyed by block number."""
-
-        blocks = page.get_text("blocks", sort=True) or []
-        results: list[tuple[int, fitz.Rect]] = []
-        for block in blocks:
-            if len(block) < 5:
-                continue
-            x0, y0, x1, y1 = block[:4]
-            block_no = int(block[5]) if len(block) > 5 else len(results)
-            results.append((block_no, fitz.Rect(float(x0), float(y0), float(x1), float(y1))))
-        return results
 
     def _pad_rect(self, rect: fitz.Rect, padding: float, page_width: float, page_height: float) -> fitz.Rect:
         """Pad a rectangle and clip it to the page bounds."""
@@ -993,91 +1150,40 @@ class PDFProcessor:
             matrix.e - bounds.x0, matrix.f - bounds.y0,
         )
 
-    def _expand_text_matches_to_lines(self, page: Any, matches: Sequence[fitz.Rect]) -> list[fitz.Rect]:
-        """Expand text matches to their containing full lines."""
-
-        _, _, line_rects, _, _ = self._build_page_char_stream(page)
-        expanded: list[fitz.Rect] = []
-        for match in matches:
-            found = False
-            for line_rect in line_rects.values():
-                if line_rect.intersects(match):
-                    self._append_unique_rect(expanded, fitz.Rect(line_rect))
-                    found = True
-            if not found:
-                self._append_unique_rect(expanded, fitz.Rect(match))
-        return expanded
-
-    def _expand_text_matches_to_blocks(self, page: Any, matches: Sequence[fitz.Rect]) -> list[fitz.Rect]:
-        """Expand text matches to their containing full text blocks."""
-
-        blocks = self._get_text_blocks(page)
-        expanded: list[fitz.Rect] = []
-        for match in matches:
-            found = False
-            for _, block_rect in blocks:
-                if block_rect.intersects(match):
-                    self._append_unique_rect(expanded, fitz.Rect(block_rect))
-                    found = True
-            if not found:
-                self._append_unique_rect(expanded, fitz.Rect(match))
-        return expanded
-
     def _find_text_rects(
-        self,
-        page: Any,
-        keyword: str,
-        settings: RedactionSettings,
-        match_details: Optional[list[tuple[fitz.Rect, bool]]] = None,
+        self, page: Any, keywords: Sequence[str], settings: RedactionSettings,
+        match_details: Optional[list[tuple[str, fitz.Rect, bool]]] = None,
+        *, selection: Optional[TextSelection] = None,
     ) -> tuple[list[fitz.Rect], list[WarningDict]]:
-        """Find redaction rectangles for a text-layer PDF page under the configured scope."""
-
-        page_rect = getattr(page, "rect", fitz.Rect(0, 0, 10_000, 10_000))
-        # Text search/expansion already returns unrotated, CropBox-relative
-        # coordinates; Page.rect alone reflects the displayed rotation.
-        page_rect = page_rect * self._page_derotation_matrix(page)
-        padding = self._padding_for_scope(settings.redaction_scope)
+        selection = selection or TextSelection.read(page)
+        page_rect = page.rect * self._page_derotation_matrix(page)
+        scope = settings.redaction_scope
+        padding = self._padding_for_scope(scope)
         warnings: list[WarningDict] = []
-        raw_matches: list[fitz.Rect] = []
-        details: list[tuple[fitz.Rect, bool]] = []
-
-        for rect in page.search_for(keyword):
-            self._append_unique_rect(raw_matches, fitz.Rect(rect))
-            details.append((fitz.Rect(rect), False))
-
-        exact_stream_matches = self._search_text_stream(page, keyword, approximate=False)
-        for match in exact_stream_matches:
-            self._append_unique_rect(raw_matches, fitz.Rect(match.rect))
-            details.append((fitz.Rect(match.rect), False))
-            if len(match.line_ids) > 1:
-                _, _, _, _, line_text_by_id = self._build_page_char_stream(page)
-                lines = [line_text_by_id.get(line_id, "").strip() for line_id in match.line_ids]
-                lines = [line for line in lines if line]
-                warnings.append(_cross_line_warning(keyword, lines,
-                    f'关键词"{keyword}"跨越{len(lines)}行，已按当前范围打码，请复核各行及其间区域。'))
-
-        if settings.fuzzy_match_enabled:
-            for match in self._search_text_stream(page, keyword, approximate=True, threshold=settings.fuzzy_match_threshold):
-                self._append_unique_rect(raw_matches, fitz.Rect(match.rect))
-                details.append((fitz.Rect(match.rect), True))
-
-        if settings.redaction_scope == "line":
-            raw_matches = self._expand_text_matches_to_lines(page, raw_matches)
-        elif settings.redaction_scope == "paragraph":
-            raw_matches = self._expand_text_matches_to_blocks(page, raw_matches)
+        parts = []
+        for keyword in keywords:
+            check_deadline()
+            matches = self._search_text_stream(selection, keyword)
+            if settings.fuzzy_match_enabled:
+                matches.extend(self._search_text_stream(selection, keyword, True, settings.fuzzy_match_threshold))
+            for match in matches:
+                lines = list(dict.fromkeys(g.line for g in match.letters))
+                if len(lines) > 1:
+                    words = ["".join(g.text for g in selection.glyphs if g.line == row).strip() for row in lines]
+                    warnings.append(_cross_line_warning(
+                        keyword, words, f'关键词"{keyword}"跨越{len(words)}行，已按当前范围逐行打码，请复核各行。',
+                    ))
+                for box in selection.fragments(match.letters, scope):
+                    parts.append((keyword, box, match.approximate))
 
         rects: list[fitz.Rect] = []
-        for rect in raw_matches:
-            self._append_unique_rect(rects, self._pad_rect(rect, padding, float(page_rect.width), float(page_rect.height)))
-        if match_details is not None:
-            for approximate in (False, True):
-                candidates = [rect for rect, method in details if method == approximate]
-                if settings.redaction_scope == "line":
-                    candidates = self._expand_text_matches_to_lines(page, candidates)
-                elif settings.redaction_scope == "paragraph":
-                    candidates = self._expand_text_matches_to_blocks(page, candidates)
-                for rect in candidates:
-                    match_details.append((self._pad_rect(rect, padding, float(page_rect.width), float(page_rect.height)), approximate))
+        for keyword, box, approximate in parts:
+            padded = self._pad_rect(box, padding, page_rect.width, page_rect.height)
+            region = selection.protect(box, padded)
+            self._append_unique_rect(selection.areas, box & region)
+            if match_details is not None:
+                match_details.append((keyword, region, approximate))
+            self._append_unique_rect(rects, region)
         return rects, warnings
 
     def _coerce_ocr_tokens(self, tokens: Sequence[OcrTokenLike]) -> list[OCRToken]:
@@ -1391,7 +1497,7 @@ class PDFProcessor:
         scale_to_pdf: float,
         settings: RedactionSettings,
         scale_y_to_pdf: Optional[float] = None,
-        match_details: Optional[list[tuple[fitz.Rect, bool]]] = None,
+        match_details: Optional[list[tuple[fitz.Rect, fitz.Rect, bool]]] = None,
         gray: Any = None,
         page_paragraphs: Optional[dict[str, fitz.Rect]] = None,
     ) -> tuple[list[fitz.Rect], list[WarningDict]]:
@@ -1416,11 +1522,6 @@ class PDFProcessor:
         line_rects: dict[str, fitz.Rect] = {}
         block_rects = page_paragraphs if page_paragraphs is not None else {}
         rects: list[fitz.Rect] = []
-
-        def append_rect(rect: fitz.Rect, approximate: bool) -> None:
-            self._append_unique_rect(rects, rect)
-            if match_details is not None:
-                match_details.append((fitz.Rect(rect), approximate))
 
         for match in matches:
             raw_rect = fitz.Rect(match.rect)
@@ -1465,7 +1566,9 @@ class PDFProcessor:
                             padded.y0 = min(scaled_rect.y0, (above[-1] + 2) * scale_y)
                         if below.size:
                             padded.y1 = max(scaled_rect.y1, (below[0] - 1) * scale_y)
-                append_rect(padded, match.approximate)
+                self._append_unique_rect(rects, padded)
+                if match_details is not None:
+                    match_details.append((scaled_rect, padded, match.approximate))
 
         return rects, warnings
 
@@ -1733,22 +1836,26 @@ class PDFProcessor:
     def _apply_page_redactions(
         self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], source_inline: bool = False,
         *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
-    ) -> Optional[PageText]:
-        expected = None
-        image_hit = any((rect.rect if isinstance(rect, fitz.Quad) else rect).intersects(fitz.Rect(info["bbox"]))
-                        for rect in rects for info in page.get_image_info())
+        expected: PageText, selection: Optional[TextSelection] = None, prior: bool = False,
+    ) -> PageText:
+        image_hit = any(
+            (rect.rect if isinstance(rect, fitz.Quad) else rect).intersects(fitz.Rect(info["bbox"]))
+            for info in page.get_image_info() for rect in rects
+        )
         if image_hit and (source_inline or self._page_has_inline_images(page)):
             raise UserFacingError(f"第{page.number + 1}页图像无法安全地局部打码，本次未生成结果；请先转换该PDF。")
         rotation = page.rotation
         try:
             page.set_rotation(0)
             self._check_redacted_vectors(page, rects)
+            if selection and selection.selected:
+                expected = _TextRemovalFilter(page, expected, selection.selected).apply(page)
             for rect in rects:
                 page.add_redact_annot(rect, fill=None)
             if rects:
                 page.apply_redactions(fitz.mupdf.PDF_REDACT_IMAGE_PIXELS,
-                                      fitz.mupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED, 0)
-                expected = PageText.read(page)
+                                      fitz.mupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+                                      fitz.mupdf.PDF_REDACT_TEXT_REMOVE if prior else fitz.mupdf.PDF_REDACT_TEXT_NONE)
                 # Remove now-empty clip scopes before checking retained
                 # geometry. This also handles a Form viewport intersecting a
                 # padded keyword or entirely covered by an existing Redact.
@@ -1772,7 +1879,7 @@ class PDFProcessor:
         finally:
             page.set_rotation(rotation)
 
-        if expected is not None:
+        if rects:
             expected.verify(page)
         return expected
 
@@ -1943,9 +2050,17 @@ class PDFProcessor:
                 page = document[index]
                 expected[index].verify(page)
                 if prior_rects:
-                    updated = self._apply_page_redactions(page, prior_rects, source_inline[index], mask_rects=[])
-                    if updated is not None:
-                        expected[index] = updated
+                    # Existing annotations authorize geometric removal. Predict the
+                    # retained text before asking MuPDF to apply their original quads.
+                    original = TextSelection.read(page, expected[index])
+                    quads = [fitz.JM_quad_from_py(rect) for rect in prior_rects]
+                    removed = {g.index for g in original.glyphs
+                               if any(fitz.mupdf.fz_is_quad_intersecting_quad(
+                                   fitz.JM_quad_from_py(g.rect.quad), quad) for quad in quads)}
+                    expected[index] = self._apply_page_redactions(
+                        page, prior_rects, source_inline[index], mask_rects=[],
+                        expected=expected[index].without(removed), prior=True,
+                    )
                     for prior_rect in prior_rects:
                         region = self._review_region(document[index], prior_rect, "existing", [], f"r{len(review_regions) + 1}")
                         if region is not None:
@@ -1992,7 +2107,6 @@ class PDFProcessor:
                 ocr_bounds = page.rect
                 ocr_to_pdf = self._page_derotation_matrix(page)
                 page_redactions: list[fitz.Rect] = []
-                keyword_rects: list[tuple[str, fitz.Rect]] = []
                 keyword_details: list[tuple[str, fitz.Rect, bool]] = []
                 ocr_data: Optional[dict[str, Any]] = None
                 if page_num in ocr_pages:
@@ -2014,19 +2128,19 @@ class PDFProcessor:
                         warning["page"] = page_num + 1
                         warnings.append(warning)
 
-                has_text = bool(expected[page_num].text.strip())
-                page_paragraphs: dict[str, fitz.Rect] = {}
-                for keyword in keywords:
-                    check_deadline()
-                    rects: list[fitz.Rect] = []
-                    keyword_warnings: list[WarningDict] = []
-                    text_details: list[tuple[fitz.Rect, bool]] = []
-                    if has_text:
-                        rects, keyword_warnings = self._find_text_rects(page, keyword, normalized_settings, text_details)
-                    keyword_details.extend((keyword, rect, method) for rect, method in text_details)
-                    if ocr_data is not None:
-                        ocr_details: list[tuple[fitz.Rect, bool]] = []
-                        ocr_rects, ocr_warnings = self._find_ocr_rects_with_warnings(
+                selection = TextSelection.read(page, expected[page_num])
+                page_warnings: list[WarningDict] = []
+                if selection.stream:
+                    page_redactions, page_warnings = self._find_text_rects(
+                        page, keywords, normalized_settings, keyword_details, selection=selection,
+                    )
+                if ocr_data is not None:
+                    page_paragraphs: dict[str, fitz.Rect] = {}
+                    native_hits = keyword_details.copy()
+                    for keyword in keywords:
+                        check_deadline()
+                        ocr_details: list[tuple[fitz.Rect, fitz.Rect, bool]] = []
+                        _, ocr_warnings = self._find_ocr_rects_with_warnings(
                             tokens=ocr_data["tokens"],
                             keyword=keyword,
                             page_height=float(ocr_bounds.height),
@@ -2038,39 +2152,34 @@ class PDFProcessor:
                             gray=ocr_data.get("gray"),
                             page_paragraphs=page_paragraphs,
                         )
-                        keyword_details.extend((keyword, rect * ocr_to_pdf, method)
-                                               for rect, method in ocr_details)
-                        for rect in ocr_rects:
-                            area = rect * ocr_to_pdf
-                            # Full-page OCR also sees native text on mixed pages.
-                            # Count the same keyword once while covering both boxes.
-                            if normalized_settings.ocr_mode == "local":
-                                for native, _ in text_details:
-                                    if ((native.tl + native.br) / 2 in area
-                                            and (area.tl + area.br) / 2 in native):
-                                        area |= native
-                                        break
-                            self._append_unique_rect(rects, area)
-                        keyword_warnings.extend(ocr_warnings)
+                        page_warnings.extend(ocr_warnings)
+                        for box, mask, approximate in ocr_details:
+                            box = box * ocr_to_pdf
+                            area = selection.protect(box, mask * ocr_to_pdf, ocr=True)
+                            # Full-page OCR sees native text too. Reuse its mask only
+                            # if it covers the OCR box and there is no other artwork.
+                            native = next((rect for word, rect, _ in native_hits
+                                           if word == keyword and rect.contains(box)), None)
+                            if native is not None and not any(area.intersects(g) for g in selection.graphics):
+                                keyword_details.append((keyword, native, approximate))
+                                continue
+                            self._append_unique_rect(selection.areas, area)
+                            self._append_unique_rect(page_redactions, area)
+                            keyword_details.append((keyword, area, approximate))
 
-                    for warning in keyword_warnings:
-                        warning["page"] = page_num + 1
-                        warnings.append(warning)
-
-                    for rect in rects:
-                        self._append_unique_rect(page_redactions, fitz.Rect(rect))
-                        keyword_rects.append((keyword, fitz.Rect(rect)))
-                    if rects:
-                        matched_keywords.add(keyword)
-
-                updated = self._apply_page_redactions(page, page_redactions, source_inline[page_num],
-                    mask_rects=[*existing_redactions[page_num], *page_redactions])
+                for warning in page_warnings:
+                    warning["page"] = page_num + 1
+                    warnings.append(warning)
+                matched_keywords.update(word for word, _, _ in keyword_details)
+                expected[page_num] = self._apply_page_redactions(
+                    page, selection.areas, source_inline[page_num],
+                    mask_rects=[*existing_redactions[page_num], *page_redactions],
+                    expected=expected[page_num], selection=selection,
+                )
                 check_pdf_errors(page_num)
-                if updated is not None:
-                    expected[page_num] = updated
                 for rect in page_redactions:
                     region = self._review_region(page, rect, "keyword",
-                        [keyword for keyword, candidate in keyword_rects if rect.contains(candidate)],
+                        [keyword for keyword, candidate, _ in keyword_details if rect.contains(candidate)],
                         f"r{len(review_regions) + 1}")
                     if region is not None:
                         kinds: dict[str, str] = {}

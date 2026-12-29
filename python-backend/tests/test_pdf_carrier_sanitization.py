@@ -406,6 +406,147 @@ def private_font():
     return buffer.getvalue()
 
 
+def unmasked_text(path):
+    with fitz.open(path) as doc:
+        mask = doc[0].get_contents()[-1]
+        assert b"Do" not in doc.xref_stream(mask)
+        doc.update_stream(mask, b"")
+        with fitz.open(stream=doc.tobytes(garbage=4)) as bare:
+            return "".join(bare[0].get_text().split())
+
+
+@pytest.mark.parametrize("text, font, keywords, kept", [
+    ("甲乙丙丁戊己庚", "china-s", ["丙丁"], "甲乙戊己庚"),
+    ("XAABBCCY", "helv", ["AABB", "BBCC"], "XY"),
+    ("XABABAY", "helv", ["ABA"], "XY"),
+])
+def test_physical_removal_preserves_neighbours(processor, tmp_path, text, font, keywords, kept):
+    source = tmp_path / "letters.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((45, 55), text, fontname=font)
+        doc.save(source)
+    result = processor.desensitize(str(source), keywords)
+    assert unmasked_text(result["output_path"]) == kept
+
+
+def test_adjacent_keyword_order_does_not_change_actual_masks(processor, tmp_path):
+    source = tmp_path / "adjacent.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 50), "XABCY", fontsize=18)
+        doc.save(source)
+    masks = []
+    for words in (["AB", "C"], ["C", "AB"]):
+        result = processor.desensitize(str(source), words)
+        assert unmasked_text(result["output_path"]) == "XY"
+        masks.append({r["keywords"][0]: r["polygon"] for r in result["review"]["regions"]})
+    assert set(masks[0]) == {"AB", "C"}
+    assert masks[0] == masks[1]
+
+
+def test_mixed_page_ocr_padding_preserves_public_graphic_and_neighbors(processor, tmp_path):
+    source = tmp_path / "mixed.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 50), "XABCY", fontsize=18)
+        hit = page.search_for("ABC")[0]
+        page.draw_rect((93.3, 104, 94.8, 118), color=None, fill=(1, 0, 0))
+        image = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 32, 20), False)
+        image.clear_with(81)
+        page.insert_image((95, 100, 127, 120), pixmap=image)
+        doc.save(source)
+    tokens = [dict(text="ABC", x=box.x0, y=box.y0, w=box.width, h=box.height, line_id=str(i))
+              for i, box in enumerate([hit, fitz.Rect(95, 100, 127, 120)])]
+    with patch.object(processor, "_get_page_ocr_data_by_mode", return_value={"tokens": tokens, "scale_to_pdf": 1}):
+        result = processor.desensitize(str(source), ["ABC"])
+    assert unmasked_text(result["output_path"]) == "XY"
+    with fitz.open(result["output_path"]) as doc:
+        assert doc[0].get_pixmap(matrix=fitz.Matrix(4, 4)).pixel(376, 440) == (255, 0, 0)
+        assert not doc[0].get_image_info()
+
+
+def test_overlapping_native_and_ocr_rectangles_do_not_authorize_their_envelope(processor, tmp_path):
+    source = tmp_path / "offset.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((40, 50), "ABC", fontsize=18)
+        page.draw_rect((41, 61, 44, 64), color=None, fill=(1, 0, 0))
+        image = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 38, 24), False)
+        image.clear_with(81)
+        page.insert_image((50, 42, 88, 66), pixmap=image, overlay=False)
+        doc.save(source)
+    token = dict(text="ABC", x=50, y=42, w=38, h=24, line_id="1")
+    with patch.object(processor, "_get_page_ocr_data_by_mode", return_value={"tokens": [token], "scale_to_pdf": 1}):
+        result = processor.desensitize(str(source), ["ABC"])
+    assert len(result["review"]["regions"]) == 2
+    with fitz.open(result["output_path"]) as doc:
+        assert doc[0].get_pixmap().pixel(42, 62) == (255, 0, 0)
+        assert not doc[0].get_text().strip()
+        assert not doc[0].get_image_info()
+
+
+@pytest.mark.parametrize("error", [TimeoutError, ValueError])
+def test_native_filter_propagates_callback_error_without_logging(processor, tmp_path, capfd, error):
+    source = tmp_path / "callback.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 50), "XABCY")
+        doc.save(source)
+    with patch.object(fitz.mupdf, "pint_value", side_effect=error(PRIVATE)):
+        with pytest.raises(error, match=PRIVATE):
+            processor.desensitize(str(source), ["ABC"])
+    assert PRIVATE not in capfd.readouterr().err
+
+
+def test_cross_line_match_keeps_graphics_in_the_gap_and_padding(processor, tmp_path):
+    source = tmp_path / "gap.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((50, 55), "AB", fontsize=18)
+        page.insert_text((50, 115), "CD", fontsize=18)
+        for box in [(48.2, 44, 49.6, 51), (56, 72, 66, 81)]:
+            page.draw_rect(box, color=None, fill=(1, 0, 0))
+        doc.save(source)
+    result = processor.desensitize(str(source), ["ABCD"])
+    assert len(result["review"]["regions"]) == 2
+    with fitz.open(result["output_path"]) as doc:
+        assert not doc[0].get_text().strip()
+        image = doc[0].get_pixmap(matrix=fitz.Matrix(4, 4))
+        for point in [(196, 188), (240, 300)]:
+            assert image.pixel(*point) == (255, 0, 0)
+
+
+@pytest.mark.parametrize("kind", ["existing", "ocr"])
+def test_unselected_public_text_cannot_be_lost_or_masked(processor, tmp_path, kind):
+    source = tmp_path / "public.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((30, 60), "PUBLIC")
+        page.insert_text((165, 60), "TARGET")
+        public = page.search_for("PUBLIC")[0]
+        if kind == "existing":
+            page.add_redact_annot(page.search_for("TARGET")[0], fill=None)
+        else:
+            image = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 12, 12), False)
+            image.clear_with(81)
+            page.insert_image((215, 130, 230, 145), pixmap=image)
+        doc.save(source)
+
+    apply = fitz.Page.apply_redactions
+
+    def apply_extra(page, *args, **kwargs):
+        result = apply(page, *args, **kwargs)
+        if kind == "existing":
+            page.add_redact_annot(public, fill=None)
+            apply(page)
+        return result
+
+    token = dict(text="TARGET", x=public.x0, y=public.y0, w=public.width, h=public.height, line_id="1")
+    with patch.object(fitz.Page, "apply_redactions", apply_extra), patch.object(
+        processor, "_get_page_ocr_data_by_mode", return_value={"tokens": [token], "scale_to_pdf": 1}
+    ):
+        with pytest.raises(UserFacingError, match="第1页文字"):
+            processor.desensitize(str(source), ["TARGET"])
+
+
 @pytest.mark.parametrize("mode", ["local", "paddle"])
 def test_embedded_font_name_metadata_is_absent_from_result_and_cloud_copy(processor, tmp_path, mode):
     source = tmp_path / "font.pdf"

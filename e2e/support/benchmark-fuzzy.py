@@ -44,7 +44,7 @@ def evaluate():
                             page = doc.new_page(width=500, height=400)
                             page.insert_text((40, 70), candidate, fontname='china-s', fontsize=14)
                             assert candidate in page.get_text(), 'Missing positive glyph control'
-                            regions = processor._find_text_rects(page, keyword, settings)[0]
+                            regions = processor._find_text_rects(page, [keyword], settings)[0]
                     else:
                         regions = processor._find_ocr_rects_with_warnings([
                             {'text': candidate, 'x': 40, 'y': 55, 'w': 100, 'h': 20,

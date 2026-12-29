@@ -24,7 +24,7 @@ def find(processor, layer, word, scope, enabled, threshold=0.7):
         with fitz.open() as doc:
             page = doc.new_page(width=500, height=400)
             page.insert_text((40, 70), word, fontsize=14)
-            return processor._find_text_rects(page, "SECRET", settings)[0]
+            return processor._find_text_rects(page, ["SECRET"], settings)[0]
     return processor._find_ocr_rects_with_warnings(
         [{"text": word, "x": 40, "y": 55, "w": 80, "h": 20,
           "line_id": "a", "block_id": "a"}],
@@ -59,7 +59,7 @@ def test_approximate_matching_does_not_join_public_next_line(processor, layer, s
             page.insert_text((40, 70), "SECRE7", fontsize=14)
             page.insert_text((40, 96), "PUBLIC", fontsize=14)
             public = page.search_for("PUBLIC")[0]
-            rects = processor._find_text_rects(page, "SECRET", settings)[0]
+            rects = processor._find_text_rects(page, ["SECRET"], settings)[0]
     else:
         public = fitz.Rect(40, 90, 100, 110)
         tokens = [{"text": "SECRE7", "x": 40, "y": 55, "w": 80, "h": 20, "line_id": "a"},

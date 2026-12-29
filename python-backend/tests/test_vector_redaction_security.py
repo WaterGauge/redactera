@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pymupdf as fitz
 import pytest
 
-from pdf_processor import PDFProcessor
+from pdf_processor import PDFProcessor, PageText
 
 
 @pytest.fixture(autouse=True)
@@ -219,7 +219,7 @@ def test_unconverted_shading_is_rejected_by_shared_redaction_boundary(processor,
         # boundary directly for any unconverted shade reaching it.
         rect = doc[0].search_for("SECRET")[0]
         with pytest.raises(RuntimeError, match="图形"):
-            processor._apply_page_redactions(doc[0], [rect])
+            processor._apply_page_redactions(doc[0], [rect], expected=PageText.read(doc[0]))
     assert source.read_bytes() == before
 
 
