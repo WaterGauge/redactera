@@ -188,3 +188,48 @@ def test_paddle_uses_native_hits_after_existing_removal(tmp_path):
         assert [r["origin"] for r in result["review"]["regions"]] == ["existing", "keyword"]
     finally:
         processor.cleanup()
+
+
+@pytest.mark.parametrize("mode", ["baidu", "paddle"])
+@pytest.mark.parametrize("graphic", ["line", "inline"])
+@pytest.mark.parametrize("overlap", [True, False])
+def test_later_native_graphic_conflict_before_first_request(tmp_path, mode, graphic, overlap):
+    source = tmp_path / "graphic.pdf"
+    with fitz.open() as doc:
+        doc.new_page()
+        doc.new_page().insert_text((50, 60), "TARGET")
+        page = doc.new_page(width=320, height=300)
+        if graphic == "line":
+            y = 96 if overlap else 125
+            page.draw_line((45, y), (240, y), width=0.6)
+        else:
+            x = 90 if overlap else 190
+            stream = doc.get_new_xref()
+            doc.update_object(stream, "<<>>")
+            doc.update_stream(stream, f"q 25 0 0 25 {x} 191 cm ".encode()
+                              + b"BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID\n0000FF>\nEI\nQ")
+            page.set_contents(stream)
+        page.insert_text((95, 100), "TARGET", fontsize=16)
+        page.insert_text((80, 180), "PUBLIC", fontsize=16)
+        doc.save(source)
+
+    processor = PDFProcessor()
+    try:
+        empty = {"tokens": [], "scale_to_pdf": 1}
+        pages = [{"img_w": 595, "img_h": 842, "tokens": []}, {},
+                 {"img_w": 320, "img_h": 300, "tokens": []}]
+        with patch.object(processor, "_fetch_paddle_all_pages", return_value=pages) as paddle, \
+                patch.object(processor, "_get_page_ocr_data_baidu", return_value=empty) as baidu:
+            if overlap:
+                message = "第3页图形跨越" if graphic == "line" else "第3页图像无法安全"
+                with pytest.raises((RuntimeError, UserFacingError), match=message):
+                    processor.desensitize(str(source), ["TARGET"], settings(mode))
+                baidu.assert_not_called()
+                paddle.assert_not_called()
+            else:
+                result = processor.desensitize(str(source), ["TARGET"], settings(mode))
+                assert (paddle if mode == "paddle" else baidu).called
+                with fitz.open(result["output_path"]) as saved:
+                    assert saved[2].get_text().strip() == "PUBLIC"
+    finally:
+        processor.cleanup()

@@ -355,6 +355,7 @@ class NativeRedactions:
     masks: list[fitz.Rect]
     details: list[tuple[str, fitz.Rect, bool]]
     warnings: list[WarningDict]
+    native_only: bool = False
 
 
 @dataclass
@@ -1855,21 +1856,30 @@ class PDFProcessor:
             if kind == "fill-shade" or not any(covered(bounds, quad) for quad in quads):
                 raise RuntimeError(f"第{page.number + 1}页图形跨越打码区域，无法安全保留其他内容；请先转为扫描PDF后重试。")
 
+    def _check_inline_overlap(
+        self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]],
+        source_inline: bool, images: Sequence[Mapping[str, Any]],
+    ) -> None:
+        image_hit = any(
+            (rect.rect if isinstance(rect, fitz.Quad) else rect).intersects(fitz.Rect(info["bbox"]))
+            for info in images for rect in rects
+        )
+        if image_hit and (source_inline or self._page_has_inline_images(page)):
+            raise UserFacingError(f"第{page.number + 1}页图像无法安全地局部打码，本次未生成结果；请先转换该PDF。")
+
     def _apply_page_redactions(
         self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], source_inline: bool = False,
         *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
         expected: PageText, selected: Optional[set[int]] = None, prior: bool = False,
+        native_only: bool = False,
     ) -> PageText:
-        image_hit = any(
-            (rect.rect if isinstance(rect, fitz.Quad) else rect).intersects(fitz.Rect(info["bbox"]))
-            for info in page.get_image_info() for rect in rects
-        )
-        if image_hit and (source_inline or self._page_has_inline_images(page)):
-            raise UserFacingError(f"第{page.number + 1}页图像无法安全地局部打码，本次未生成结果；请先转换该PDF。")
+        if rects and not native_only:
+            self._check_inline_overlap(page, rects, source_inline, page.get_image_info())
         rotation = page.rotation
         try:
             page.set_rotation(0)
-            self._check_redacted_vectors(page, rects)
+            if not native_only:
+                self._check_redacted_vectors(page, rects)
             if selected:
                 expected = _TextRemovalFilter(page, expected, selected).apply(page)
             for rect in rects:
@@ -2088,15 +2098,28 @@ class PDFProcessor:
                         region = self._review_region(document[index], prior_rect, "existing", [], f"r{len(review_regions) + 1}")
                         if region is not None:
                             review_regions.append(region)
-                # Finish native selection after any existing redactions, before
-                # either a whole-file upload or the first per-page request.
-                if normalized_settings.ocr_mode != "local":
-                    native_pages.append(self._native_redactions(
-                        page, keywords, normalized_settings, TextSelection.read(page, expected[index]),
-                    ))
-                # Only displayed images require OCR, including inline and Form images.
-                if not expected[index].text.strip() or page.get_image_info():
+                images = page.get_image_info()
+                if not expected[index].text.strip() or images:
                     ocr_pages.add(index)
+                if normalized_settings.ocr_mode != "local":
+                    plan = self._native_redactions(
+                        page, keywords, normalized_settings, TextSelection.read(page, expected[index]),
+                    )
+                    native_pages.append(plan)
+                    if plan.areas:
+                        # OCR can cover a crossing vector with a larger area, but
+                        # cannot undo an existing hit on an inline image.
+                        if images:
+                            self._check_inline_overlap(page, plan.areas, source_inline[index], images)
+                        elif index not in ocr_pages:
+                            rotation = page.rotation
+                            try:
+                                page.set_rotation(0)
+                                if not self._has_outline_candidates(page):
+                                    self._check_redacted_vectors(page, plan.areas)
+                                    plan.native_only = True
+                            finally:
+                                page.set_rotation(rotation)
                 check_pdf_errors(index)
             if normalized_settings.ocr_mode == "paddle" and ocr_pages:
                 fd, ocr_path = tempfile.mkstemp(suffix=".pdf")
@@ -2146,7 +2169,7 @@ class PDFProcessor:
                 if page_num in ocr_pages:
                     page_key = f"{normalized_path}_{page_num}"
                     ocr_data = self._get_page_ocr_data_by_mode(page, normalized_settings, page_key)
-                else:
+                elif not plan.native_only:
                     ocr_data, outline_warning = self._get_outline_ocr_data(page, normalized_settings)
                     if outline_warning is not None:
                         warnings.append(outline_warning)
@@ -2207,7 +2230,7 @@ class PDFProcessor:
                 expected[page_num] = self._apply_page_redactions(
                     page, plan.areas, source_inline[page_num],
                     mask_rects=[*existing_redactions[page_num], *page_redactions],
-                    expected=expected[page_num], selected=plan.selected,
+                    expected=expected[page_num], selected=plan.selected, native_only=plan.native_only,
                 )
                 check_pdf_errors(page_num)
                 for rect in page_redactions:
