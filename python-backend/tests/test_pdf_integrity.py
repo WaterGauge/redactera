@@ -142,20 +142,32 @@ def test_prior_and_new_redactions_check_each_rebuild(tmp_path, monkeypatch, dama
 
 
 @pytest.mark.parametrize("mode", ["paddle", "baidu"])
-def test_later_native_selection_conflict_stops_first_upload(tmp_path, mode):
+@pytest.mark.parametrize("conflict", ["文字", "渐变"])
+def test_later_native_selection_conflict_stops_first_upload(tmp_path, mode, conflict):
     source = tmp_path / "overlap.pdf"
     with fitz.open() as doc:
         doc.new_page()  # Requires OCR before the first native hit.
         doc.new_page().insert_text((50, 60), "SECRET")
         page = doc.new_page()
+        if conflict == "渐变":
+            resources = int(doc.xref_get_key(page.xref, "Resources")[1].split()[0])
+            doc.xref_set_key(resources, "Shading",
+                             "<< /S << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 320 0] "
+                             "/Extend [true true] /Function << /FunctionType 2 /Domain [0 1] "
+                             "/C0 [1 1 1] /C1 [.6 .9 1] /N 1 >> >> >>")
+            stream = doc.get_new_xref()
+            doc.update_object(stream, "<<>>")
+            doc.update_stream(stream, b"q /S sh Q")
+            page.set_contents(stream)
+        else:
+            page.insert_text((63, 60), "X")  # Public glyph inside the requested mask.
         page.insert_text((50, 60), "SECRET")
-        page.insert_text((63, 60), "X")  # Public glyph inside the requested mask.
         doc.save(source)
     processor = PDFProcessor()
     try:
         with patch.object(processor, "_fetch_paddle_all_pages") as paddle, \
                 patch.object(processor, "_get_page_ocr_data_baidu") as baidu:
-            with pytest.raises(UserFacingError, match="第3页文字被裁剪或无法可靠识别"):
+            with pytest.raises(UserFacingError, match=f"第3页{conflict}"):
                 processor.desensitize(str(source), ["SECRET"], settings(mode))
             paddle.assert_not_called()
             baidu.assert_not_called()

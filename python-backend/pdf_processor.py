@@ -2111,6 +2111,14 @@ class PDFProcessor:
                         # cannot undo an existing hit on an inline image.
                         if images:
                             self._check_inline_overlap(page, plan.areas, source_inline[index], images)
+                            # MuPDF also reports shading as an image. Unlike a
+                            # path, even a fully covered shade cannot be removed.
+                            for kind, coords in page.get_bboxlog():
+                                if kind != "fill-shade":
+                                    continue
+                                bounds = fitz.Rect(coords)
+                                if bounds.is_infinite or any(area.intersects(bounds) for area in plan.areas):
+                                    raise UserFacingError(f"第{index + 1}页渐变跨越打码区域，无法安全保留其他内容。")
                         elif index not in ocr_pages:
                             rotation = page.rotation
                             try:
