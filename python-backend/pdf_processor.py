@@ -348,6 +348,16 @@ class Letter:
 
 
 @dataclass
+class NativeRedactions:
+    """Keep the result of matching without retaining every page's glyphs."""
+    selected: set[int]
+    areas: list[fitz.Rect]
+    masks: list[fitz.Rect]
+    details: list[tuple[str, fitz.Rect, bool]]
+    warnings: list[WarningDict]
+
+
+@dataclass
 class TextSelection:
     glyphs: list[Letter]
     stream: list[Letter]
@@ -1186,6 +1196,18 @@ class PDFProcessor:
             self._append_unique_rect(rects, region)
         return rects, warnings
 
+    def _native_redactions(
+        self, page: fitz.Page, keywords: Sequence[str], settings: RedactionSettings,
+        selection: TextSelection,
+    ) -> NativeRedactions:
+        details: list[tuple[str, fitz.Rect, bool]] = []
+        masks: list[fitz.Rect] = []
+        warnings: list[WarningDict] = []
+        if selection.stream:
+            masks, warnings = self._find_text_rects(page, keywords, settings, details, selection=selection)
+        check_pdf_errors(page.number)
+        return NativeRedactions(selection.selected, selection.areas, masks, details, warnings)
+
     def _coerce_ocr_tokens(self, tokens: Sequence[OcrTokenLike]) -> list[OCRToken]:
         """Normalize mixed OCR token inputs into a consistent internal token structure."""
 
@@ -1836,7 +1858,7 @@ class PDFProcessor:
     def _apply_page_redactions(
         self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], source_inline: bool = False,
         *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
-        expected: PageText, selection: Optional[TextSelection] = None, prior: bool = False,
+        expected: PageText, selected: Optional[set[int]] = None, prior: bool = False,
     ) -> PageText:
         image_hit = any(
             (rect.rect if isinstance(rect, fitz.Quad) else rect).intersects(fitz.Rect(info["bbox"]))
@@ -1848,8 +1870,8 @@ class PDFProcessor:
         try:
             page.set_rotation(0)
             self._check_redacted_vectors(page, rects)
-            if selection and selection.selected:
-                expected = _TextRemovalFilter(page, expected, selection.selected).apply(page)
+            if selected:
+                expected = _TextRemovalFilter(page, expected, selected).apply(page)
             for rect in rects:
                 page.add_redact_annot(rect, fill=None)
             if rects:
@@ -2045,6 +2067,7 @@ class PDFProcessor:
             document = processing.enter_context(clean_document)
             check_pdf_errors()
             ocr_pages = set()
+            native_pages: list[NativeRedactions] = []
             for index, prior_rects in enumerate(existing_redactions):
                 check_deadline()
                 page = document[index]
@@ -2065,6 +2088,12 @@ class PDFProcessor:
                         region = self._review_region(document[index], prior_rect, "existing", [], f"r{len(review_regions) + 1}")
                         if region is not None:
                             review_regions.append(region)
+                # Finish native selection after any existing redactions, before
+                # either a whole-file upload or the first per-page request.
+                if normalized_settings.ocr_mode != "local":
+                    native_pages.append(self._native_redactions(
+                        page, keywords, normalized_settings, TextSelection.read(page, expected[index]),
+                    ))
                 # Only displayed images require OCR, including inline and Form images.
                 if not expected[index].text.strip() or page.get_image_info():
                     ocr_pages.add(index)
@@ -2106,8 +2135,13 @@ class PDFProcessor:
                 page = document[page_num]
                 ocr_bounds = page.rect
                 ocr_to_pdf = self._page_derotation_matrix(page)
-                page_redactions: list[fitz.Rect] = []
-                keyword_details: list[tuple[str, fitz.Rect, bool]] = []
+                selection = None
+                if native_pages:
+                    plan = native_pages[page_num]
+                else:
+                    selection = TextSelection.read(page, expected[page_num])
+                    plan = self._native_redactions(page, keywords, normalized_settings, selection)
+                page_redactions, keyword_details, page_warnings = plan.masks, plan.details, plan.warnings
                 ocr_data: Optional[dict[str, Any]] = None
                 if page_num in ocr_pages:
                     page_key = f"{normalized_path}_{page_num}"
@@ -2128,12 +2162,6 @@ class PDFProcessor:
                         warning["page"] = page_num + 1
                         warnings.append(warning)
 
-                selection = TextSelection.read(page, expected[page_num])
-                page_warnings: list[WarningDict] = []
-                if selection.stream:
-                    page_redactions, page_warnings = self._find_text_rects(
-                        page, keywords, normalized_settings, keyword_details, selection=selection,
-                    )
                 if ocr_data is not None:
                     page_paragraphs: dict[str, fitz.Rect] = {}
                     native_hits = keyword_details.copy()
@@ -2155,6 +2183,11 @@ class PDFProcessor:
                         page_warnings.extend(ocr_warnings)
                         for box, mask, approximate in ocr_details:
                             box = box * ocr_to_pdf
+                            # An online OCR hit needs the page geometry again,
+                            # but must use the original native selection.
+                            if selection is None:
+                                selection = TextSelection.read(page, expected[page_num])
+                                selection.selected = plan.selected
                             area = selection.protect(box, mask * ocr_to_pdf, ocr=True)
                             # Full-page OCR sees native text too. Reuse its mask only
                             # if it covers the OCR box and there is no other artwork.
@@ -2163,7 +2196,7 @@ class PDFProcessor:
                             if native is not None and not any(area.intersects(g) for g in selection.graphics):
                                 keyword_details.append((keyword, native, approximate))
                                 continue
-                            self._append_unique_rect(selection.areas, area)
+                            self._append_unique_rect(plan.areas, area)
                             self._append_unique_rect(page_redactions, area)
                             keyword_details.append((keyword, area, approximate))
 
@@ -2172,9 +2205,9 @@ class PDFProcessor:
                     warnings.append(warning)
                 matched_keywords.update(word for word, _, _ in keyword_details)
                 expected[page_num] = self._apply_page_redactions(
-                    page, selection.areas, source_inline[page_num],
+                    page, plan.areas, source_inline[page_num],
                     mask_rects=[*existing_redactions[page_num], *page_redactions],
-                    expected=expected[page_num], selection=selection,
+                    expected=expected[page_num], selected=plan.selected,
                 )
                 check_pdf_errors(page_num)
                 for rect in page_redactions:

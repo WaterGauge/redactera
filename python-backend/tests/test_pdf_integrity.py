@@ -139,3 +139,52 @@ def test_prior_and_new_redactions_check_each_rebuild(tmp_path, monkeypatch, dama
             assert [region["origin"] for region in result["review"]["regions"]] == ["existing", "keyword"]
     finally:
         processor.cleanup()
+
+
+@pytest.mark.parametrize("mode", ["paddle", "baidu"])
+def test_later_native_selection_conflict_stops_first_upload(tmp_path, mode):
+    source = tmp_path / "overlap.pdf"
+    with fitz.open() as doc:
+        doc.new_page()  # Requires OCR before the first native hit.
+        doc.new_page().insert_text((50, 60), "SECRET")
+        page = doc.new_page()
+        page.insert_text((50, 60), "SECRET")
+        page.insert_text((63, 60), "X")  # Public glyph inside the requested mask.
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        with patch.object(processor, "_fetch_paddle_all_pages") as paddle, \
+                patch.object(processor, "_get_page_ocr_data_baidu") as baidu:
+            with pytest.raises(UserFacingError, match="第3页文字被裁剪或无法可靠识别"):
+                processor.desensitize(str(source), ["SECRET"], settings(mode))
+            paddle.assert_not_called()
+            baidu.assert_not_called()
+    finally:
+        processor.cleanup()
+
+
+def test_paddle_uses_native_hits_after_existing_removal(tmp_path):
+    source = tmp_path / "prior.pdf"
+    with fitz.open() as doc:
+        doc.new_page()
+        page = doc.new_page()
+        for y, word in enumerate(("OLD", "SECRET", "PUBLIC"), start=1):
+            page.insert_text((50, 50 * y), word)
+        page.add_redact_annot(page.search_for("OLD")[0])
+        doc.save(source)
+
+    def fetch(path, *args, **kwargs):
+        with fitz.open(path) as upload:
+            assert upload[1].get_text().split() == ["SECRET", "PUBLIC"]
+        return [{"img_w": 595, "img_h": 842, "tokens": []}, {}]
+
+    processor = PDFProcessor()
+    try:
+        with patch.object(processor, "_fetch_paddle_all_pages", side_effect=fetch) as upload:
+            result = processor.desensitize(str(source), ["SECRET"], settings("paddle"))
+            upload.assert_called_once()
+        with fitz.open(result["output_path"]) as saved:
+            assert saved[1].get_text().split() == ["PUBLIC"]
+        assert [r["origin"] for r in result["review"]["regions"]] == ["existing", "keyword"]
+    finally:
+        processor.cleanup()
