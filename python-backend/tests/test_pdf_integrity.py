@@ -228,29 +228,33 @@ def test_later_native_selection_conflict_stops_first_upload(tmp_path, mode, conf
         processor.cleanup()
 
 
-def _draw_class(page, offset):
+def _draw_class(page, offset, shear=0):
     page.insert_font(fontname="F0", fontbuffer=fitz.Font("hebo").buffer)
     page.insert_text((60, 110), "CLASS ", fontsize=12)
     x = 60 + fitz.get_text_length("CLASS ", fontsize=12)
     if offset is None:
         page.insert_text((x, 110), "II", fontname="F0", fontsize=12)
     else:
+        morph = (fitz.Point(x, 110), fitz.Matrix(1, 0, shear, 1, 0, 0))
         for xx in (x + offset, x):
-            page.insert_text((xx, 110), "I", fontname="F0", fontsize=12)
+            page.insert_text((xx, 110), "I", fontname="F0", fontsize=12, morph=morph)
     page.insert_text((x + 3.336 + max(offset or 3.336, 2), 110), " DEVICE", fontsize=12)
     page.insert_text((70, 260), "PUBLIC")
 
 
 @pytest.mark.parametrize("mode", ["local", "baidu", "paddle"])
-@pytest.mark.parametrize("keyword", ["PREABCPOST", "ABCABC", "CLASS I DEVICE", "CLASS II DEVICE"])
-def test_overprint_cannot_hide_or_invent_a_match(tmp_path, mode, keyword):
+@pytest.mark.parametrize("keyword,shear", [
+    ("PREABCPOST", 0), ("ABCABC", 0), ("CLASS I DEVICE", 0), ("CLASS II DEVICE", 0),
+    ("CLASS I DEVICE", -0.2), ("CLASS II DEVICE", -0.2),
+])
+def test_overprint_cannot_hide_or_invent_a_match(tmp_path, mode, keyword, shear):
     source = tmp_path / "overprint.pdf"
     with fitz.open() as doc:
         doc.new_page()  # Requires OCR before the first native hit.
         doc.new_page().insert_text((40, 70), keyword)
         page = doc.new_page()
         if keyword.startswith("CLASS"):
-            _draw_class(page, 1.7)
+            _draw_class(page, 1.7, shear)
         else:
             page.insert_text((38, 110), "PRE", fontsize=16)
             page.insert_text((70, 110), "ABC", fontsize=16)
@@ -271,13 +275,13 @@ def test_overprint_cannot_hide_or_invent_a_match(tmp_path, mode, keyword):
         processor.cleanup()
 
 
-@pytest.mark.parametrize("offset", [None, 3.336, 2])
+@pytest.mark.parametrize("offset,shear", [(None, 0), (3.336, 0), (2, 0), (3.336, -0.2), (2, -0.2)])
 @pytest.mark.parametrize("keyword", ["CLASS I DEVICE", "CLASS II DEVICE"])
-def test_distinct_repeated_letters_keep_their_count(tmp_path, offset, keyword):
+def test_distinct_repeated_letters_keep_their_count(tmp_path, offset, shear, keyword):
     source = tmp_path / "normal.pdf"
     with fitz.open() as doc:
         doc.new_page().insert_text((40, 70), keyword)
-        _draw_class(doc.new_page(), offset)
+        _draw_class(doc.new_page(), offset, shear)
         doc.save(source)
     processor = PDFProcessor()
     try:
@@ -289,16 +293,21 @@ def test_distinct_repeated_letters_keep_their_count(tmp_path, offset, keyword):
         processor.cleanup()
 
 
-@pytest.mark.parametrize("angle", [30, 45, -45, 60])
+@pytest.mark.parametrize("word,font,transform", [
+    *(("APPROVED", "helv", fitz.Matrix(angle)) for angle in (30, 45, -45, 60)),
+    ("APPROVED", "helv", fitz.Matrix(1, 0, .2, 1, 0, 0)),
+    ("Office", "heit", fitz.Matrix(-45)),
+])
 @pytest.mark.parametrize("duplicate", [False, True])
-def test_diagonal_repeat_uses_line_direction(tmp_path, angle, duplicate):
+def test_diagonal_repeat_uses_line_direction(tmp_path, word, font, transform, duplicate):
     source = tmp_path / "diagonal.pdf"
     with fitz.open() as doc:
         doc.new_page().insert_text((40, 70), "TARGET")
-        page = doc.new_page()
-        start = fitz.Point(50, 240)
+        page = doc.new_page(width=420, height=440)
+        start = fitz.Point(50, 230)
         for dx in ([0, .5] if duplicate else [0]):
-            page.insert_text(start + (dx, 0), "APPROVED", fontsize=20, morph=(start, fitz.Matrix(angle)))
+            page.insert_text(start + (dx, 0), word, fontname=font, fontsize=20, morph=(start, transform))
+        page.insert_text((40, 410), "PUBLIC")
         doc.save(source)
     processor = PDFProcessor()
     try:
@@ -308,7 +317,7 @@ def test_diagonal_repeat_uses_line_direction(tmp_path, angle, duplicate):
         else:
             result = processor.desensitize(str(source), ["TARGET"])
             with fitz.open(result["output_path"]) as saved:
-                assert saved[1].get_text().strip() == "APPROVED"
+                assert saved[1].get_text().splitlines() == [word, "PUBLIC"]
     finally:
         processor.cleanup()
 

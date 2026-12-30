@@ -354,13 +354,44 @@ class OCRMatch:
     approximate: bool = False
 
 
+@dataclass
+class _GlyphPlacement:
+    matrix: fitz.Matrix
+    advance: float
+    ink: fitz.Rect
+
+    def overlaps(self, other: _GlyphPlacement, centered: bool) -> bool:
+        # Compare in the first glyph's coordinates. Inverting the full linear
+        # transform removes shear as well as rotation, including for the ink.
+        inverse = fitz.Matrix()
+        if inverse.invert(self.matrix):
+            return True
+        relative = other.matrix * inverse
+        # Draw order need not match reading order. Test both advance
+        # intervals, allowing for serialization noise at a shared edge.
+        start = relative.e
+        width = other.advance * relative.a
+        end = start + width
+        epsilon = 0.001 * math.hypot(inverse.a, inverse.c)
+        if start >= self.advance - epsilon or end <= epsilon:
+            return False
+        if centered and abs(start + end - self.advance) < min(self.advance, width):
+            return True
+        # At a reduced advance, stems need a discernible gap. Convert the
+        # existing 0.1 pt positional uncertainty to the two font axes.
+        x = 0.1 * math.hypot(inverse.a, inverse.c)
+        y = 0.1 * math.hypot(inverse.b, inverse.d)
+        return bool((self.ink + (-x, -y, x, y)).intersects(other.ink * relative))
+
+
 class _PublicInk(fitz.mupdf.FzDevice2):
     """Measure glyph bounds in the same draw order as native selection."""
 
-    def __init__(self, selection: TextSelection, probes: Optional[dict[int, fitz.Rect]] = None) -> None:
+    def __init__(self, selection: TextSelection, probes: Optional[set[int]] = None) -> None:
         super().__init__()
         self.selection = selection
         self.probes = probes
+        self.placements: dict[int, _GlyphPlacement] = {}
         self.index = 0
         self.bounds: list[fitz.Rect] = []
         self.error: Optional[Exception] = None
@@ -394,18 +425,24 @@ class _PublicInk(fitz.mupdf.FzDevice2):
                     if item.ucs != ord(letter.text) or item.gid < 0:
                         raise UserFacingError(POSITION_ERROR.format(self.selection.page.number + 1))
                     matrix.e, matrix.f = item.x, item.y
-                    transform = ctm
+                    painted = m.ll_fz_concat(matrix, ctm)
                     if self.probes is not None:
-                        # Compare the two glyphs in their shared writing direction.
-                        u, v = letter.direction
-                        rotation = m.FzMatrix(u, -v, v, u, 0, 0)
-                        transform = m.ll_fz_concat(ctm, rotation.internal())
-                    ink = m.ll_fz_bound_glyph(font, item.gid, m.ll_fz_concat(matrix, transform))
-                    if stroke:
-                        ink = m.ll_fz_adjust_rect_for_stroke(ink, stroke, transform)
-                    if self.probes is not None:
-                        self.probes[i] = fitz.Rect(ink)
+                        local = m.FzMatrix()
+                        ink = m.ll_fz_bound_glyph(font, item.gid, local.internal())
+                        if stroke:
+                            ink = m.ll_fz_adjust_rect_for_stroke(ink, stroke, m.ll_fz_invert_matrix(matrix))
+                        advance = m.ll_fz_advance_glyph(font, item.gid, span.wmode)
+                        placement = fitz.Matrix(painted.a, painted.b, painted.c, painted.d, painted.e, painted.f)
+                        bounds = fitz.Rect(ink)
+                        if span.wmode:
+                            # Vertical writing advances along negative font y.
+                            placement = fitz.Matrix(-90) * placement
+                            bounds *= fitz.Matrix(90)
+                        self.placements[i] = _GlyphPlacement(placement, advance, bounds)
                         continue
+                    ink = m.ll_fz_bound_glyph(font, item.gid, painted)
+                    if stroke:
+                        ink = m.ll_fz_adjust_rect_for_stroke(ink, stroke, ctm)
                     box = letter.rect
                     if (letter.text.isspace() or ink.x0 < box.x0 or ink.x1 > box.x1
                             or ink.y0 < box.y0 or ink.y1 > box.y1):
@@ -422,15 +459,6 @@ class Letter:
     rect: fitz.Rect
     line: tuple[int, int]
     direction: tuple[float, float]
-    origin: tuple[float, float]
-
-    def half_advance(self) -> float:
-        # The center-to-origin vector projected onto the baseline excludes
-        # the font height even when the page-axis box is diagonal.
-        u, v = self.direction
-        x, y = self.origin
-        box = self.rect
-        return float(abs((box.x0 + box.x1 - 2 * x) * u + (box.y0 + box.y1 - 2 * y) * v) / 2)
 
 
 @dataclass
@@ -477,7 +505,7 @@ class TextSelection:
                         if char.get("synthetic") and char["c"] == " ":
                             continue
                         g = Letter(len(glyphs), char["c"], fitz.Rect(char["bbox"]),
-                                   (block["number"], n), line["dir"], char["origin"])
+                                   (block["number"], n), line["dir"])
                         if expected is not None:
                             i = g.index
                             if (i >= len(expected.text) or expected.text[i] != g.text
@@ -544,22 +572,14 @@ class TextSelection:
                         if centered:
                             raise UserFacingError(error)
                         continue
-                    u, v = first.direction
-                    advance = abs(dx * u + dy * v)
-                    w, other = first.half_advance(), second.half_advance()
-                    if centered and (advance == 0 or advance < min(w, other)):
-                        raise UserFacingError(error)
-                    if advance < w + other:
-                        pairs.append((first.index, second.index))
+                    pairs.append((first.index, second.index, centered))
         if pairs:
-            # A thick stem can still touch beyond half an advance. Check ink
-            # only for ambiguous pairs, leaving ordinary kerning alone.
-            probes = {i: fitz.Rect() for pair in pairs for i in pair}
-            self._measure_ink(_PublicInk(self, probes))
-            # A gap smaller than the 0.1 pt positioning tolerance does not
-            # establish separation. Touching stems can round either way.
-            if any((probes[i] + (-0.1, -0.1, 0.1, 0.1)).intersects(probes[j]) for i, j in pairs):
-                raise UserFacingError(error)
+            probes = {index for i, j, _ in pairs for index in (i, j)}
+            device = _PublicInk(self, probes)
+            self._measure_ink(device)
+            for i, j, centered in pairs:
+                if device.placements[i].overlaps(device.placements[j], centered):
+                    raise UserFacingError(error)
 
     def fragments(self, hit: list[Letter], scope: str) -> list[fitz.Rect]:
         if scope == "paragraph":
