@@ -359,6 +359,8 @@ class _GlyphPlacement:
     matrix: fitz.Matrix
     advance: float
     ink: fitz.Rect
+    pdf_advance: float
+    origin: tuple[float, float]
 
     def overlaps(self, other: _GlyphPlacement, centered: bool) -> bool:
         # Compare in the first glyph's coordinates. Inverting the full linear
@@ -374,6 +376,18 @@ class _GlyphPlacement:
         end = start + width
         epsilon = 0.001 * math.hypot(inverse.a, inverse.c)
         if start >= self.advance - epsilon or end <= epsilon:
+            return False
+        # Integer PDF widths can differ from font metrics by a fraction of
+        # 1/1000 em. The rewrite may also insert one TJ unit. Require the
+        # verified source origins to show a full PDF advance in draw space.
+        dx = other.origin[0] - self.origin[0]
+        dy = other.origin[1] - self.origin[1]
+        original = dx * inverse.a + dy * inverse.c
+        leading, scale = (self, 1.0) if start >= 0 else (other, -relative.a)
+        step = leading.pdf_advance * scale
+        if (leading.pdf_advance > 0 and abs(leading.advance - leading.pdf_advance) < 0.001
+                and abs(original - step) <= epsilon
+                and abs(start - step) <= 0.001 * abs(scale) + epsilon):
             return False
         if centered and abs(start + end - self.advance) < min(self.advance, width):
             return True
@@ -438,7 +452,10 @@ class _PublicInk(fitz.mupdf.FzDevice2):
                             # Vertical writing advances along negative font y.
                             placement = fitz.Matrix(-90) * placement
                             bounds *= fitz.Matrix(90)
-                        self.placements[i] = _GlyphPlacement(placement, advance, bounds)
+                        origins = self.selection.source_origins
+                        origin = ((origins[2 * i], origins[2 * i + 1]) if origins is not None
+                                  else (placement.e, placement.f))
+                        self.placements[i] = _GlyphPlacement(placement, advance, bounds, item.adv, origin)
                         continue
                     ink = m.ll_fz_bound_glyph(font, item.gid, painted)
                     if stroke:
@@ -482,6 +499,7 @@ class TextSelection:
     rows: list[tuple[fitz.Rect, list[Letter]]]
     graphics: list[fitz.Rect]
     page: fitz.Page
+    source_origins: Optional[array] = None
     overhangs: Optional[list[fitz.Rect]] = None
     selected: set[int] = field(default_factory=set)
     areas: list[fitz.Rect] = field(default_factory=list)
@@ -544,7 +562,8 @@ class TextSelection:
         stream = [g for word in words for g in by_word[word[5:8]]]
         normalized = "".join(g.text for g in stream)
         spaced = "".join(g.text if g else " " for g in native).translate(ASCII_LOWER)
-        return cls(glyphs, stream, normalized, spaced, native, lines, graphics, page)
+        return cls(glyphs, stream, normalized, spaced, native, lines, graphics, page,
+                   expected.origins if expected is not None else None)
 
     def check_overprints(self) -> None:
         # Independent draws of one visible character can split a real word or

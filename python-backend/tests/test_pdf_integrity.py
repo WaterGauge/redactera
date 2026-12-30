@@ -1,11 +1,14 @@
 """A good first page must never hide an unsafe later page."""
+import io
 from unittest.mock import patch
 
 import pymupdf as fitz
 import pytest
+from fontTools.ttLib import TTFont
 
 from diagnostics import UserFacingError
 from pdf_processor import PDFProcessor
+from .test_pdf_carrier_sanitization import private_font
 from .test_redaction_mixed_pages import settings
 
 
@@ -318,6 +321,33 @@ def test_diagonal_repeat_uses_line_direction(tmp_path, word, font, transform, du
             result = processor.desensitize(str(source), ["TARGET"])
             with fitz.open(result["output_path"]) as saved:
                 assert saved[1].get_text().splitlines() == [word, "PUBLIC"]
+    finally:
+        processor.cleanup()
+
+
+def test_repeated_italic_letters_use_pdf_advance(tmp_path):
+    # Disjoint slanted strokes with overlapping bounds. The font advances
+    # 569/2048 em, the PDF uses 277/1000, and the rewrite can add a TJ step.
+    with TTFont(io.BytesIO(private_font())) as font:
+        font["head"].unitsPerEm = 2048
+        font["hmtx"]["I"] = (569, 50)
+        glyph = font["glyf"]["I"]
+        glyph.coordinates[:] = [(50, 0), (300, 0), (660, 700), (410, 700)]
+        buf = io.BytesIO()
+        font.save(buf)
+    source = tmp_path / "rounded-advance.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 70), "TARGET")
+        page = doc.new_page()
+        page.insert_font(fontname="F0", fontbuffer=buf.getvalue())
+        page.insert_text((50, 230), "PIIP", fontname="F0", fontsize=12)
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        result = processor.desensitize(str(source), ["TARGET"])
+        with fitz.open(result["output_path"]) as saved:
+            assert not saved[0].get_text().strip()
+            assert saved[1].get_text().strip() == "PIIP"
     finally:
         processor.cleanup()
 
