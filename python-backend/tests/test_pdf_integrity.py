@@ -9,6 +9,59 @@ from pdf_processor import PDFProcessor
 from .test_redaction_mixed_pages import settings
 
 
+@pytest.mark.parametrize("mode", ["local", "baidu", "paddle"])
+@pytest.mark.parametrize("hit", [False, True])
+def test_footer_shading_keeps_its_own_bounds_through_rewrites(tmp_path, mode, hit):
+    source = tmp_path / "footer.pdf"
+    with fitz.open() as doc:
+        doc.new_page()
+        doc.new_page().insert_text((50, 60), "TARGET")
+        page = doc.new_page(width=320, height=300)
+        page.insert_text((95, 100), "TARGET" if hit else "NORMAL", fontsize=16)
+        page.insert_text((80, 180), "PUBLIC", fontsize=16)
+        resources = int(doc.xref_get_key(page.xref, "Resources")[1].split()[0])
+        doc.xref_set_key(resources, "Shading",
+                         "<< /Footer << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 320 0] "
+                         "/Extend [true true] /BBox [40 40 240 65] /Function << /FunctionType 2 "
+                         "/Domain [0 1] /C0 [1 1 1] /C1 [.6 .9 1] /N 1 >> >> >>")
+        stream = doc.get_new_xref()
+        doc.update_object(stream, "<<>>")
+        doc.update_stream(stream, b"q /Footer sh Q")
+        streams = page.get_contents()
+        streams.insert(0 if hit else len(streams), stream)
+        doc.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{i} 0 R" for i in streams) + "]")
+        doc.save(source)
+
+    def check(page):
+        assert [box for kind, box in page.get_bboxlog() if kind == "fill-shade"] == [(40, 235, 240, 260)]
+        assert min(page.get_pixmap(clip=fitz.Rect(75, 160, 125, 195)).samples) < 100
+        assert page.get_pixmap().pixel(180, 250)[0] < 230
+
+    empty = {"tokens": [], "scale_to_pdf": 1, "img_w": 320, "img_h": 300}
+
+    def recognize(page, *args, **kwargs):
+        if page.number == 2:
+            check(page)
+        return empty
+
+    def fetch(path, *args, **kwargs):
+        with fitz.open(path) as upload:
+            check(upload[2])
+        return [empty, {}, empty]
+
+    processor = PDFProcessor()
+    try:
+        with patch.object(processor, "_fetch_paddle_all_pages", side_effect=fetch), \
+                patch.object(processor, "_get_page_ocr_data_baidu", side_effect=recognize), \
+                patch.object(processor, "_get_page_ocr_data", side_effect=recognize):
+            result = processor.desensitize(str(source), ["TARGET"], settings(mode))
+        with fitz.open(result["output_path"]) as saved:
+            check(saved[2])
+            assert saved[2].get_text().split() == (["PUBLIC"] if hit else ["NORMAL", "PUBLIC"])
+    finally:
+        processor.cleanup()
+
+
 @pytest.mark.parametrize("kind", ["offcrop", "clip", "partial", "transparent", "changed", "missing"])
 def test_bad_second_page_stops_before_cloud_or_delivery(tmp_path, kind):
     source = tmp_path / "source.pdf"
