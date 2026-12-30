@@ -352,6 +352,33 @@ def test_repeated_italic_letters_use_pdf_advance(tmp_path):
         processor.cleanup()
 
 
+@pytest.mark.parametrize("font,word,spacing", [
+    ("tiro", "Office", -0.1), ("heit", "staff", -0.5),
+    ("hebo", "AIIB", -1.636), ("hebi", "AIIB", -1.636),
+])
+def test_repeated_letters_with_character_spacing(tmp_path, font, word, spacing):
+    source = tmp_path / "spacing.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 70), "TARGET")
+        page = doc.new_page()
+        page.insert_text((50, 230), word, fontname=font, fontsize=12)
+        ref = page.get_contents()[-1]
+        doc.update_stream(ref, doc.xref_stream(ref).replace(b"BT", f"BT {spacing} Tc".encode()))
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        if word == "AIIB":  # Even with uniform spacing the two stems merge at 1.7 pt.
+            with pytest.raises(UserFacingError, match="第2页文字重叠"):
+                processor.desensitize(str(source), ["TARGET"])
+        else:
+            result = processor.desensitize(str(source), ["TARGET"])
+            with fitz.open(result["output_path"]) as saved:
+                assert not saved[0].get_text().strip()
+                assert saved[1].get_text().strip() == word
+    finally:
+        processor.cleanup()
+
+
 def test_repeated_text_on_close_lines_remains_searchable(tmp_path):
     source = tmp_path / "close-lines.pdf"
     with fitz.open() as doc:

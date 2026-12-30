@@ -362,7 +362,7 @@ class _GlyphPlacement:
     pdf_advance: float
     origin: tuple[float, float]
 
-    def overlaps(self, other: _GlyphPlacement, centered: bool) -> bool:
+    def overlaps(self, other: _GlyphPlacement, centered: bool, tracked: bool) -> bool:
         # Compare in the first glyph's coordinates. Inverting the full linear
         # transform removes shear as well as rotation, including for the ink.
         inverse = fitz.Matrix()
@@ -377,20 +377,27 @@ class _GlyphPlacement:
         epsilon = 0.001 * math.hypot(inverse.a, inverse.c)
         if start >= self.advance - epsilon or end <= epsilon:
             return False
+        if centered and abs(start + end - self.advance) < min(self.advance, width):
+            return True
         # Integer PDF widths can differ from font metrics by a fraction of
         # 1/1000 em. The rewrite may also insert one TJ unit. Require the
-        # verified source origins to show a full PDF advance in draw space.
+        # verified source origins to account for the step in draw space.
         dx = other.origin[0] - self.origin[0]
         dy = other.origin[1] - self.origin[1]
         original = dx * inverse.a + dy * inverse.c
         leading, scale = (self, 1.0) if start >= 0 else (other, -relative.a)
         step = leading.pdf_advance * scale
-        if (leading.pdf_advance > 0 and abs(leading.advance - leading.pdf_advance) < 0.001
-                and abs(original - step) <= epsilon
-                and abs(start - step) <= 0.001 * abs(scale) + epsilon):
-            return False
-        if centered and abs(start + end - self.advance) < min(self.advance, width):
-            return True
+        if leading.pdf_advance > 0 and abs(leading.advance - leading.pdf_advance) < 0.001:
+            rounding = 0.001 * abs(scale) + epsilon
+            if abs(original - step) <= epsilon and abs(start - step) <= rounding:
+                return False
+            # Uniform spacing can explain overhangs, but strong compression
+            # merges even regular stems. Only infer tracking within the
+            # verified range (up to half a point at 12 pt).
+            if (tracked and (self.ink.x0 < 0 or self.ink.x1 > self.advance)
+                    and abs(original - step) <= 0.5 / 12 + epsilon
+                    and abs(start - original) <= rounding):
+                return False
         # At a reduced advance, stems need a discernible gap. Convert the
         # existing 0.1 pt positional uncertainty to the two font axes.
         x = 0.1 * math.hypot(inverse.a, inverse.c)
@@ -406,6 +413,7 @@ class _PublicInk(fitz.mupdf.FzDevice2):
         self.selection = selection
         self.probes = probes
         self.placements: dict[int, _GlyphPlacement] = {}
+        self.tracked: set[int] = set()
         self.index = 0
         self.bounds: list[fitz.Rect] = []
         self.error: Optional[Exception] = None
@@ -414,6 +422,29 @@ class _PublicInk(fitz.mupdf.FzDevice2):
 
     def fill_text(self, ctx: Any, text: Any, ctm: Any, *args: Any) -> None:
         self.stroke_text(ctx, text, None, ctm)
+
+    def _check_tracking(self, run: Any, n: int, i: int, matrix: fitz.Matrix, origins: array) -> None:
+        # Compare the spacing left after each PDF advance, using source
+        # positions before the rewrite quantized them to thousandths of an em.
+        item = run.items(n)
+        if item.gid != run.items(n + 1).gid:
+            return
+
+        def spacing(j: int) -> tuple[float, float]:
+            k = 2 * (i + j - n)
+            advance = run.items(j).adv
+            return (origins[k + 2] - origins[k] - advance * matrix.a,
+                    origins[k + 3] - origins[k + 1] - advance * matrix.b)
+
+        gap = spacing(n)
+        tolerance = 0.001 * math.hypot(matrix.a, matrix.b)
+        if abs(gap[0] * matrix.b - gap[1] * matrix.a) > tolerance:
+            return
+        # Require a different adjacent glyph in the same drawing span.
+        if ((n and run.items(n - 1).gid != item.gid and math.dist(gap, spacing(n - 1)) <= tolerance)
+                or (n + 2 < run.m_internal.len and run.items(n + 2).gid != item.gid
+                    and math.dist(gap, spacing(n + 1)) <= tolerance)):
+            self.tracked.add(i)
 
     def stroke_text(self, ctx: Any, text: Any, stroke: Any, ctm: Any, *args: Any) -> None:
         if self.error:
@@ -456,6 +487,9 @@ class _PublicInk(fitz.mupdf.FzDevice2):
                         origin = ((origins[2 * i], origins[2 * i + 1]) if origins is not None
                                   else (placement.e, placement.f))
                         self.placements[i] = _GlyphPlacement(placement, advance, bounds, item.adv, origin)
+                        if (origins is not None and not span.wmode and not stroke
+                                and n + 1 < span.len and i + 1 in self.probes):
+                            self._check_tracking(run, n, i, placement, origins)
                         continue
                     ink = m.ll_fz_bound_glyph(font, item.gid, painted)
                     if stroke:
@@ -597,7 +631,8 @@ class TextSelection:
             device = _PublicInk(self, probes)
             self._measure_ink(device)
             for i, j, centered in pairs:
-                if device.placements[i].overlaps(device.placements[j], centered):
+                tracked = abs(i - j) == 1 and min(i, j) in device.tracked
+                if device.placements[i].overlaps(device.placements[j], centered, tracked):
                     raise UserFacingError(error)
 
     def fragments(self, hit: list[Letter], scope: str) -> list[fitz.Rect]:
