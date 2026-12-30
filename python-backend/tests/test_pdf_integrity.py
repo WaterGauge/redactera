@@ -228,6 +228,51 @@ def test_later_native_selection_conflict_stops_first_upload(tmp_path, mode, conf
         processor.cleanup()
 
 
+@pytest.mark.parametrize("mode", ["local", "baidu", "paddle"])
+@pytest.mark.parametrize("keyword", ["PREABCPOST", "ABCABC"])
+def test_overprint_cannot_hide_or_invent_a_match(tmp_path, mode, keyword):
+    source = tmp_path / "overprint.pdf"
+    with fitz.open() as doc:
+        doc.new_page()  # Requires OCR before the first native hit.
+        doc.new_page().insert_text((40, 70), keyword)
+        page = doc.new_page()
+        page.insert_text((38, 110), "PRE", fontsize=16)
+        page.insert_text((70, 110), "ABC", fontsize=16)
+        page.insert_text((70.5, 110), "ABC", fontsize=16)
+        page.insert_text((104, 110), "POST", fontsize=16)
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        empty = {"tokens": [], "scale_to_pdf": 1, "img_w": 595, "img_h": 842}
+        with patch.object(processor, "_fetch_paddle_all_pages", return_value=[empty, {}, {}]) as paddle, \
+                patch.object(processor, "_get_page_ocr_data_baidu", return_value=empty) as baidu, \
+                patch.object(processor, "_get_page_ocr_data", return_value=empty):
+            with pytest.raises(UserFacingError, match="第3页文字重叠"):
+                processor.desensitize(str(source), [keyword], settings(mode))
+            paddle.assert_not_called()
+            baidu.assert_not_called()
+    finally:
+        processor.cleanup()
+
+
+def test_repeated_text_on_close_lines_remains_searchable(tmp_path):
+    source = tmp_path / "close-lines.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        for y in (110, 128):  # The font boxes overlap, but these are distinct lines.
+            page.insert_text((70, y), "ABC", fontsize=16)
+        page.insert_text((70, 180), "PUBLIC")
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        result = processor.desensitize(str(source), ["ABCABC"])
+        with fitz.open(result["output_path"]) as saved:
+            assert saved[0].get_text().strip() == "PUBLIC"
+        assert len(result["review"]["regions"]) == 2
+    finally:
+        processor.cleanup()
+
+
 def test_paddle_uses_native_hits_after_existing_removal(tmp_path):
     source = tmp_path / "prior.pdf"
     with fitz.open() as doc:

@@ -495,6 +495,27 @@ class TextSelection:
         spaced = "".join(g.text if g else " " for g in native).translate(ASCII_LOWER)
         return cls(glyphs, stream, normalized, spaced, native, lines, graphics, page)
 
+    def check_overprints(self) -> None:
+        # Independent draws of one visible character can split a real word or
+        # create a false match across layers. Check even pages with no hits.
+        positions: dict[str, list[tuple[float, float, float, float]]] = {}
+        for letter in self.stream:
+            box = letter.rect
+            positions.setdefault(letter.text, []).append((
+                (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, box.width / 2, box.height / 2,
+            ))
+        for copies in positions.values():
+            copies.sort()
+            for i, (x, y, w, h) in enumerate(copies):
+                for j in range(i + 1, len(copies)):
+                    other_x, other_y, other_w, other_h = copies[j]
+                    if other_x - x >= w:
+                        break
+                    # Both centers must be inside the other character box.
+                    # Adjacent lines and kerned letters may share an edge.
+                    if other_x - x < other_w and abs(other_y - y) < min(h, other_h):
+                        raise UserFacingError(f"第{self.page.number + 1}页文字重叠，无法可靠匹配，已停止处理。")
+
     def fragments(self, hit: list[Letter], scope: str) -> list[fitz.Rect]:
         if scope == "paragraph":
             blocks = {g.line[0] for g in hit}
@@ -1308,6 +1329,7 @@ class PDFProcessor:
         masks: list[fitz.Rect] = []
         warnings: list[WarningDict] = []
         if selection.stream:
+            selection.check_overprints()
             masks, warnings = self._find_text_rects(page, keywords, settings, details, selection=selection)
         check_pdf_errors(page.number)
         return NativeRedactions(selection.selected, selection.areas, masks, details, warnings)

@@ -9,6 +9,7 @@ describe('actionable error messages', () => {
     '第3页渐变范围无法可靠保留，已停止处理。',
     '第3页渐变跨越打码区域，无法安全保留其他内容。',
     '第9页文字或位置发生变化，已停止处理。',
+    '第3页文字重叠，无法可靠匹配，已停止处理。',
     '第2页文字被裁剪或无法可靠识别，已停止处理。',
     '第2页图像含无法安全清除的裁剪或遮挡内容，已停止处理。',
   ])('displays only the controlled PDF reason and page number: %s', (reason) => {
