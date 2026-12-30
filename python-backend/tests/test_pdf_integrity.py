@@ -325,9 +325,10 @@ def test_diagonal_repeat_uses_line_direction(tmp_path, word, font, transform, du
         processor.cleanup()
 
 
-def test_repeated_italic_letters_use_pdf_advance(tmp_path):
+@pytest.mark.parametrize("spacing,angle", [(0, 0), (-0.25, 0), (-0.1, 45)])
+def test_repeated_italic_letters_use_pdf_advance(tmp_path, spacing, angle):
     # Disjoint slanted strokes with overlapping bounds. The font advances
-    # 569/2048 em, the PDF uses 277/1000, and the rewrite can add a TJ step.
+    # 569/2048 em. The PDF device writes width 277 and rounds TJ separately.
     with TTFont(io.BytesIO(private_font())) as font:
         font["head"].unitsPerEm = 2048
         font["hmtx"]["I"] = (569, 50)
@@ -339,15 +340,23 @@ def test_repeated_italic_letters_use_pdf_advance(tmp_path):
     with fitz.open() as doc:
         doc.new_page().insert_text((40, 70), "TARGET")
         page = doc.new_page()
-        page.insert_font(fontname="F0", fontbuffer=buf.getvalue())
-        page.insert_text((50, 230), "PIIP", fontname="F0", fontsize=12)
+        font_ref = page.insert_font(fontname="F0", fontbuffer=buf.getvalue())
+        start = fitz.Point(50, 230)
+        word = "PII" if angle else "PIIP"
+        page.insert_text(start, word, fontname="F0", fontsize=12, morph=(start, fitz.Matrix(angle)))
+        if spacing:
+            # Source widths round I up, while P keeps its truncated width.
+            cid = int(doc.xref_get_key(font_ref, "DescendantFonts")[1][1:].split()[0])
+            doc.xref_set_key(cid, "W", "[1 [292] 5 [278]]")
+            ref = page.get_contents()[-1]
+            doc.update_stream(ref, doc.xref_stream(ref).replace(b"BT", f"BT {spacing} Tc".encode()))
         doc.save(source)
     processor = PDFProcessor()
     try:
         result = processor.desensitize(str(source), ["TARGET"])
         with fitz.open(result["output_path"]) as saved:
             assert not saved[0].get_text().strip()
-            assert saved[1].get_text().strip() == "PIIP"
+            assert saved[1].get_text().strip() == word
     finally:
         processor.cleanup()
 
