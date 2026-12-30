@@ -362,7 +362,8 @@ class _PublicInk(fitz.mupdf.FzDevice2):
             span = text.head
             while span:
                 run = m.FzTextSpan(span)
-                font, matrix = run.font(), run.trm()
+                trm = run.trm()
+                font, matrix = span.font, trm.internal()
                 for n in range(span.len):
                     i = self.index
                     self.index += 1
@@ -374,13 +375,14 @@ class _PublicInk(fitz.mupdf.FzDevice2):
                     letter = self.selection.glyphs[i]
                     if item.ucs != ord(letter.text) or item.gid < 0:
                         raise UserFacingError(POSITION_ERROR.format(self.selection.page.number + 1))
-                    trm = m.FzMatrix(matrix.a, matrix.b, matrix.c, matrix.d, item.x, item.y)
-                    ink = m.fz_bound_glyph(font, item.gid, m.fz_concat(trm, m.FzMatrix(ctm)))
+                    matrix.e, matrix.f = item.x, item.y
+                    ink = m.ll_fz_bound_glyph(font, item.gid, m.ll_fz_concat(matrix, ctm))
                     if stroke:
-                        ink = m.ll_fz_adjust_rect_for_stroke(ink.internal(), stroke, ctm)
-                    bounds = fitz.Rect(ink)
-                    if letter.text.isspace() or not letter.rect.contains(bounds):
-                        self.bounds.append(bounds)
+                        ink = m.ll_fz_adjust_rect_for_stroke(ink, stroke, ctm)
+                    box = letter.rect
+                    if (letter.text.isspace() or ink.x0 < box.x0 or ink.x1 > box.x1
+                            or ink.y0 < box.y0 or ink.y1 > box.y1):
+                        self.bounds.append(fitz.Rect(ink))
                 span = span.next
         except Exception as exc:
             self.error = exc
@@ -506,6 +508,10 @@ class TextSelection:
                 mask &= box
         neighbors = [g.rect for bounds, row in self.rows if mask.intersects(bounds)
                      for g in row if g.index not in self.selected and mask.intersects(g.rect)]
+        # Italics and strokes can reach into a margin even when the
+        # character's layout box misses it. Treat their ink as a neighbor.
+        if len(self.selected) < len(self.glyphs):
+            neighbors.extend(ink for ink in self._public_overhangs() if mask.intersects(ink))
         left, right = mask.x0, mask.x1
         for other in neighbors:
             if not mask.intersects(other):
@@ -529,17 +535,7 @@ class TextSelection:
                     left = max(left, other.x1)
                 else:
                     right = min(right, other.x0)
-            if left < mask.x0 or right > mask.x1:
-                # A side bearing can put ink inside the restored strip even
-                # when the public character box missed the original padding.
-                for ink in self._public_overhangs():
-                    if ink.y1 <= mask.y0 or ink.y0 >= mask.y1:
-                        continue
-                    if ink.x0 < mask.x0:
-                        left = max(left, min(mask.x0, ink.x1))
-                    if ink.x1 > mask.x1:
-                        right = min(right, max(mask.x1, ink.x0))
-                mask.x0, mask.x1 = left, right
+            mask.x0, mask.x1 = left, right
         return mask
 
     def _public_overhangs(self) -> list[fitz.Rect]:

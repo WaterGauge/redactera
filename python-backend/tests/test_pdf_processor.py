@@ -140,17 +140,14 @@ class TestPDFProcessor:
     def test_search_cross_line_handles_trailing_spaces(self):
         """跨行匹配应忽略行尾空白并正确回投影坐标"""
         processor = PDFProcessor()
-        page = MockTextPage(
-            words=[
-                (10.0, 10.0, 60.0, 20.0, "ABCD", 0, 0, 0),
-                (60.0, 10.0, 72.0, 20.0, "   ", 0, 0, 1),
-                (10.0, 30.0, 50.0, 40.0, "1234", 0, 1, 0),
-            ],
-        )
-
-        rects, warnings = processor._find_text_rects(page, ["ABCD1234"], normalize_settings({}))
-
-        assert [tuple(r) for r in rects] == [(8, 8, 62, 22), (8, 28, 52, 42)]
+        with fitz.open() as doc:
+            page = doc.new_page()
+            page.insert_text((10, 25), "ABCD   \n1234", fontsize=10, lineheight=2)
+            assert "ABCD   \n" in page.get_text()
+            rects, warnings = processor._find_text_rects(page, ["ABCD1234"], normalize_settings({}))
+            for rect, word in zip(rects, ("ABCD", "1234"), strict=True):
+                expected, = page.search_for(word)
+                assert rect == expected + (-2, -2, 2, 2)
         warning, = warnings
         assert warning["keyword"] == "ABCD1234"
         assert warning["lines"] == ["ABCD", "1234"]
