@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pymupdf as fitz
 import pytest
 
+from diagnostics import UserFacingError
 from pdf_processor import PDFProcessor, PageText
 
 
@@ -113,7 +114,7 @@ def test_cross_boundary_vector_fails_without_export_or_source_changes(processor,
     source = tmp_path / "source.pdf"
     secret = make_source(source, kind, origin)
     before = source.read_bytes()
-    with pytest.raises(RuntimeError, match="图形跨越"):
+    with pytest.raises(UserFacingError, match="第1页图形跨越打码区域，已停止处理。"):
         process_and_export(processor, source, tmp_path, origin, secret)
     assert not (tmp_path / "exported.pdf").exists()
     assert source.read_bytes() == before
@@ -218,7 +219,7 @@ def test_unconverted_shading_is_rejected_by_shared_redaction_boundary(processor,
         # The PDF-device normally rasterizes this primitive. Check the shared
         # boundary directly for any unconverted shade reaching it.
         rect = doc[0].search_for("SECRET")[0]
-        with pytest.raises(RuntimeError, match="图形"):
+        with pytest.raises(UserFacingError, match="第1页图形"):
             processor._apply_page_redactions(doc[0], [rect], expected=PageText.read(doc[0]))
     assert source.read_bytes() == before
 
@@ -327,7 +328,7 @@ def test_nonempty_clip_crossing_selected_region_is_rejected(processor, tmp_path,
             page.add_redact_annot(page.search_for("SECRET")[0], fill=None)
         doc.save(source)
     before = source.read_bytes()
-    with pytest.raises(RuntimeError, match="裁剪图形"):
+    with pytest.raises(UserFacingError, match="第1页裁剪图形"):
         process_and_export(processor, source, tmp_path)
     assert not (tmp_path / "exported.pdf").exists()
     assert source.read_bytes() == before
