@@ -192,3 +192,113 @@ def test_prior_and_new_redactions_check_each_rebuild(tmp_path, monkeypatch, dama
             assert [region["origin"] for region in result["review"]["regions"]] == ["existing", "keyword"]
     finally:
         processor.cleanup()
+
+
+@pytest.mark.parametrize("mode", ["paddle", "baidu"])
+@pytest.mark.parametrize("conflict", ["文字", "渐变"])
+def test_later_native_selection_conflict_stops_first_upload(tmp_path, mode, conflict):
+    source = tmp_path / "overlap.pdf"
+    with fitz.open() as doc:
+        doc.new_page()  # Requires OCR before the first native hit.
+        doc.new_page().insert_text((50, 60), "SECRET")
+        page = doc.new_page()
+        if conflict == "渐变":
+            resources = int(doc.xref_get_key(page.xref, "Resources")[1].split()[0])
+            doc.xref_set_key(resources, "Shading",
+                             "<< /S << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 320 0] "
+                             "/Extend [true true] /Function << /FunctionType 2 /Domain [0 1] "
+                             "/C0 [1 1 1] /C1 [.6 .9 1] /N 1 >> >> >>")
+            stream = doc.get_new_xref()
+            doc.update_object(stream, "<<>>")
+            doc.update_stream(stream, b"q /S sh Q")
+            page.set_contents(stream)
+        else:
+            page.insert_text((63, 60), "X")  # Public glyph inside the requested mask.
+        page.insert_text((50, 60), "SECRET")
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        with patch.object(processor, "_fetch_paddle_all_pages") as paddle, \
+                patch.object(processor, "_get_page_ocr_data_baidu") as baidu:
+            with pytest.raises(UserFacingError, match=f"第3页{conflict}"):
+                processor.desensitize(str(source), ["SECRET"], settings(mode))
+            paddle.assert_not_called()
+            baidu.assert_not_called()
+    finally:
+        processor.cleanup()
+
+
+def test_paddle_uses_native_hits_after_existing_removal(tmp_path):
+    source = tmp_path / "prior.pdf"
+    with fitz.open() as doc:
+        doc.new_page()
+        page = doc.new_page()
+        for y, word in enumerate(("OLD", "SECRET", "PUBLIC"), start=1):
+            page.insert_text((50, 50 * y), word)
+        page.add_redact_annot(page.search_for("OLD")[0])
+        doc.save(source)
+
+    def fetch(path, *args, **kwargs):
+        with fitz.open(path) as upload:
+            assert upload[1].get_text().split() == ["SECRET", "PUBLIC"]
+        return [{"img_w": 595, "img_h": 842, "tokens": []}, {}]
+
+    processor = PDFProcessor()
+    try:
+        with patch.object(processor, "_fetch_paddle_all_pages", side_effect=fetch) as upload:
+            result = processor.desensitize(str(source), ["SECRET"], settings("paddle"))
+            upload.assert_called_once()
+        with fitz.open(result["output_path"]) as saved:
+            assert saved[1].get_text().split() == ["PUBLIC"]
+        assert [r["origin"] for r in result["review"]["regions"]] == ["existing", "keyword"]
+    finally:
+        processor.cleanup()
+
+
+@pytest.mark.parametrize("mode", ["baidu", "paddle"])
+@pytest.mark.parametrize("graphic", ["line", "oversize", "inline"])
+@pytest.mark.parametrize("overlap", [True, False])
+def test_later_native_graphic_conflict_before_first_request(tmp_path, mode, graphic, overlap):
+    source = tmp_path / "graphic.pdf"
+    with fitz.open() as doc:
+        doc.new_page()
+        doc.new_page().insert_text((50, 60), "TARGET")
+        page = doc.new_page(width=1191, height=1684) if graphic == "oversize" else doc.new_page(width=320, height=300)
+        if graphic == "oversize":
+            page.draw_circle((40, 225), 10)  # Outline candidate beyond the 300 dpi limit.
+        if graphic != "inline":
+            y = 96 if overlap else 125
+            page.draw_line((45, y), (240, y), width=0.6)
+        else:
+            x = 90 if overlap else 190
+            stream = doc.get_new_xref()
+            doc.update_object(stream, "<<>>")
+            doc.update_stream(stream, f"q 25 0 0 25 {x} 191 cm ".encode()
+                              + b"BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID\n0000FF>\nEI\nQ")
+            page.set_contents(stream)
+        page.insert_text((95, 100), "TARGET", fontsize=16)
+        page.insert_text((80, 180), "PUBLIC", fontsize=16)
+        doc.save(source)
+
+    processor = PDFProcessor()
+    try:
+        empty = {"tokens": [], "scale_to_pdf": 1}
+        pages = [{"img_w": 595, "img_h": 842, "tokens": []}, {},
+                 {"img_w": 320, "img_h": 300, "tokens": []}]
+        with patch.object(processor, "_fetch_paddle_all_pages", return_value=pages) as paddle, \
+                patch.object(processor, "_get_page_ocr_data_baidu", return_value=empty) as baidu:
+            if overlap:
+                message = "第3页图形跨越" if graphic != "inline" else "第3页图像无法安全"
+                with pytest.raises((RuntimeError, UserFacingError), match=message):
+                    processor.desensitize(str(source), ["TARGET"], dict(settings(mode), export_dpi=300))
+                baidu.assert_not_called()
+                paddle.assert_not_called()
+            else:
+                result = processor.desensitize(str(source), ["TARGET"], dict(settings(mode), export_dpi=300))
+                assert (paddle if mode == "paddle" else baidu).called
+                if graphic == "oversize":
+                    assert any(w["page"] == 3 and "尺寸过大" in str(w) for w in result["warnings"])
+                with fitz.open(result["output_path"]) as saved:
+                    assert saved[2].get_text().strip() == "PUBLIC"
+    finally:
+        processor.cleanup()

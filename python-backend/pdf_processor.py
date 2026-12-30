@@ -410,6 +410,17 @@ class Letter:
 
 
 @dataclass
+class NativeRedactions:
+    """Keep the result of matching without retaining every page's glyphs."""
+    selected: set[int]
+    areas: list[fitz.Rect]
+    masks: list[fitz.Rect]
+    details: list[tuple[str, fitz.Rect, bool]]
+    warnings: list[WarningDict]
+    native_only: bool = False
+
+
+@dataclass
 class TextSelection:
     glyphs: list[Letter]
     stream: list[Letter]
@@ -1293,6 +1304,18 @@ class PDFProcessor:
             self._append_unique_rect(rects, region)
         return rects, warnings
 
+    def _native_redactions(
+        self, page: fitz.Page, keywords: Sequence[str], settings: RedactionSettings,
+        selection: TextSelection,
+    ) -> NativeRedactions:
+        details: list[tuple[str, fitz.Rect, bool]] = []
+        masks: list[fitz.Rect] = []
+        warnings: list[WarningDict] = []
+        if selection.stream:
+            masks, warnings = self._find_text_rects(page, keywords, settings, details, selection=selection)
+        check_pdf_errors(page.number)
+        return NativeRedactions(selection.selected, selection.areas, masks, details, warnings)
+
     def _coerce_ocr_tokens(self, tokens: Sequence[OcrTokenLike]) -> list[OCRToken]:
         """Normalize mixed OCR token inputs into a consistent internal token structure."""
 
@@ -1951,23 +1974,32 @@ class PDFProcessor:
             if kind == "fill-shade" or not any(covered(bounds, quad) for quad in quads):
                 raise RuntimeError(f"第{page.number + 1}页图形跨越打码区域，无法安全保留其他内容；请先转为扫描PDF后重试。")
 
-    def _apply_page_redactions(
-        self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], source_inline: bool = False,
-        *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
-        expected: PageText, selection: Optional[TextSelection] = None, prior: bool = False,
-    ) -> PageText:
+    def _check_inline_overlap(
+        self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]],
+        source_inline: bool, images: Sequence[Mapping[str, Any]],
+    ) -> None:
         image_hit = any(
             (rect.rect if isinstance(rect, fitz.Quad) else rect).intersects(fitz.Rect(info["bbox"]))
-            for info in page.get_image_info() for rect in rects
+            for info in images for rect in rects
         )
         if image_hit and (source_inline or self._page_has_inline_images(page)):
             raise UserFacingError(f"第{page.number + 1}页图像无法安全地局部打码，本次未生成结果；请先转换该PDF。")
+
+    def _apply_page_redactions(
+        self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], source_inline: bool = False,
+        *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
+        expected: PageText, selected: Optional[set[int]] = None, prior: bool = False,
+        native_only: bool = False,
+    ) -> PageText:
+        if rects and not native_only:
+            self._check_inline_overlap(page, rects, source_inline, page.get_image_info())
         rotation = page.rotation
         try:
             page.set_rotation(0)
-            self._check_redacted_vectors(page, rects)
-            if selection and selection.selected:
-                expected = _TextRemovalFilter(page, expected, selection.selected).apply(page)
+            if not native_only:
+                self._check_redacted_vectors(page, rects)
+            if selected:
+                expected = _TextRemovalFilter(page, expected, selected).apply(page)
             for rect in rects:
                 page.add_redact_annot(rect, fill=None)
             if rects:
@@ -2163,6 +2195,7 @@ class PDFProcessor:
             document = processing.enter_context(clean_document)
             check_pdf_errors()
             ocr_pages = set()
+            native_pages: list[NativeRedactions] = []
             for index, prior_rects in enumerate(existing_redactions):
                 check_deadline()
                 page = document[index]
@@ -2183,9 +2216,38 @@ class PDFProcessor:
                         region = self._review_region(document[index], prior_rect, "existing", [], f"r{len(review_regions) + 1}")
                         if region is not None:
                             review_regions.append(region)
-                # Only displayed images require OCR, including inline and Form images.
-                if not expected[index].text.strip() or page.get_image_info():
+                images = page.get_image_info()
+                if not expected[index].text.strip() or images:
                     ocr_pages.add(index)
+                if normalized_settings.ocr_mode != "local":
+                    plan = self._native_redactions(
+                        page, keywords, normalized_settings, TextSelection.read(page, expected[index]),
+                    )
+                    native_pages.append(plan)
+                    if plan.areas:
+                        # OCR can cover a crossing vector with a larger area, but
+                        # cannot undo an existing hit on an inline image.
+                        if images:
+                            self._check_inline_overlap(page, plan.areas, source_inline[index], images)
+                            # MuPDF also reports shading as an image. Unlike a
+                            # path, even a fully covered shade cannot be removed.
+                            for kind, coords in page.get_bboxlog():
+                                if kind != "fill-shade":
+                                    continue
+                                bounds = fitz.Rect(coords)
+                                if bounds.is_infinite or any(area.intersects(bounds) for area in plan.areas):
+                                    raise UserFacingError(f"第{index + 1}页渐变跨越打码区域，无法安全保留其他内容。")
+                        elif index not in ocr_pages:
+                            rotation = page.rotation
+                            try:
+                                page.set_rotation(0)
+                                outlines = self._has_outline_candidates(page)
+                                if not outlines or not self._fits_ocr_budget(page, normalized_settings.export_dpi):
+                                    self._check_redacted_vectors(page, plan.areas)
+                                    # Oversized outline pages still need the skipped-OCR warning.
+                                    plan.native_only = not outlines
+                            finally:
+                                page.set_rotation(rotation)
                 check_pdf_errors(index)
             if normalized_settings.ocr_mode == "paddle" and ocr_pages:
                 fd, ocr_path = tempfile.mkstemp(suffix=".pdf")
@@ -2224,13 +2286,18 @@ class PDFProcessor:
                 page = document[page_num]
                 ocr_bounds = page.rect
                 ocr_to_pdf = self._page_derotation_matrix(page)
-                page_redactions: list[fitz.Rect] = []
-                keyword_details: list[tuple[str, fitz.Rect, bool]] = []
+                selection = None
+                if native_pages:
+                    plan = native_pages[page_num]
+                else:
+                    selection = TextSelection.read(page, expected[page_num])
+                    plan = self._native_redactions(page, keywords, normalized_settings, selection)
+                page_redactions, keyword_details, page_warnings = plan.masks, plan.details, plan.warnings
                 ocr_data: Optional[dict[str, Any]] = None
                 if page_num in ocr_pages:
                     page_key = f"{normalized_path}_{page_num}"
                     ocr_data = self._get_page_ocr_data_by_mode(page, normalized_settings, page_key)
-                else:
+                elif not plan.native_only:
                     ocr_data, outline_warning = self._get_outline_ocr_data(page, normalized_settings)
                     if outline_warning is not None:
                         warnings.append(outline_warning)
@@ -2246,12 +2313,6 @@ class PDFProcessor:
                         warning["page"] = page_num + 1
                         warnings.append(warning)
 
-                selection = TextSelection.read(page, expected[page_num])
-                page_warnings: list[WarningDict] = []
-                if selection.stream:
-                    page_redactions, page_warnings = self._find_text_rects(
-                        page, keywords, normalized_settings, keyword_details, selection=selection,
-                    )
                 if ocr_data is not None:
                     page_paragraphs: dict[str, fitz.Rect] = {}
                     native_hits = keyword_details.copy()
@@ -2273,6 +2334,11 @@ class PDFProcessor:
                         page_warnings.extend(ocr_warnings)
                         for box, mask, approximate in ocr_details:
                             box = box * ocr_to_pdf
+                            # An online OCR hit needs the page geometry again,
+                            # but must use the original native selection.
+                            if selection is None:
+                                selection = TextSelection.read(page, expected[page_num])
+                                selection.selected = plan.selected
                             area = selection.protect(box, mask * ocr_to_pdf, ocr=True)
                             # Full-page OCR sees native text too. Reuse its mask only
                             # if it covers the OCR box and there is no other artwork.
@@ -2281,7 +2347,7 @@ class PDFProcessor:
                             if native is not None and not any(area.intersects(g) for g in selection.graphics):
                                 keyword_details.append((keyword, native, approximate))
                                 continue
-                            self._append_unique_rect(selection.areas, area)
+                            self._append_unique_rect(plan.areas, area)
                             self._append_unique_rect(page_redactions, area)
                             keyword_details.append((keyword, area, approximate))
 
@@ -2290,9 +2356,9 @@ class PDFProcessor:
                     warnings.append(warning)
                 matched_keywords.update(word for word, _, _ in keyword_details)
                 expected[page_num] = self._apply_page_redactions(
-                    page, selection.areas, source_inline[page_num],
+                    page, plan.areas, source_inline[page_num],
                     mask_rects=[*existing_redactions[page_num], *page_redactions],
-                    expected=expected[page_num], selection=selection,
+                    expected=expected[page_num], selected=plan.selected, native_only=plan.native_only,
                 )
                 check_pdf_errors(page_num)
                 for rect in page_redactions:
