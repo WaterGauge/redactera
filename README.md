@@ -13,7 +13,7 @@
 >
 > **分享前请逐页对照原件，检查所有应遮和应保留的内容，并独立检查能否从导出的 PDF 中恢复敏感文字或图片。** 只看黑块、搜索不到关键词或没有警告，都不能确认安全。无法核实时，请暂停分享，改用其他经验证的方式重新脱敏。使用云识别时，即使任务最终失败，部分内容也可能已发给所选服务。
 >
-> 升级不会改变已导出的文件，请勿降级绕过检查。我们预计在 **2.3.3** 中修复上述问题，对仍无法安全处理的文件将停止整份任务。**发布时间将视开发进度另行公布。**
+> 升级不会改变已导出的文件，请勿降级绕过检查。我们预计在 **2.3.3** 中初步修复上述问题，并在后续 **2.4.0** 和 **2.5.0** 中进一步完善修复。2.3.3 对仍无法安全处理的文件将停止整份任务。**各版本的发布时间将视开发进度另行公布。**
 
 页隐可以按关键词移除 PDF 中的敏感内容。无论是文字版、扫描件，还是两者混排的文档，都可以先逐处核对，再导出副本。默认在本机识别，文档留在设备上。
 
@@ -62,7 +62,7 @@
 >
 > **Before sharing, compare every page with the original. Check what should be removed and what should remain. Independently check whether sensitive text or images can be recovered from the exported PDF.** Black boxes, an unsuccessful search, or the absence of warnings cannot establish safety. If in doubt, stop sharing and redact the file again using another verified method. If you use cloud recognition, the selected service may already have received content even if the job ultimately fails.
 >
-> Upgrading does not change existing exports. Do not downgrade to bypass checks. We expect to address these issues in **2.3.3** and stop the entire job when a file cannot be processed safely. **We will announce the release date as development progresses.**
+> Upgrading does not change existing exports. Do not downgrade to bypass checks. We expect to begin addressing these issues in **2.3.3**, with further fixes in **2.4.0** and **2.5.0**. Version 2.3.3 will stop the entire job when a file cannot be processed safely. **Release dates will be announced as development progresses.**
 
 Redactera removes sensitive content from PDFs by keyword. It handles text, scanned pages and mixed documents. The interface is in Simplified Chinese.
 
