@@ -1867,7 +1867,7 @@ class PDFProcessor:
                 points = []
                 for item in items:
                     if item[0] not in ("l", "c", "re", "qu"):
-                        raise RuntimeError("PDF裁剪图形无法安全处理，请先转为扫描PDF后重试。")
+                        raise UserFacingError(f"第{page.number + 1}页裁剪图形无法安全处理，已停止处理。")
                     for value in item[1:]:
                         if isinstance(value, fitz.Point):
                             points.append(value)
@@ -1876,7 +1876,7 @@ class PDFProcessor:
                         elif isinstance(value, fitz.Quad):
                             points.extend((value.ul, value.ur, value.lr, value.ll))
                 if not points or not all(math.isfinite(value) for point in points for value in (point.x, point.y)):
-                    raise RuntimeError("PDF裁剪图形范围无效，本次未生成结果")
+                    raise UserFacingError(f"第{page.number + 1}页裁剪图形范围无效，已停止处理。")
                 bounds = fitz.Rect(min(point.x for point in points), min(point.y for point in points),
                                    max(point.x for point in points), max(point.y for point in points))
                 overlaps = [area for area in envelopes if bounds.intersects(area)]
@@ -1895,7 +1895,7 @@ class PDFProcessor:
                     )
                     if not (rectangular and (bounds.contains(page.rect)
                             or all(bounds.contains(area) for area in overlaps))):
-                        raise RuntimeError(f"第{page.number + 1}页裁剪图形与打码区域相交，无法安全移除；请先转为扫描PDF后重试。")
+                        raise UserFacingError(f"第{page.number + 1}页裁剪图形与打码区域相交，已停止处理。")
             if (drawing.get("type") == "s" and len(items) == 1 and items[0][0] == "l"
                     and not drawing.get("closePath") and isinstance(drawing.get("seqno"), int)):
                 width = float(drawing.get("width", 0))
@@ -1913,7 +1913,7 @@ class PDFProcessor:
             check_deadline()
             bounds = simple_lines.get(sequence, fitz.Rect(coordinates)) if kind == "stroke-path" else fitz.Rect(coordinates)
             if not all(math.isfinite(value) for value in (bounds.x0, bounds.y0, bounds.x1, bounds.y1)) or bounds.is_infinite:
-                raise RuntimeError("PDF图形范围无效，本次未生成结果")
+                raise UserFacingError(f"第{page.number + 1}页图形范围无效，已停止处理。")
             # Hairlines can have zero area while their path still carries data.
             if bounds.is_empty:
                 bounds = fitz.Rect(bounds.x0 - 0.001, bounds.y0 - 0.001,
@@ -1921,9 +1921,9 @@ class PDFProcessor:
             if not any(bounds.intersects(area) for area in envelopes):
                 continue
             if after:
-                raise RuntimeError(f"第{page.number + 1}页图形未能安全移除，本次未生成结果；请先转为扫描PDF后重试。")
+                raise UserFacingError(f"第{page.number + 1}页图形未能安全移除，已停止处理。")
             if kind == "fill-shade" or not any(covered(bounds, quad) for quad in quads):
-                raise RuntimeError(f"第{page.number + 1}页图形跨越打码区域，无法安全保留其他内容；请先转为扫描PDF后重试。")
+                raise UserFacingError(f"第{page.number + 1}页图形跨越打码区域，已停止处理。")
 
     def _apply_page_redactions(
         self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], source_inline: bool = False,
