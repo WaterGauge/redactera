@@ -228,18 +228,34 @@ def test_later_native_selection_conflict_stops_first_upload(tmp_path, mode, conf
         processor.cleanup()
 
 
+def _draw_class(page, offset):
+    page.insert_font(fontname="F0", fontbuffer=fitz.Font("hebo").buffer)
+    page.insert_text((60, 110), "CLASS ", fontsize=12)
+    x = 60 + fitz.get_text_length("CLASS ", fontsize=12)
+    if offset is None:
+        page.insert_text((x, 110), "II", fontname="F0", fontsize=12)
+    else:
+        for xx in (x + offset, x):
+            page.insert_text((xx, 110), "I", fontname="F0", fontsize=12)
+    page.insert_text((x + 3.336 + max(offset or 3.336, 2), 110), " DEVICE", fontsize=12)
+    page.insert_text((70, 260), "PUBLIC")
+
+
 @pytest.mark.parametrize("mode", ["local", "baidu", "paddle"])
-@pytest.mark.parametrize("keyword", ["PREABCPOST", "ABCABC"])
+@pytest.mark.parametrize("keyword", ["PREABCPOST", "ABCABC", "CLASS I DEVICE", "CLASS II DEVICE"])
 def test_overprint_cannot_hide_or_invent_a_match(tmp_path, mode, keyword):
     source = tmp_path / "overprint.pdf"
     with fitz.open() as doc:
         doc.new_page()  # Requires OCR before the first native hit.
         doc.new_page().insert_text((40, 70), keyword)
         page = doc.new_page()
-        page.insert_text((38, 110), "PRE", fontsize=16)
-        page.insert_text((70, 110), "ABC", fontsize=16)
-        page.insert_text((70.5, 110), "ABC", fontsize=16)
-        page.insert_text((104, 110), "POST", fontsize=16)
+        if keyword.startswith("CLASS"):
+            _draw_class(page, 1.7)
+        else:
+            page.insert_text((38, 110), "PRE", fontsize=16)
+            page.insert_text((70, 110), "ABC", fontsize=16)
+            page.insert_text((70.5, 110), "ABC", fontsize=16)
+            page.insert_text((104, 110), "POST", fontsize=16)
         doc.save(source)
     processor = PDFProcessor()
     try:
@@ -251,6 +267,48 @@ def test_overprint_cannot_hide_or_invent_a_match(tmp_path, mode, keyword):
                 processor.desensitize(str(source), [keyword], settings(mode))
             paddle.assert_not_called()
             baidu.assert_not_called()
+    finally:
+        processor.cleanup()
+
+
+@pytest.mark.parametrize("offset", [None, 3.336, 2])
+@pytest.mark.parametrize("keyword", ["CLASS I DEVICE", "CLASS II DEVICE"])
+def test_distinct_repeated_letters_keep_their_count(tmp_path, offset, keyword):
+    source = tmp_path / "normal.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 70), keyword)
+        _draw_class(doc.new_page(), offset)
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        result = processor.desensitize(str(source), [keyword], settings("local"))
+        with fitz.open(result["output_path"]) as saved:
+            expected = "PUBLIC" if keyword == "CLASS II DEVICE" else "CLASSIIDEVICEPUBLIC"
+            assert "".join(saved[1].get_text().split()) == expected
+    finally:
+        processor.cleanup()
+
+
+@pytest.mark.parametrize("angle", [30, 45, -45, 60])
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_diagonal_repeat_uses_line_direction(tmp_path, angle, duplicate):
+    source = tmp_path / "diagonal.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 70), "TARGET")
+        page = doc.new_page()
+        start = fitz.Point(50, 240)
+        for dx in ([0, .5] if duplicate else [0]):
+            page.insert_text(start + (dx, 0), "APPROVED", fontsize=20, morph=(start, fitz.Matrix(angle)))
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        if duplicate:
+            with pytest.raises(UserFacingError, match="第2页文字重叠"):
+                processor.desensitize(str(source), ["TARGET"])
+        else:
+            result = processor.desensitize(str(source), ["TARGET"])
+            with fitz.open(result["output_path"]) as saved:
+                assert saved[1].get_text().strip() == "APPROVED"
     finally:
         processor.cleanup()
 

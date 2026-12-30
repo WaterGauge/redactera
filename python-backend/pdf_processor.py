@@ -355,11 +355,12 @@ class OCRMatch:
 
 
 class _PublicInk(fitz.mupdf.FzDevice2):
-    """Measure overhangs in the same draw order as native selection."""
+    """Measure glyph bounds in the same draw order as native selection."""
 
-    def __init__(self, selection: TextSelection) -> None:
+    def __init__(self, selection: TextSelection, probes: Optional[dict[int, fitz.Rect]] = None) -> None:
         super().__init__()
         self.selection = selection
+        self.probes = probes
         self.index = 0
         self.bounds: list[fitz.Rect] = []
         self.error: Optional[Exception] = None
@@ -384,6 +385,8 @@ class _PublicInk(fitz.mupdf.FzDevice2):
                     self.index += 1
                     if i % 256 == 0:
                         check_deadline()
+                    if self.probes is not None and i not in self.probes:
+                        continue
                     if i in self.selection.selected:
                         continue
                     item = run.items(n)
@@ -391,9 +394,18 @@ class _PublicInk(fitz.mupdf.FzDevice2):
                     if item.ucs != ord(letter.text) or item.gid < 0:
                         raise UserFacingError(POSITION_ERROR.format(self.selection.page.number + 1))
                     matrix.e, matrix.f = item.x, item.y
-                    ink = m.ll_fz_bound_glyph(font, item.gid, m.ll_fz_concat(matrix, ctm))
+                    transform = ctm
+                    if self.probes is not None:
+                        # Compare the two glyphs in their shared writing direction.
+                        u, v = letter.direction
+                        rotation = m.FzMatrix(u, -v, v, u, 0, 0)
+                        transform = m.ll_fz_concat(ctm, rotation.internal())
+                    ink = m.ll_fz_bound_glyph(font, item.gid, m.ll_fz_concat(matrix, transform))
                     if stroke:
-                        ink = m.ll_fz_adjust_rect_for_stroke(ink, stroke, ctm)
+                        ink = m.ll_fz_adjust_rect_for_stroke(ink, stroke, transform)
+                    if self.probes is not None:
+                        self.probes[i] = fitz.Rect(ink)
+                        continue
                     box = letter.rect
                     if (letter.text.isspace() or ink.x0 < box.x0 or ink.x1 > box.x1
                             or ink.y0 < box.y0 or ink.y1 > box.y1):
@@ -409,6 +421,16 @@ class Letter:
     text: str
     rect: fitz.Rect
     line: tuple[int, int]
+    direction: tuple[float, float]
+    origin: tuple[float, float]
+
+    def half_advance(self) -> float:
+        # The center-to-origin vector projected onto the baseline excludes
+        # the font height even when the page-axis box is diagonal.
+        u, v = self.direction
+        x, y = self.origin
+        box = self.rect
+        return float(abs((box.x0 + box.x1 - 2 * x) * u + (box.y0 + box.y1 - 2 * y) * v) / 2)
 
 
 @dataclass
@@ -454,7 +476,8 @@ class TextSelection:
                             native.append(None)
                         if char.get("synthetic") and char["c"] == " ":
                             continue
-                        g = Letter(len(glyphs), char["c"], fitz.Rect(char["bbox"]), (block["number"], n))
+                        g = Letter(len(glyphs), char["c"], fitz.Rect(char["bbox"]),
+                                   (block["number"], n), line["dir"], char["origin"])
                         if expected is not None:
                             i = g.index
                             if (i >= len(expected.text) or expected.text[i] != g.text
@@ -498,23 +521,45 @@ class TextSelection:
     def check_overprints(self) -> None:
         # Independent draws of one visible character can split a real word or
         # create a false match across layers. Check even pages with no hits.
-        positions: dict[str, list[tuple[float, float, float, float]]] = {}
+        positions: dict[str, list[Letter]] = {}
         for letter in self.stream:
-            box = letter.rect
-            positions.setdefault(letter.text, []).append((
-                (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, box.width / 2, box.height / 2,
-            ))
+            positions.setdefault(letter.text, []).append(letter)
+        error = f"第{self.page.number + 1}页文字重叠，无法可靠匹配，已停止处理。"
+        pairs = []
         for copies in positions.values():
-            copies.sort()
-            for i, (x, y, w, h) in enumerate(copies):
+            copies.sort(key=lambda g: g.rect.x0)
+            for i, first in enumerate(copies):
+                a = first.rect
                 for j in range(i + 1, len(copies)):
-                    other_x, other_y, other_w, other_h = copies[j]
-                    if other_x - x >= w:
+                    second = copies[j]
+                    b = second.rect
+                    if b.x0 >= a.x1:
                         break
-                    # Both centers must be inside the other character box.
-                    # Adjacent lines and kerned letters may share an edge.
-                    if other_x - x < other_w and abs(other_y - y) < min(h, other_h):
-                        raise UserFacingError(f"第{self.page.number + 1}页文字重叠，无法可靠匹配，已停止处理。")
+                    if b.y0 >= a.y1 or a.y0 >= b.y1:
+                        continue
+                    dx = (a.x0 + a.x1 - b.x0 - b.x1) / 2
+                    dy = (a.y0 + a.y1 - b.y0 - b.y1) / 2
+                    centered = 2 * abs(dx) < min(a.width, b.width) and 2 * abs(dy) < min(a.height, b.height)
+                    if first.direction != second.direction:
+                        if centered:
+                            raise UserFacingError(error)
+                        continue
+                    u, v = first.direction
+                    advance = abs(dx * u + dy * v)
+                    w, other = first.half_advance(), second.half_advance()
+                    if centered and (advance == 0 or advance < min(w, other)):
+                        raise UserFacingError(error)
+                    if advance < w + other:
+                        pairs.append((first.index, second.index))
+        if pairs:
+            # A thick stem can still touch beyond half an advance. Check ink
+            # only for ambiguous pairs, leaving ordinary kerning alone.
+            probes = {i: fitz.Rect() for pair in pairs for i in pair}
+            self._measure_ink(_PublicInk(self, probes))
+            # A gap smaller than the 0.1 pt positioning tolerance does not
+            # establish separation. Touching stems can round either way.
+            if any((probes[i] + (-0.1, -0.1, 0.1, 0.1)).intersects(probes[j]) for i, j in pairs):
+                raise UserFacingError(error)
 
     def fragments(self, hit: list[Letter], scope: str) -> list[fitz.Rect]:
         if scope == "paragraph":
@@ -585,23 +630,26 @@ class TextSelection:
             mask.x0, mask.x1 = left, right
         return mask
 
+    def _measure_ink(self, device: _PublicInk) -> None:
+        rotation = self.page.rotation
+        m = fitz.mupdf
+        try:
+            if rotation:
+                self.page.set_rotation(0)
+            m.fz_run_page_contents(self.page.this, device, m.FzMatrix(), m.FzCookie())
+            m.fz_close_device(device)
+        finally:
+            if rotation:
+                self.page.set_rotation(rotation)
+        if device.error:
+            raise device.error
+        if device.index != len(self.glyphs):
+            raise UserFacingError(POSITION_ERROR.format(self.page.number + 1))
+
     def _public_overhangs(self) -> list[fitz.Rect]:
         if self.overhangs is None:
             device = _PublicInk(self)
-            rotation = self.page.rotation
-            m = fitz.mupdf
-            try:
-                if rotation:
-                    self.page.set_rotation(0)
-                m.fz_run_page_contents(self.page.this, device, m.FzMatrix(), m.FzCookie())
-                m.fz_close_device(device)
-            finally:
-                if rotation:
-                    self.page.set_rotation(rotation)
-            if device.error:
-                raise device.error
-            if device.index != len(self.glyphs):
-                raise UserFacingError(POSITION_ERROR.format(self.page.number + 1))
+            self._measure_ink(device)
             self.overhangs = device.bounds
         return self.overhangs
 
