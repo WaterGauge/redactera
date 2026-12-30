@@ -891,12 +891,14 @@ def test_cff_copyright_metadata_is_removed_without_changing_glyphs(processor, tm
 
 @pytest.mark.parametrize("scope", ["strict", "normal"])
 @pytest.mark.parametrize("x", [101.5, 103])
-def test_restored_corner_preserves_overhanging_public_ink(processor, tmp_path, scope, x):
+@pytest.mark.parametrize("corner", [False, True])
+def test_mask_preserves_overhanging_public_ink(processor, tmp_path, scope, x, corner):
     source = tmp_path / "overhang.pdf"
     with fitz.open() as doc:
         page = doc.new_page(width=320, height=300)
         page.insert_text((110, 150), "LO", fontsize=20)
-        page.insert_text((103, 174), "ABCDEF", fontsize=20)
+        if corner:
+            page.insert_text((103, 174), "ABCDEF", fontsize=20)
         page.insert_text((x, 150), "f", fontname="heit", fontsize=20, color=(1, 0, 0))
         doc.save(source)
 
@@ -914,5 +916,5 @@ def test_restored_corner_preserves_overhanging_public_ink(processor, tmp_path, s
         assert region["polygon"][0][0] * page.rect.width == pytest.approx(mask["rect"].x0)
         assert mask["rect"].x0 < 112
         doc.update_stream(page.get_contents()[-1], b"")
-        assert "".join(page.get_text().split()) == "ABCDEFf"
+        assert "".join(page.get_text().split()) == ("ABCDEFf" if corner else "f")
         assert painted and painted == red_pixels(page)
