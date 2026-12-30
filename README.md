@@ -3,13 +3,17 @@
 # 页隐 · Redactera
 
 > [!WARNING]
-> **安全更新｜建议立即升级到 [2.3.2](https://github.com/WaterGauge/redactera/releases/tag/v2.3.2)，并复查此前导出或已发送的敏感文件。**
+> **2.3.2 及更早版本存在漏遮和误删风险。请复查已导出或已发送的敏感文件。**
 >
-> 2.3.1 和部分更早版本处理某些 PDF 时，可能在没有警告的情况下漏遮、遮错位置，或留下仍可提取的隐藏文字。升级不会改变已导出的文件。请对照原件逐页核对，并独立检查敏感内容能否提取。仅凭黑块或搜索不到关键词无法确认安全。无法确认时，请暂停转发，用其他经验证的方式重新脱敏。
+> 如仍使用旧版，建议升级到 [2.3.2](https://github.com/WaterGauge/redactera/releases/tag/v2.3.2)。2.3.2 加强了检查，但部分 PDF 仍可能出现以下问题。
 >
-> **导出前请检查关键词前后需要保留的文字。** 在 2.3.2 中，如果关键词是连续中文或英文单词的一部分，「常规」和「严格」都可能把整串文字一起删除，且没有额外提示。若预览中缺少应保留的内容，请勿使用该结果。
+> - **漏遮或错遮。** 有些 PDF 会在几乎相同的位置反复绘制文字，或显示的字与提取出的字不同。同一个关键词可能在首页已打码，后面仍清晰可见，且没有漏遮警告。也可能误删其他文字。
+> - **隐藏内容仍可恢复。** 被裁剪或遮住的图片可能仍保留完整原图。部分更早版本还可能留下可提取的隐藏文字。
+> - **应保留的内容消失。** 「严格」和「常规」都可能删掉关键词所在的整串中文或整个英文单词，或遮住邻字笔画。页脚的渐变色可能扩大到整页，即使该页没有命中关键词，也可能盖住原本可见的文字。
 >
-> 2.3.2 加强了对文字和位置的核对。遇到无法可靠处理的 PDF，页隐会停止整份任务并说明原因。请勿回退旧版绕过提示。我们计划在 2.3.3 中保留这些安全检查，改善对嵌入中文字体、图片和表格的处理。
+> **分享前请逐页对照原件，检查所有应遮和应保留的内容，并独立检查能否从导出的 PDF 中恢复敏感文字或图片。** 只看黑块、搜索不到关键词或没有警告，都不能确认安全。无法核实时，请暂停分享，改用其他经验证的方式重新脱敏。使用云识别时，即使任务最终失败，部分内容也可能已发给所选服务。
+>
+> 升级不会改变已导出的文件，请勿降级绕过检查。我们预计在 **2.3.3** 中修复上述问题，对仍无法安全处理的文件将停止整份任务。**发布时间将视开发进度另行公布。**
 
 页隐可以按关键词移除 PDF 中的敏感内容。无论是文字版、扫描件，还是两者混排的文档，都可以先逐处核对，再导出副本。默认在本机识别，文档留在设备上。
 
@@ -48,13 +52,17 @@
 ## English
 
 > [!WARNING]
-> **Security update | We recommend upgrading to [2.3.2](https://github.com/WaterGauge/redactera/releases/tag/v2.3.2) now and reviewing sensitive files you previously exported or shared.**
+> **Version 2.3.2 and earlier versions can miss redactions or remove content you need to keep. Please review sensitive files you have already exported or shared.**
 >
-> On some PDFs, version 2.3.1 and several earlier versions could miss sensitive text, redact the wrong location, or leave hidden text recoverable without warning. Upgrading does not change existing exports. Compare each page with the original and independently check whether sensitive content can still be extracted. Black boxes or an unsuccessful keyword search alone cannot establish safety. If in doubt, stop sharing the file and redact it again using another verified method.
+> If you use an older version, we recommend upgrading to [2.3.2](https://github.com/WaterGauge/redactera/releases/tag/v2.3.2). Despite the additional checks in 2.3.2, we have reproduced the following problems in some PDFs.
 >
-> **Before exporting, check the text on both sides of each match.** In 2.3.2, if a keyword is part of a continuous run of Chinese characters or an English word, both **常规** (normal) and **严格** (strict) can remove the entire run or word without an additional warning. If the preview is missing text you need to keep, do not use that result.
+> - **Missed or incorrect redactions.** A PDF may draw the same text several times in nearly the same position, or its visible letters may differ from the text you can extract. A keyword can be redacted on the first page and remain visible on later pages without warning. Other text may be removed by mistake.
+> - **Recoverable hidden content.** A cropped or covered image may still contain the full original. Some earlier versions can also leave hidden text that can be extracted.
+> - **Loss of visible content.** Both **严格** (strict) and **常规** (normal) can remove an entire Chinese character sequence or English word containing a keyword, or cover parts of neighboring letters. A footer gradient can expand to hide text across a page, even on a page with no matches.
 >
-> Version 2.3.2 adds checks for text and its position. If Redactera cannot process a PDF reliably, it stops the entire job and explains why. Do not downgrade to bypass these checks. Version 2.3.3 is planned to improve support for embedded Chinese fonts, images, and tables while keeping these safeguards in place.
+> **Before sharing, compare every page with the original. Check what should be removed and what should remain. Independently check whether sensitive text or images can be recovered from the exported PDF.** Black boxes, an unsuccessful search, or the absence of warnings cannot establish safety. If in doubt, stop sharing and redact the file again using another verified method. If you use cloud recognition, the selected service may already have received content even if the job ultimately fails.
+>
+> Upgrading does not change existing exports. Do not downgrade to bypass checks. We expect to address these issues in **2.3.3** and stop the entire job when a file cannot be processed safely. **We will announce the release date as development progresses.**
 
 Redactera removes sensitive content from PDFs by keyword. It handles text, scanned pages and mixed documents. The interface is in Simplified Chinese.
 
