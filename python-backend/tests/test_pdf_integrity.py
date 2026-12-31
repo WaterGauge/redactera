@@ -325,8 +325,10 @@ def test_diagonal_repeat_uses_line_direction(tmp_path, word, font, transform, du
         processor.cleanup()
 
 
-@pytest.mark.parametrize("spacing,angle", [(0, 0), (-0.25, 0), (-0.1, 45)])
-def test_repeated_italic_letters_use_pdf_advance(tmp_path, spacing, angle):
+@pytest.mark.parametrize("spacing,angle,prior", [
+    (0, 0, False), (-0.25, 0, False), (-0.1, 45, False), (0, 0, True),
+])
+def test_repeated_italic_letters_use_pdf_advance(tmp_path, spacing, angle, prior):
     # Disjoint slanted strokes with overlapping bounds. The font advances
     # 569/2048 em. The PDF device writes width 277 and rounds TJ separately.
     with TTFont(io.BytesIO(private_font())) as font:
@@ -340,6 +342,11 @@ def test_repeated_italic_letters_use_pdf_advance(tmp_path, spacing, angle):
     with fitz.open() as doc:
         doc.new_page().insert_text((40, 70), "TARGET")
         page = doc.new_page()
+        if prior:
+            # Removing an earlier word shifts the glyph indices and causes
+            # a second rewrite, each with its own rounded TJ adjustment.
+            page.insert_text((45, 36), "OLD", fontsize=12)
+            page.add_redact_annot(fitz.Rect(41, 19, 79, 44))
         font_ref = page.insert_font(fontname="F0", fontbuffer=buf.getvalue())
         start = fitz.Point(50, 230)
         word = "PII" if angle else "PIIP"

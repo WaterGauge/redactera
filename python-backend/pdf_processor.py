@@ -253,6 +253,9 @@ class PageText:
     modes: bytes
     shades: list[tuple[fitz.Rect, fitz.Rect]]
     tracked: dict[int, float] = field(default_factory=dict)
+    # Only for checking the two spacing transitions around existing redactions.
+    # The original origins remain the reference for all integrity checks.
+    before_prior: Optional[array] = None
 
     @classmethod
     def read(cls, page: fitz.Page, *, check_images: bool = False, check_shades: bool = False,
@@ -296,17 +299,22 @@ class PageText:
         check_pdf_errors(page.number)
         return cls("".join(letters), origins, glyphs, bytes(modes), shades, tracked)
 
-    def without(self, selected: set[int]) -> PageText:
+    def without(self, selected: set[int], *, before_prior: Optional[array] = None) -> PageText:
         keep = [i for i in range(len(self.text)) if i not in selected]
+
+        def retained(origins: array) -> array:
+            return array("f", (v for i in keep for v in origins[2 * i:2 * i + 2]))
+
         return PageText(
             "".join(self.text[i] for i in keep),
-            array("f", (v for i in keep for v in self.origins[2 * i:2 * i + 2])),
+            retained(self.origins),
             array("i", (self.glyphs[i] for i in keep)),
             bytes(self.modes[i] for i in keep), self.shades,
             {j: self.tracked[i] for j, i in enumerate(keep) if i in self.tracked and i + 1 not in selected},
+            retained(before_prior) if before_prior is not None else None,
         )
 
-    def verify(self, page: fitz.Page) -> None:
+    def verify(self, page: fitz.Page) -> array:
         actual = PageText.read(page, check_shades=bool(self.shades))
         if len(self.shades) != len(actual.shades) or any(
             box != saved or any(abs(old[i] - new[i]) > 0.1 for i in range(4))
@@ -324,6 +332,7 @@ class PageText:
         check_pdf_errors(page.number)
         if extracted.replace("\n", "") != self.text:
             raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
+        return actual.origins
 
 
 def check_pdf_errors(index: Optional[int] = None) -> None:
@@ -411,9 +420,9 @@ class _GlyphPlacement:
     advance: float
     ink: fitz.Rect
     pdf_advance: float
-    origin: tuple[float, float]
+    index: int
 
-    def overlaps(self, other: _GlyphPlacement, centered: bool, tracked: Optional[float]) -> bool:
+    def overlaps(self, other: _GlyphPlacement, centered: bool, source: Optional[PageText]) -> bool:
         # Compare in the first glyph's coordinates. Inverting the full linear
         # transform removes shear as well as rotation, including for the ink.
         inverse = fitz.Matrix()
@@ -433,20 +442,34 @@ class _GlyphPlacement:
         # MuPDF predicts the next origin with the font advance A, then
         # rounds the correction to 1/1000 em in TJ. Replay uses the new
         # PDF width W. Compare corrections, not the two absolute steps.
-        dx = other.origin[0] - self.origin[0]
-        dy = other.origin[1] - self.origin[1]
-        original = dx * inverse.a + dy * inverse.c
-        leading, scale = (self, 1.0) if start >= 0 else (other, -relative.a)
+        i, j = self.index, other.index
+
+        def step(origins: array) -> float:
+            dx = origins[2 * j] - origins[2 * i]
+            dy = origins[2 * j + 1] - origins[2 * i + 1]
+            return float(dx * inverse.a + dy * inverse.c)
+
+        original = step(source.origins) if source else start
+        leading, scale = (self, 1.0) if start >= 0 else (other, -float(relative.a))
         nominal = leading.pdf_advance * scale
-        correction = original - leading.advance * scale
+
+        def matches(before: float, after: float) -> bool:
+            correction = before - leading.advance * scale
+            return abs((after - nominal) - correction) <= 0.0005 * abs(scale) + epsilon
+
         # Only a glyph extending past its source cell can explain touching
         # bounds by overhang. An in-cell stem still needs a visible gap.
+        tracked = source.tracked.get(min(i, j)) if source and abs(i - j) == 1 else None
         overhang = (tracked is not None and abs(tracked - leading.advance) < 0.001
                     and (leading.ink.x0 < 0 or leading.ink.x1 > tracked))
         if (leading.pdf_advance > 0 and abs(leading.advance - leading.pdf_advance) < 0.001
-                and (abs(original - nominal) <= epsilon or overhang)
-                and abs((start - nominal) - correction) <= 0.0005 * abs(scale) + epsilon):
-            return False
+                and (abs(original - nominal) <= epsilon or overhang)):
+            if source and source.before_prior is not None:
+                cleaned = step(source.before_prior)
+                if matches(original, cleaned) and matches(cleaned, start):
+                    return False
+            elif matches(original, start):
+                return False
         # At a reduced advance, stems need a discernible gap. Convert the
         # existing 0.1 pt positional uncertainty to the two font axes.
         x = 0.1 * math.hypot(inverse.a, inverse.c)
@@ -508,10 +531,7 @@ class _PublicInk(fitz.mupdf.FzDevice2):
                             # Vertical writing advances along negative font y.
                             placement = fitz.Matrix(-90) * placement
                             bounds *= fitz.Matrix(90)
-                        origins = self.selection.source.origins if self.selection.source else None
-                        origin = ((origins[2 * i], origins[2 * i + 1]) if origins is not None
-                                  else (placement.e, placement.f))
-                        self.placements[i] = _GlyphPlacement(placement, advance, bounds, item.adv, origin)
+                        self.placements[i] = _GlyphPlacement(placement, advance, bounds, item.adv, i)
                         continue
                     ink = m.ll_fz_bound_glyph(font, item.gid, painted)
                     if stroke:
@@ -652,8 +672,7 @@ class TextSelection:
             device = _PublicInk(self, probes)
             self._measure_ink(device)
             for i, j, centered in pairs:
-                tracked = self.source.tracked.get(min(i, j)) if self.source and abs(i - j) == 1 else None
-                if device.placements[i].overlaps(device.placements[j], centered, tracked):
+                if device.placements[i].overlaps(device.placements[j], centered, self.source):
                     raise UserFacingError(error)
 
     def fragments(self, hit: list[Letter], scope: str) -> list[fitz.Rect]:
@@ -2360,7 +2379,7 @@ class PDFProcessor:
             for index, prior_rects in enumerate(existing_redactions):
                 check_deadline()
                 page = document[index]
-                expected[index].verify(page)
+                cleaned_origins = expected[index].verify(page)
                 if prior_rects:
                     # Existing annotations authorize geometric removal. Predict the
                     # retained text before asking MuPDF to apply their original quads.
@@ -2371,7 +2390,7 @@ class PDFProcessor:
                                    fitz.JM_quad_from_py(g.rect.quad), quad) for quad in quads)}
                     expected[index] = self._apply_page_redactions(
                         page, prior_rects, source_inline[index], mask_rects=[],
-                        expected=expected[index].without(removed), prior=True,
+                        expected=expected[index].without(removed, before_prior=cleaned_origins), prior=True,
                     )
                     for prior_rect in prior_rects:
                         region = self._review_region(document[index], prior_rect, "existing", [], f"r{len(review_regions) + 1}")
