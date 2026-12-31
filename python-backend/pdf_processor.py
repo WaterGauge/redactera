@@ -487,6 +487,7 @@ class _PublicInk(fitz.mupdf.FzDevice2):
         self.placements: dict[int, _GlyphPlacement] = {}
         self.index = 0
         self.bounds: list[fitz.Rect] = []
+        self.ink_bounds: dict[int, fitz.Rect] = {}
         self.error: Optional[Exception] = None
         self.use_virtual_fill_text()
         self.use_virtual_stroke_text()
@@ -511,7 +512,7 @@ class _PublicInk(fitz.mupdf.FzDevice2):
                         check_deadline()
                     if self.probes is not None and i not in self.probes:
                         continue
-                    if i in self.selection.selected:
+                    if self.probes is not None and i in self.selection.selected:
                         continue
                     item = run.items(n)
                     letter = self.selection.glyphs[i]
@@ -536,8 +537,9 @@ class _PublicInk(fitz.mupdf.FzDevice2):
                     ink = m.ll_fz_bound_glyph(font, item.gid, painted)
                     if stroke:
                         ink = m.ll_fz_adjust_rect_for_stroke(ink, stroke, ctm)
+                    self.ink_bounds[i] = fitz.Rect(ink)
                     box = letter.rect
-                    if (letter.text.isspace() or ink.x0 < box.x0 or ink.x1 > box.x1
+                    if i not in self.selection.selected and (letter.text.isspace() or ink.x0 < box.x0 or ink.x1 > box.x1
                             or ink.y0 < box.y0 or ink.y1 > box.y1):
                         self.bounds.append(fitz.Rect(ink))
                 span = span.next
@@ -578,6 +580,7 @@ class TextSelection:
     source: Optional[PageText] = None
     overhangs: Optional[list[fitz.Rect]] = None
     selected: set[int] = field(default_factory=set)
+    ink_bounds: dict[int, fitz.Rect] = field(default_factory=dict)
     areas: list[fitz.Rect] = field(default_factory=list)
 
     @classmethod
@@ -675,7 +678,7 @@ class TextSelection:
                 if device.placements[i].overlaps(device.placements[j], centered, self.source):
                     raise UserFacingError(error)
 
-    def fragments(self, hit: list[Letter], scope: str) -> list[fitz.Rect]:
+    def fragments(self, hit: list[Letter], scope: str) -> list[tuple[fitz.Rect, list[int]]]:
         if scope == "paragraph":
             blocks = {g.line[0] for g in hit}
             hit = [g for g in self.stream if g.line[0] in blocks]
@@ -684,25 +687,28 @@ class TextSelection:
             hit = [g for g in self.stream if g.line in lines]
         # A selected line fragment includes the encoded spaces between
         # its endpoints. Spaces outside the selected text remain public.
-        regions: list[fitz.Rect] = []
+        regions: list[tuple[fitz.Rect, list[int]]] = []
         previous = None
         for g in sorted(hit, key=lambda letter: letter.index):
             if previous is None or previous.line != g.line:
-                regions.append(fitz.Rect())
+                regions.append((fitz.Rect(), []))
             else:
                 gap = self.glyphs[previous.index + 1:g.index]
                 if any(not space.text.isspace() for space in gap):
-                    regions.append(fitz.Rect())
+                    regions.append((fitz.Rect(), []))
                 else:
                     for space in gap:
                         self.selected.add(space.index)
-                        regions[-1] |= space.rect
+                        regions[-1][0].include_rect(space.rect)
+                        regions[-1][1].append(space.index)
             self.selected.add(g.index)
-            regions[-1] |= g.rect
+            regions[-1][0].include_rect(g.rect)
+            regions[-1][1].append(g.index)
             previous = g
         return regions
 
-    def protect(self, box: fitz.Rect, mask: fitz.Rect, *, ocr: bool = False) -> fitz.Rect:
+    def protect(self, box: fitz.Rect, mask: fitz.Rect, *, ocr: bool = False,
+                targets: Optional[list[int]] = None) -> fitz.Rect:
         """Constrain margins only after all keywords have selected their glyphs."""
         for graphic in self.graphics:
             if not mask.intersects(graphic):
@@ -712,6 +718,7 @@ class TextSelection:
             elif not ocr:
                 # A native text match authorizes no extra image pixels.
                 mask &= box
+        graphic_limit = fitz.Rect(mask)
         neighbors = [g.rect for bounds, row in self.rows if mask.intersects(bounds)
                      for g in row if g.index not in self.selected and mask.intersects(g.rect)]
         # Italics and strokes can reach into a margin even when the
@@ -742,6 +749,40 @@ class TextSelection:
                 else:
                     right = min(right, other.x0)
             mask.x0, mask.x1 = left, right
+        if (targets is not None and not mask.contains(box)
+                and any(box.intersects(neighbor) for neighbor in neighbors)
+                and not any(graphic_limit.intersects(graphic) for graphic in self.graphics)):
+            self._public_overhangs()
+            required = fitz.Rect()
+            for index in targets:
+                if not self.glyphs[index].text.isspace():
+                    required |= self.ink_bounds[index]
+            required &= graphic_limit
+            if not mask.contains(required):
+                # Layout cells may overlap even when their painted ink is
+                # disjoint. Only restore a cut that would clip target ink;
+                # use the actual public ink to choose the separating edge.
+                public_ink = [ink for index, ink in self.ink_bounds.items()
+                              if index not in self.selected and graphic_limit.intersects(ink)]
+                if not any(required.intersects(ink) for ink in public_ink):
+                    # If the ink bounds intersect, enlarging a rectangular
+                    # mask could obscure public strokes. Retain the original
+                    # safe physical deletion and its narrower visible mask.
+                    candidate = fitz.Rect(graphic_limit)
+                    for ink in public_ink:
+                        if candidate.intersects(ink):
+                            self._trim_margin(required, candidate, ink)
+                    # Place the restored edge inside the gap, not on a
+                    # public glyph's antialiased edge.
+                    if candidate.x0 > graphic_limit.x0:
+                        candidate.x0 = (candidate.x0 + required.x0) / 2
+                    if candidate.x1 < graphic_limit.x1:
+                        candidate.x1 = (candidate.x1 + required.x1) / 2
+                    if candidate.y0 > graphic_limit.y0:
+                        candidate.y0 = (candidate.y0 + required.y0) / 2
+                    if candidate.y1 < graphic_limit.y1:
+                        candidate.y1 = (candidate.y1 + required.y1) / 2
+                    mask = candidate
         return mask
 
     def _measure_ink(self, device: _PublicInk) -> None:
@@ -765,6 +806,7 @@ class TextSelection:
             device = _PublicInk(self)
             self._measure_ink(device)
             self.overhangs = device.bounds
+            self.ink_bounds = device.ink_bounds
         return self.overhangs
 
     def _trim_margin(self, box: fitz.Rect, mask: fitz.Rect, other: fitz.Rect) -> None:
@@ -1470,13 +1512,13 @@ class PDFProcessor:
                     warnings.append(_cross_line_warning(
                         keyword, words, f'关键词"{keyword}"跨越{len(words)}行，已按当前范围逐行打码，请复核各行。',
                     ))
-                for box in selection.fragments(match.letters, scope):
-                    parts.append((keyword, box, match.approximate))
+                for box, targets in selection.fragments(match.letters, scope):
+                    parts.append((keyword, box, targets, match.approximate))
 
         rects: list[fitz.Rect] = []
-        for keyword, box, approximate in parts:
+        for keyword, box, targets, approximate in parts:
             padded = self._pad_rect(box, padding, page_rect.width, page_rect.height)
-            region = selection.protect(box, padded)
+            region = selection.protect(box, padded, targets=targets)
             self._append_unique_rect(selection.areas, box & region)
             if match_details is not None:
                 match_details.append((keyword, region, approximate))
