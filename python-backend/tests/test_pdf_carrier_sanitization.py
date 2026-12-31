@@ -918,3 +918,64 @@ def test_mask_preserves_overhanging_public_ink(processor, tmp_path, scope, x, co
         doc.update_stream(page.get_contents()[-1], b"")
         assert "".join(page.get_text().split()) == ("ABCDEFf" if corner else "f")
         assert painted and painted == red_pixels(page)
+
+
+@pytest.mark.parametrize("scope", ["strict", "normal", "loose"])
+@pytest.mark.parametrize("neighbor, position", [("A", (103, 174)), ("i", (136, 150))])
+def test_mask_covers_target_ink_with_overlapping_layout_cells(processor, tmp_path, scope, neighbor, position):
+    source = tmp_path / "target-ink.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page(width=220, height=220)
+        page.insert_text((110, 150), "TO", fontsize=20, color=(1, 0, 0))
+        # A lower-line corner or a reduced advance can overlap the target's
+        # text layout box even though the colored glyphs have separate ink.
+        page.insert_text(position, neighbor, fontsize=20, color=(0, 1, 0))
+        pix = page.get_pixmap(dpi=288)
+        original = pix.samples
+        doc.save(source)
+
+    result = processor.desensitize(str(source), ["TO"], {"redaction_scope": scope})
+    with fitz.open(result["output_path"]) as doc:
+        page = doc[0]
+        painted = page.get_pixmap(dpi=288).samples
+        target = [i for i in range(0, len(original), 3)
+                  if original[i] > 175 and original[i + 1] < 75]
+        assert target
+        assert all(max(painted[i:i + 3]) < 50 for i in target)
+
+        mask, = page.get_drawings()
+        region, = result["review"]["regions"]
+        rect = mask["rect"]
+        for point, (x, y) in zip(region["polygon"], (rect.tl, rect.tr, rect.br, rect.bl), strict=True):
+            assert point == pytest.approx([x / page.rect.width, y / page.rect.height])
+
+        doc.update_stream(page.get_contents()[-1], b"")
+        assert "".join(page.get_text().split()) == neighbor
+        bare = page.get_pixmap(dpi=288).samples
+        public = [i for i in range(0, len(bare), 3) if bare[i] < 75 and bare[i + 1] > 175]
+        assert public
+        assert all(painted[i:i + 3] == bare[i:i + 3] for i in public)
+
+
+def test_overlapping_ink_keeps_public_strokes_and_physical_removal(processor, tmp_path):
+    source = tmp_path / "overlap-ink.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page(width=220, height=220)
+        page.insert_text((110, 150), "TO", fontsize=20)
+        page.insert_text((134, 150), "i", fontsize=20, color=(0, 1, 0))
+        doc.save(source)
+
+    result = processor.desensitize(str(source), ["TO"], {"redaction_scope": "strict"})
+    with fitz.open(result["output_path"]) as doc:
+        page = doc[0]
+        mask, = page.get_drawings()
+        # The ink bounding boxes actually intersect. Do not expand over the
+        # public i for the sake of a wider cosmetic cover.
+        assert mask["rect"].x1 == pytest.approx(134)
+        painted = page.get_pixmap(dpi=288).samples
+        doc.update_stream(page.get_contents()[-1], b"")
+        assert "".join(page.get_text().split()) == "i"
+        bare = page.get_pixmap(dpi=288).samples
+        public = [i for i in range(0, len(bare), 3) if bare[i] < 75 and bare[i + 1] > 175]
+        assert public
+        assert all(painted[i:i + 3] == bare[i:i + 3] for i in public)
