@@ -27,10 +27,11 @@ class MockTextPage:
     def extractRAWDICT(self):
         blocks = {}
         for x0, y0, x1, y1, word, block, row, _ in self.words:
-            line = blocks.setdefault(block, {}).setdefault(row, {"bbox": fitz.Rect(), "spans": []})
+            line = blocks.setdefault(block, {}).setdefault(row, {"bbox": fitz.Rect(), "dir": (1, 0), "spans": []})
             line["bbox"] |= fitz.Rect(x0, y0, x1, y1)
             step = (x1 - x0) / len(word)
-            chars = [{"c": c, "bbox": (x0 + i * step, y0, x0 + (i + 1) * step, y1)}
+            chars = [{"c": c, "bbox": (x0 + i * step, y0, x0 + (i + 1) * step, y1),
+                      "origin": (x0 + i * step, y1)}
                      for i, c in enumerate(word)]
             line["spans"].append({"chars": chars})
         return {"blocks": [{"number": b, "lines": list(lines.values())} for b, lines in blocks.items()]}

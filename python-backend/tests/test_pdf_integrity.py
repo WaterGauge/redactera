@@ -1,11 +1,14 @@
 """A good first page must never hide an unsafe later page."""
+import io
 from unittest.mock import patch
 
 import pymupdf as fitz
 import pytest
+from fontTools.ttLib import TTFont
 
 from diagnostics import UserFacingError
 from pdf_processor import PDFProcessor
+from .test_pdf_carrier_sanitization import private_font
 from .test_redaction_mixed_pages import settings
 
 
@@ -224,6 +227,188 @@ def test_later_native_selection_conflict_stops_first_upload(tmp_path, mode, conf
                 processor.desensitize(str(source), ["SECRET"], settings(mode))
             paddle.assert_not_called()
             baidu.assert_not_called()
+    finally:
+        processor.cleanup()
+
+
+def _draw_class(page, offset, shear=0):
+    page.insert_font(fontname="F0", fontbuffer=fitz.Font("hebo").buffer)
+    page.insert_text((60, 110), "CLASS ", fontsize=12)
+    x = 60 + fitz.get_text_length("CLASS ", fontsize=12)
+    if offset is None:
+        page.insert_text((x, 110), "II", fontname="F0", fontsize=12)
+    else:
+        morph = (fitz.Point(x, 110), fitz.Matrix(1, 0, shear, 1, 0, 0))
+        for xx in (x + offset, x):
+            page.insert_text((xx, 110), "I", fontname="F0", fontsize=12, morph=morph)
+    page.insert_text((x + 3.336 + max(offset or 3.336, 2), 110), " DEVICE", fontsize=12)
+    page.insert_text((70, 260), "PUBLIC")
+
+
+@pytest.mark.parametrize("mode", ["local", "baidu", "paddle"])
+@pytest.mark.parametrize("keyword,shear", [
+    ("PREABCPOST", 0), ("ABCABC", 0), ("CLASS I DEVICE", 0), ("CLASS II DEVICE", 0),
+    ("CLASS I DEVICE", -0.2), ("CLASS II DEVICE", -0.2),
+])
+def test_overprint_cannot_hide_or_invent_a_match(tmp_path, mode, keyword, shear):
+    source = tmp_path / "overprint.pdf"
+    with fitz.open() as doc:
+        doc.new_page()  # Requires OCR before the first native hit.
+        doc.new_page().insert_text((40, 70), keyword)
+        page = doc.new_page()
+        if keyword.startswith("CLASS"):
+            _draw_class(page, 1.7, shear)
+        else:
+            page.insert_text((38, 110), "PRE", fontsize=16)
+            page.insert_text((70, 110), "ABC", fontsize=16)
+            page.insert_text((70.5, 110), "ABC", fontsize=16)
+            page.insert_text((104, 110), "POST", fontsize=16)
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        empty = {"tokens": [], "scale_to_pdf": 1, "img_w": 595, "img_h": 842}
+        with patch.object(processor, "_fetch_paddle_all_pages", return_value=[empty, {}, {}]) as paddle, \
+                patch.object(processor, "_get_page_ocr_data_baidu", return_value=empty) as baidu, \
+                patch.object(processor, "_get_page_ocr_data", return_value=empty):
+            with pytest.raises(UserFacingError, match="第3页文字重叠"):
+                processor.desensitize(str(source), [keyword], settings(mode))
+            paddle.assert_not_called()
+            baidu.assert_not_called()
+    finally:
+        processor.cleanup()
+
+
+@pytest.mark.parametrize("offset,shear", [(None, 0), (3.336, 0), (2, 0), (3.336, -0.2), (2, -0.2)])
+@pytest.mark.parametrize("keyword", ["CLASS I DEVICE", "CLASS II DEVICE"])
+def test_distinct_repeated_letters_keep_their_count(tmp_path, offset, shear, keyword):
+    source = tmp_path / "normal.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 70), keyword)
+        _draw_class(doc.new_page(), offset, shear)
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        result = processor.desensitize(str(source), [keyword], settings("local"))
+        with fitz.open(result["output_path"]) as saved:
+            expected = "PUBLIC" if keyword == "CLASS II DEVICE" else "CLASSIIDEVICEPUBLIC"
+            assert "".join(saved[1].get_text().split()) == expected
+    finally:
+        processor.cleanup()
+
+
+@pytest.mark.parametrize("word,font,transform", [
+    *(("APPROVED", "helv", fitz.Matrix(angle)) for angle in (30, 45, -45, 60)),
+    ("APPROVED", "helv", fitz.Matrix(1, 0, .2, 1, 0, 0)),
+    ("Office", "heit", fitz.Matrix(-45)),
+])
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_diagonal_repeat_uses_line_direction(tmp_path, word, font, transform, duplicate):
+    source = tmp_path / "diagonal.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 70), "TARGET")
+        page = doc.new_page(width=420, height=440)
+        start = fitz.Point(50, 230)
+        for dx in ([0, .5] if duplicate else [0]):
+            page.insert_text(start + (dx, 0), word, fontname=font, fontsize=20, morph=(start, transform))
+        page.insert_text((40, 410), "PUBLIC")
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        if duplicate:
+            with pytest.raises(UserFacingError, match="第2页文字重叠"):
+                processor.desensitize(str(source), ["TARGET"])
+        else:
+            result = processor.desensitize(str(source), ["TARGET"])
+            with fitz.open(result["output_path"]) as saved:
+                assert saved[1].get_text().splitlines() == [word, "PUBLIC"]
+    finally:
+        processor.cleanup()
+
+
+@pytest.mark.parametrize("spacing,angle,prior", [
+    (0, 0, False), (-0.25, 0, False), (-0.1, 45, False), (0, 0, True),
+])
+def test_repeated_italic_letters_use_pdf_advance(tmp_path, spacing, angle, prior):
+    # Disjoint slanted strokes with overlapping bounds. The font advances
+    # 569/2048 em. The PDF device writes width 277 and rounds TJ separately.
+    with TTFont(io.BytesIO(private_font())) as font:
+        font["head"].unitsPerEm = 2048
+        font["hmtx"]["I"] = (569, 50)
+        glyph = font["glyf"]["I"]
+        glyph.coordinates[:] = [(50, 0), (300, 0), (660, 700), (410, 700)]
+        buf = io.BytesIO()
+        font.save(buf)
+    source = tmp_path / "rounded-advance.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 70), "TARGET")
+        page = doc.new_page()
+        if prior:
+            # Removing an earlier word shifts the glyph indices and causes
+            # a second rewrite, each with its own rounded TJ adjustment.
+            page.insert_text((45, 36), "OLD", fontsize=12)
+            page.add_redact_annot(fitz.Rect(41, 19, 79, 44))
+        font_ref = page.insert_font(fontname="F0", fontbuffer=buf.getvalue())
+        start = fitz.Point(50, 230)
+        word = "PII" if angle else "PIIP"
+        page.insert_text(start, word, fontname="F0", fontsize=12, morph=(start, fitz.Matrix(angle)))
+        if spacing:
+            # Source widths round I up, while P keeps its truncated width.
+            cid = int(doc.xref_get_key(font_ref, "DescendantFonts")[1][1:].split()[0])
+            doc.xref_set_key(cid, "W", "[1 [292] 5 [278]]")
+            ref = page.get_contents()[-1]
+            doc.update_stream(ref, doc.xref_stream(ref).replace(b"BT", f"BT {spacing} Tc".encode()))
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        result = processor.desensitize(str(source), ["TARGET"])
+        with fitz.open(result["output_path"]) as saved:
+            assert not saved[0].get_text().strip()
+            assert saved[1].get_text().strip() == word
+    finally:
+        processor.cleanup()
+
+
+@pytest.mark.parametrize("font,word,spacing", [
+    ("tiro", "Office", -0.1), ("heit", "staff", -0.5),
+    ("hebo", "AIIB", -1.636), ("hebi", "AIIB", -1.636),
+])
+def test_repeated_letters_with_character_spacing(tmp_path, font, word, spacing):
+    source = tmp_path / "spacing.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((40, 70), "TARGET")
+        page = doc.new_page()
+        page.insert_text((50, 230), word, fontname=font, fontsize=12)
+        ref = page.get_contents()[-1]
+        doc.update_stream(ref, doc.xref_stream(ref).replace(b"BT", f"BT {spacing} Tc".encode()))
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        if word == "AIIB":  # Even with uniform spacing the two stems merge at 1.7 pt.
+            with pytest.raises(UserFacingError, match="第2页文字重叠"):
+                processor.desensitize(str(source), ["TARGET"])
+        else:
+            result = processor.desensitize(str(source), ["TARGET"])
+            with fitz.open(result["output_path"]) as saved:
+                assert not saved[0].get_text().strip()
+                assert saved[1].get_text().strip() == word
+    finally:
+        processor.cleanup()
+
+
+def test_repeated_text_on_close_lines_remains_searchable(tmp_path):
+    source = tmp_path / "close-lines.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        for y in (110, 128):  # The font boxes overlap, but these are distinct lines.
+            page.insert_text((70, y), "ABC", fontsize=16)
+        page.insert_text((70, 180), "PUBLIC")
+        doc.save(source)
+    processor = PDFProcessor()
+    try:
+        result = processor.desensitize(str(source), ["ABCABC"])
+        with fitz.open(result["output_path"]) as saved:
+            assert saved[0].get_text().strip() == "PUBLIC"
+        assert len(result["review"]["regions"]) == 2
     finally:
         processor.cleanup()
 
