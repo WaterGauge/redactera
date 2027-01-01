@@ -309,8 +309,9 @@ class VectorScan(fitz.mupdf.FzDevice2):
         super().__init__()
         self.clips = ClipState(frame)
         self.clipped = False
+        self.mask_depth = 0
         for name in ("clip_path", "pop_clip", "clip_stroke_path", "clip_text", "clip_stroke_text",
-                     "clip_image_mask", "fill_path", "stroke_path"):
+                     "clip_image_mask", "end_mask", "fill_path", "stroke_path", "fill_shade"):
             getattr(self, "use_virtual_" + name)()
 
     def clip_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, scissor: Any) -> None:
@@ -318,11 +319,26 @@ class VectorScan(fitz.mupdf.FzDevice2):
 
     def pop_clip(self, ctx: Any) -> None:
         self.clips.pop(self.m_internal.container_len)
+        if self.m_internal.container_len < self.mask_depth:
+            self.mask_depth = 0
 
     def clip_stroke_path(self, *args: Any) -> None:
         self.clips.push(self.m_internal.container_len, fitz.Rect(m.fz_device_current_scissor(self)), None)
 
     clip_text = clip_stroke_text = clip_image_mask = clip_stroke_path
+
+    def end_mask(self, ctx: Any, transfer: Any) -> None:
+        # A soft mask becomes an active clip when its construction ends.
+        # Its scissor is only a bound, not proof of opaque paint coverage.
+        self.clips.push(self.m_internal.container_len, fitz.Rect(m.fz_device_current_scissor(self)), None)
+        if not self.mask_depth:
+            self.mask_depth = self.m_internal.container_len
+
+    def fill_shade(self, ctx: Any, shade: Any, ctm: Any, *args: Any) -> None:
+        # As with filled paths, a gradient behind this mask still carries
+        # its original paint. Its opacity cannot be proven from a scissor.
+        if self.mask_depth:
+            self.clipped = True
 
     def fill_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, *args: Any) -> None:
         if not self.clipped:
@@ -452,6 +468,8 @@ class VectorRewrite(fitz.mupdf.FzDevice2):
         return int(m.ll_fz_begin_tile_id(self.writer.m_internal, *args))
 
     def end_mask(self, ctx: Any, transfer: Any) -> None:
+        if self.clips:
+            self.clips.push(self.m_internal.container_len, fitz.Rect(m.fz_device_current_scissor(self)), None)
         m.ll_fz_end_mask_tr(self.writer.m_internal, transfer)
 
     def fill_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, cs: Any,

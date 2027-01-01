@@ -139,6 +139,7 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
         self.hidden_pixels = False
         self.use_virtual_clip_path()
         self.use_virtual_pop_clip()
+        self.use_virtual_end_mask()
         self.use_virtual_fill_text()
         self.use_virtual_stroke_text()
         if frame is not None:
@@ -151,6 +152,12 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
 
     def clip_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, scissor: Any) -> None:
         if not self.complex_depth and not fitz.mupdf.ll_fz_path_is_rect(path, ctm):
+            self.complex_depth = self.m_internal.container_len
+
+    def end_mask(self, ctx: Any, transfer: Any) -> None:
+        # After a soft mask is constructed, its paint coverage becomes an
+        # active complex clip. A rectangular scissor cannot prove opacity.
+        if not self.complex_depth:
             self.complex_depth = self.m_internal.container_len
 
     def pop_clip(self, ctx: Any) -> None:
