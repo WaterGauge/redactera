@@ -26,6 +26,7 @@ from fontTools.ttLib import TTFont
 from request_context import check_deadline, report_progress, request_timeout, wait_for
 from diagnostics import UserFacingError, log_event
 from local_ocr import fit_local_span, read_ocr_data
+from pdf_text_replay import TextPaintDevice, TextReplay
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
 
 
@@ -121,12 +122,14 @@ def _fully_covered(image: fitz.Rect, covers: list[fitz.Rect]) -> bool:
     return True
 
 
-class _PageClipCheck(fitz.mupdf.FzDevice2):
+class _PageClipCheck(TextPaintDevice):
     """Inspect active clips in drawing order, including nested Forms."""
 
-    def __init__(self, frame: Optional[fitz.Rect], repeats: list[int]) -> None:
+    def __init__(self, frame: Optional[fitz.Rect], repeats: list[int], strokes: bool) -> None:
         super().__init__()
         self.complex_depth = 0
+        self.strokes = strokes
+        self.pairs: list[tuple[int, int]] = []
         self.repeats = repeats
         self.tracked: dict[int, float] = {}
         self.offset = 0
@@ -138,8 +141,6 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
         self.hidden_pixels = False
         self.use_virtual_clip_path()
         self.use_virtual_pop_clip()
-        self.use_virtual_fill_text()
-        self.use_virtual_stroke_text()
         if frame is not None:
             self.use_virtual_fill_image()
             self.use_virtual_fill_path()
@@ -158,11 +159,21 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
             self.complex_depth = 0
 
     def fill_text(self, ctx: Any, text: Any, *args: Any) -> None:
+        if self.strokes:
+            self.remember_fill(text, self.offset)
+        self._paint(text)
+
+    def stroke_text(self, ctx: Any, text: Any, *args: Any) -> None:
+        if self.paired(text):
+            self.pairs.append((self.fill_start, self.offset))
+        self._paint(text)
+
+    def _paint(self, text: Any) -> None:
         if self.complex_depth:
             self.clipped_text = True
 
         span = text.head
-        while span and self.repeats:
+        while span and (self.strokes or self.repeats):
             end = self.offset + span.len
             while self.repeats and self.repeats[-1] < end:
                 i = self.repeats.pop()
@@ -173,8 +184,6 @@ class _PageClipCheck(fitz.mupdf.FzDevice2):
                         self.tracked[i] = run.items(n).adv
             self.offset = end
             span = span.next
-
-    stroke_text = fill_text
 
     @staticmethod
     def _uniform_spacing(run: Any, n: int, length: int) -> bool:
@@ -282,9 +291,10 @@ class PageText:
                 origins.extend(origin)
                 glyphs.append(glyph)
                 modes.append(span["type"])
+        pairs: list[tuple[int, int]] = []
         if spans or check_images or check_shades:
             repeats.reverse()
-            clips = _PageClipCheck(page.rect if check_images else None, repeats)
+            clips = _PageClipCheck(page.rect if check_images else None, repeats, 1 in modes)
             mupdf = fitz.mupdf
             # A visible annotation appearance can cover an underlying image.
             run = mupdf.fz_run_page if check_images else mupdf.fz_run_page_contents
@@ -292,12 +302,30 @@ class PageText:
             mupdf.fz_close_device(clips)
             shades = clips.shades
             tracked = clips.tracked
+            pairs = clips.pairs
             if clips.hidden_pixels or any(_fully_covered(box, covers) for box, covers in clips.images):
                 raise UserFacingError(f"第{page.number + 1}页图像含无法安全清除的裁剪或遮挡内容，已停止处理。")
             if clips.clipped_text:
                 raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
         check_pdf_errors(page.number)
-        return cls("".join(letters), origins, glyphs, bytes(modes), shades, tracked)
+        result = cls("".join(letters), origins, glyphs, bytes(modes), shades, tracked)
+        if not pairs:
+            return result
+        # The trace counts paint operations. Extraction and the removal
+        # filter count encoded characters, including a fill/stroke only once.
+        duplicates: set[int] = set()
+        for start, stroke in pairs:
+            end = stroke + stroke - start
+            if (letters[start:stroke] != letters[stroke:end]
+                    or glyphs[start:stroke] != glyphs[stroke:end]
+                    or origins[2 * start:2 * stroke] != origins[2 * stroke:2 * end]
+                    or modes[start:stroke] != bytes(stroke - start)
+                    or modes[stroke:end] != bytes([1]) * (stroke - start)):
+                raise UserFacingError(POSITION_ERROR.format(page.number + 1))
+            modes[start:stroke] = bytes([2]) * (stroke - start)
+            duplicates.update(range(stroke, end))
+        result.modes = bytes(modes)
+        return result.without(duplicates)
 
     def without(self, selected: set[int], *, before_prior: Optional[array] = None) -> PageText:
         keep = [i for i in range(len(self.text)) if i not in selected]
@@ -439,9 +467,8 @@ class _GlyphPlacement:
             return False
         if centered and abs(start + end - self.advance) < min(self.advance, width):
             return True
-        # MuPDF predicts the next origin with the font advance A, then
-        # rounds the correction to 1/1000 em in TJ. Replay uses the new
-        # PDF width W. Compare corrections, not the two absolute steps.
+        # The writer now preserves the measured step. Allow only page
+        # coordinate precision on each pass, even across an existing mark.
         i, j = self.index, other.index
 
         def step(origins: array) -> float:
@@ -453,10 +480,6 @@ class _GlyphPlacement:
         leading, scale = (self, 1.0) if start >= 0 else (other, -float(relative.a))
         nominal = leading.pdf_advance * scale
 
-        def matches(before: float, after: float) -> bool:
-            correction = before - leading.advance * scale
-            return abs((after - nominal) - correction) <= 0.0005 * abs(scale) + epsilon
-
         # Only a glyph extending past its source cell can explain touching
         # bounds by overhang. An in-cell stem still needs a visible gap.
         tracked = source.tracked.get(min(i, j)) if source and abs(i - j) == 1 else None
@@ -466,9 +489,9 @@ class _GlyphPlacement:
                 and (abs(original - nominal) <= epsilon or overhang)):
             if source and source.before_prior is not None:
                 cleaned = step(source.before_prior)
-                if matches(original, cleaned) and matches(cleaned, start):
+                if abs(original - cleaned) <= epsilon and abs(cleaned - start) <= epsilon:
                     return False
-            elif matches(original, start):
+            elif abs(original - start) <= epsilon:
                 return False
         # At a reduced advance, stems need a discernible gap. Convert the
         # existing 0.1 pt positional uncertainty to the two font axes.
@@ -477,7 +500,7 @@ class _GlyphPlacement:
         return bool((self.ink + (-x, -y, x, y)).intersects(other.ink * relative))
 
 
-class _PublicInk(fitz.mupdf.FzDevice2):
+class _PublicInk(TextPaintDevice):
     """Measure glyph bounds in the same draw order as native selection."""
 
     def __init__(self, selection: TextSelection, probes: Optional[set[int]] = None) -> None:
@@ -489,13 +512,18 @@ class _PublicInk(fitz.mupdf.FzDevice2):
         self.bounds: list[fitz.Rect] = []
         self.ink_bounds: dict[int, fitz.Rect] = {}
         self.error: Optional[Exception] = None
-        self.use_virtual_fill_text()
-        self.use_virtual_stroke_text()
 
     def fill_text(self, ctx: Any, text: Any, ctm: Any, *args: Any) -> None:
-        self.stroke_text(ctx, text, None, ctm)
+        self.remember_fill(text, self.index)
+        self._measure(text, None, ctm)
 
     def stroke_text(self, ctx: Any, text: Any, stroke: Any, ctm: Any, *args: Any) -> None:
+        if self.paired(text):
+            # The stroke expands the same ink and shares its logical indices.
+            self.index = self.fill_start
+        self._measure(text, stroke, ctm)
+
+    def _measure(self, text: Any, stroke: Any, ctm: Any) -> None:
         if self.error:
             return
         m = fitz.mupdf
@@ -2070,18 +2098,25 @@ class PDFProcessor:
             # 1.24.14's convert_to_pdf writes ignored text as visible glyphs.
             # Disable that callback for page content AND nested appearances.
             device.m_internal.ignore_text = None
-            try:
-                if prune_empty:
-                    # The display list omits clips whose enclosed drawing
-                    # operations were all removed. Replaying raw page operators
-                    # retains their recoverable geometry even in an empty q/Q.
-                    display = mupdf.fz_new_display_list_from_page(page)
-                    mupdf.fz_run_display_list(display, device, mupdf.FzMatrix(), bounds, mupdf.FzCookie())
-                else:
-                    mupdf.fz_run_page(page, device, mupdf.FzMatrix(), mupdf.FzCookie())
-            finally:
-                mupdf.fz_close_device(device)
-            check_pdf_errors(index)
+            # The display list omits clips whose enclosed drawing operations
+            # were all removed. The writer and observer need the same input.
+            display = mupdf.fz_new_display_list_from_page(page) if prune_empty else None
+
+            def run(target: Any) -> None:
+                try:
+                    if display is None:
+                        mupdf.fz_run_page(page, target, mupdf.FzMatrix(), mupdf.FzCookie())
+                    else:
+                        mupdf.fz_run_display_list(display, target, mupdf.FzMatrix(), bounds, mupdf.FzCookie())
+                finally:
+                    mupdf.fz_close_device(target)
+                check_pdf_errors(index)
+
+            run(device)
+            if expected.text:
+                replay = TextReplay(POSITION_ERROR.format(index + 1))
+                run(replay)
+                replay.restore(output, resources, contents)
             if expected.shades:
                 # The pinned PDF device emits one shading per paint in drawing
                 # order but drops its optional BBox. Restore only the four numbers.
