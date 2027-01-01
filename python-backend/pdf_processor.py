@@ -296,9 +296,9 @@ class PageText:
             repeats.reverse()
             clips = _PageClipCheck(page.rect if check_images else None, repeats, 1 in modes)
             mupdf = fitz.mupdf
-            # A visible annotation appearance can cover an underlying image.
-            run = mupdf.fz_run_page if check_images else mupdf.fz_run_page_contents
-            run(page.this, clips, mupdf.FzMatrix(), mupdf.FzCookie())
+            # get_texttrace includes visible annotation appearances. Use the
+            # same draw order for text pairs, clip checks and image coverage.
+            mupdf.fz_run_page(page.this, clips, mupdf.FzMatrix(), mupdf.FzCookie())
             mupdf.fz_close_device(clips)
             shades = clips.shades
             tracked = clips.tracked

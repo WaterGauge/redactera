@@ -610,3 +610,66 @@ def test_replay_does_not_replace_changed_positions_with_reference(shift):
         with fitz.open(stream=data, filetype="pdf") as saved:
             with pytest.raises(UserFacingError, match="位置"):
                 expected.verify(saved[0])
+
+
+@pytest.mark.parametrize("target", ["OTHER", "PAINT"])
+def test_visible_annotation_fill_stroke_uses_page_text_order(tmp_path, target):
+    source = tmp_path / "appearance.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page(width=300, height=300)
+        page.insert_text((30, 165), "OTHER")
+        clip = fitz.Rect(20, 50, 170, 100)
+        note = page.add_freetext_annot(clip, "PAINT", fontsize=16)
+        ref = int(doc.xref_get_key(note.xref, "AP/N")[1].split()[0])
+        doc.update_stream(ref, doc.xref_stream(ref).replace(b"BT", b"0.6 w BT 2 Tr"))
+        original = page.get_pixmap(clip=clip, dpi=288)
+        assert not original.is_unicolor
+        doc.save(source)
+
+    processor = PDFProcessor()
+    try:
+        result = processor.desensitize(str(source), [target])
+        with fitz.open(result["output_path"]) as saved:
+            page = saved[0]
+            saved.update_stream(page.get_contents()[-1], b"")
+            painted = page.get_pixmap(clip=clip, dpi=288)
+            if target == "PAINT":
+                assert painted.is_unicolor
+                assert page.get_text().strip() == "OTHER"
+            else:
+                assert painted.samples == original.samples
+                assert page.get_text().strip() == "PAINT"
+    finally:
+        processor.cleanup()
+
+
+@pytest.mark.parametrize("target", ["OTHER", "PAINT"])
+def test_one_fill_stroke_object_can_span_multiple_lines_and_fonts(tmp_path, target):
+    source = tmp_path / "multiline.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page(width=300, height=280)
+        page.insert_text((20, 240), "OTHER")
+        page.insert_font(fontname="tiro")
+        page.insert_text((80, 60), "PAINT", fontsize=16, render_mode=2,
+                         fill_opacity=0.6, stroke_opacity=0.6)
+        ref = page.get_contents()[-1]
+        doc.update_stream(ref, doc.xref_stream(ref).replace(
+            b"ET", b"0 -45 Td (NEXT) Tj /tiro 16 Tf 0 -45 Td (LINE) Tj ET",
+        ))
+        clip = fitz.Rect(0, 85 if target == "PAINT" else 0, 300, 190)
+        original = page.get_pixmap(clip=clip, dpi=288).samples
+        doc.save(source)
+
+    processor = PDFProcessor()
+    try:
+        result = processor.desensitize(str(source), [target])
+        with fitz.open(result["output_path"]) as saved:
+            page = saved[0]
+            saved.update_stream(page.get_contents()[-1], b"")
+            kept = ["OTHER"] if target == "PAINT" else ["PAINT"]
+            assert page.get_text().split() == kept + ["NEXT", "LINE"]
+            assert page.get_pixmap(clip=clip, dpi=288).samples == original
+            if target == "PAINT":
+                assert page.get_pixmap(clip=fitz.Rect(0, 0, 300, 85), dpi=288).is_unicolor
+    finally:
+        processor.cleanup()

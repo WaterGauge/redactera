@@ -1,5 +1,6 @@
 """Preserve glyph placement and fill/stroke identity in the pinned PDF writer."""
 
+from collections import deque
 from ctypes import c_float
 from typing import Any, Iterator, Optional
 
@@ -157,26 +158,31 @@ class TextReplay(TextPaintDevice):
         edits: list[tuple[int, int, bytes]] = []
         first = self.offset
         single = self.pairs.get(first) if form is not None else None
-        pending = None
-        matrix = b""
+        # A single text paint may emit several arrays (e.g. one per
+        # line or font). Pair complete paints at their glyph offsets.
+        pending: deque[tuple[bytes, bytes, bytes]] = deque()
+        stroke_start = 0
+        font = matrix = b""
         for op, start, end, codes in _operators(data, self.reason):
-            if single and op not in ("q", "Q", "cm", "gs", "BT", "ET", "Tf", "Tm", "Tr", "TJ",
+            if single and op not in ("q", "Q", "cm", "gs", "BT", "ET", "Tf", "Tm", "Td", "Tr", "TJ",
                                      "w", "J", "j", "M", "d", "rg", "g", "k", "RG", "G", "K"):
                 single = None
             raw = data[start:end].strip()
-            if op == "Tm":
+            if op == "Tf":
+                font = raw
+            elif op in ("Tm", "Td"):
                 matrix = raw
-            if pending is not None and op != "TJ":
+            elif pending and op != "TJ":
                 # Only move the fill across stroke-only settings. In
                 # particular, CA sets stroke opacity and ca sets fill opacity.
-                if op == "gs":
+                if op == "gs" and self.offset == stroke_start:
                     states = m.pdf_dict_gets(resources, "ExtGState")
                     state = m.pdf_dict_gets(states, raw.split()[0][1:].decode("ascii"))
                     if m.pdf_dict_len(state) != 1 or m.pdf_is_null(m.pdf_dict_gets(state, "CA")):
                         raise UserFacingError(self.reason)
-                elif raw == b"1 Tr":
+                elif raw == b"1 Tr" and self.offset == stroke_start:
                     edits.append((start, end, b" 2 Tr"))
-                elif op not in ("Tm", "w", "J", "j", "M", "d", "RG", "G", "K"):
+                elif self.offset != stroke_start or op not in ("w", "J", "j", "M", "d", "RG", "G", "K"):
                     raise UserFacingError(self.reason)
             elif op == "Do":
                 # Generated transparency Forms share the page resources.
@@ -188,24 +194,24 @@ class TextReplay(TextPaintDevice):
                         edits.append((start, end, b" " + inline))
             elif op == "TJ":
                 check_deadline()
-                pair = self.pairs.pop(self.offset, None)
+                pair = self.pairs.pop(self.offset, 0)
+                if pair:
+                    stroke_start = self.offset + pair
+                filling = self.offset < stroke_start
                 new = self._positioned(codes, raw)
-                if pending is not None:
-                    if pending != (matrix, raw):
+                if filling:
+                    if (not pending and not matrix.endswith(b" Tm")) or self.offset > stroke_start:
                         raise UserFacingError(self.reason)
-                    edits.append((start, end, b" " + new + b" 1 Tr"))
-                    pending = None
-                elif pair:
-                    # Restore a single encoded run before sanitization can
-                    # elide the second text matrix and displace its stroke.
-                    if not matrix or len(codes) != 2 * pair:
-                        raise UserFacingError(self.reason)
-                    pending = matrix, raw
+                    pending.append((font, matrix, raw))
                     edits.append((start, end, b""))
+                elif pending:
+                    if pending.popleft() != (font, matrix, raw):
+                        raise UserFacingError(self.reason)
+                    edits.append((start, end, b" " + new + (b"" if pending else b" 1 Tr")))
                 elif new != raw:
                     edits.append((start, end, b" " + new))
                 matrix = b""
-        if pending is not None:
+        if pending:
             raise UserFacingError(self.reason)
         if not edits:
             return None
