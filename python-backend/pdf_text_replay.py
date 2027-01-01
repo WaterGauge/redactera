@@ -8,6 +8,7 @@ from pymupdf import mupdf as m
 
 from diagnostics import UserFacingError
 from request_context import check_deadline
+from pdf_unicode_replay import OutputMappings
 
 
 class TextPaintDevice(m.FzDevice2):
@@ -71,6 +72,22 @@ class TextReplay(TextPaintDevice):
         self.rows: list[tuple[int, Optional[float]]] = []
         self.pairs: dict[int, int] = {}
         self.offset = 0
+        self.mappings: Optional[OutputMappings] = None
+        self.font_refs: dict[str, Any] = {}
+        self.absent: set[str] = set()
+        self.supplementary = False
+        self.evidence: list[tuple[Optional[int], int]] = []
+        self.sources: dict[int, Any] = {}
+
+    def bind(self, mappings: OutputMappings, resources: Any, *, supplementary: bool = False) -> None:
+        fonts = m.pdf_dict_gets(resources, "Font")
+        self.font_refs = {m.pdf_to_name(m.pdf_dict_get_key(fonts, i)): m.pdf_dict_get_val(fonts, i)
+                          for i in range(m.pdf_dict_len(fonts))}
+        self.absent = {name for name, ref in self.font_refs.items()
+                       if m.pdf_is_null(m.pdf_dict_gets(ref, "ToUnicode")) and mappings.prepare(ref)}
+        self.supplementary = supplementary
+        if self.absent or supplementary:
+            self.mappings = mappings
 
     def fill_text(self, ctx: Any, text: Any, *args: Any) -> None:
         self.remember_fill(text, len(self.rows))
@@ -93,6 +110,11 @@ class TextReplay(TextPaintDevice):
                 scale = a * a + b * b
                 use_width = scale > 0 and not span.wmode and not span.font.flags.ft_substitute
                 previous: Optional[tuple[float, float, float]] = None
+                key: Optional[int] = None
+                if self.mappings is not None and use_width and not span.font.flags.ft_stretch and span.font.buffer:
+                    key = int(span.font.this)
+                    if key not in self.sources:
+                        self.sources[key] = run.font()
                 for j in range(span.len):
                     if len(self.rows) % 256 == 0:
                         check_deadline()
@@ -111,6 +133,8 @@ class TextReplay(TextPaintDevice):
                             # including rotated and scaled text.
                             step = ((item.x - x) * a + (item.y - y) * b) / scale
                             adjustment = 1000 * (width - step)
+                    if self.mappings is not None:
+                        self.evidence.append((key, item.ucs))
                     self.rows.append((item.gid, adjustment))
                     if use_width:
                         advance = m.ll_fz_advance_glyph(span.font, item.gid, 0)
@@ -163,11 +187,33 @@ class TextReplay(TextPaintDevice):
         pending: deque[tuple[bytes, bytes, bytes]] = deque()
         stroke_start = 0
         font = matrix = b""
+        active: Optional[str] = None
+        fonts: list[Optional[str]] = []
         for op, start, end, codes in _operators(data, self.reason):
             if single and op not in ("q", "Q", "cm", "gs", "BT", "ET", "Tf", "Tm", "Td", "Tr", "TJ",
                                      "w", "J", "j", "M", "d", "rg", "g", "k", "RG", "G", "K"):
                 single = None
             raw = data[start:end].strip()
+            if self.mappings is not None:
+                if op == "q":
+                    fonts.append(active)
+                elif op == "Q":
+                    active = fonts.pop()
+                elif op == "Tf":
+                    active = raw.split()[0][1:].decode("ascii")
+                elif op == "TJ":
+                    if active is None or active not in self.font_refs:
+                        raise UserFacingError(self.reason)
+                    end_offset = self.offset + len(codes) // 2
+                    if active in self.absent or self.supplementary:
+                        ref = self.font_refs[active]
+                        glyphs = [gid for gid, _ in self.rows[self.offset:end_offset]]
+                        evidence = self.evidence[self.offset:end_offset]
+                        if active in self.absent:
+                            self.mappings.record(ref, codes, glyphs, evidence, self.sources, self.reason)
+                        else:
+                            self.mappings.record_supplementary(ref, codes, glyphs, evidence,
+                                                               self.sources, self.reason)
             if op == "Tf":
                 font = raw
             elif op in ("Tm", "Td"):

@@ -27,6 +27,7 @@ from request_context import check_deadline, report_progress, request_timeout, wa
 from diagnostics import UserFacingError, log_event
 from local_ocr import fit_local_span, read_ocr_data
 from pdf_text_replay import TextPaintDevice, TextReplay
+from pdf_unicode_replay import GeneratedMappings, OutputMappings
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
 
 
@@ -122,15 +123,115 @@ def _fully_covered(image: fitz.Rect, covers: list[fitz.Rect]) -> bool:
     return True
 
 
+class _StructuralClips(fitz.mupdf.FzDevice2):
+    """Permit direct replay only when viewports do not cut the remaining ink."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.safe = True
+        self.has_empty_run = False
+        self.error: Optional[Exception] = None
+        for op in ("clip_path", "clip_text", "clip_stroke_text", "clip_stroke_path",
+                   "clip_image_mask", "fill_text", "stroke_text", "ignore_text", "fill_path",
+                   "stroke_path", "fill_image", "fill_image_mask", "fill_shade", "begin_group",
+                   "begin_mask", "begin_tile"):
+            getattr(self, "use_virtual_" + op)()
+
+    def unsupported(self, *args: Any) -> None:
+        self.safe = False
+
+    clip_text = clip_stroke_text = clip_stroke_path = clip_image_mask = unsupported
+    ignore_text = fill_image = fill_image_mask = fill_shade = begin_mask = unsupported
+
+    def begin_tile(self, *args: Any) -> int:
+        self.safe = False
+        return 0
+
+    def begin_group(self, ctx: Any, rect: Any, cs: Any, isolated: int,
+                    knockout: int, blend: int, alpha: float) -> None:
+        if knockout or blend or alpha != 1:
+            self.safe = False
+
+    def clip_path(self, ctx: Any, path: Any, even: int, ctm: Any, *args: Any) -> None:
+        if not fitz.mupdf.ll_fz_path_is_rect(path, ctm):
+            self.safe = False
+
+    def fill_path(self, ctx: Any, path: Any, even: int, ctm: Any, *args: Any) -> None:
+        self.stroke_path(ctx, path, None, ctm)
+
+    def stroke_path(self, ctx: Any, path: Any, stroke: Any, ctm: Any, *args: Any) -> None:
+        m = fitz.mupdf
+        box = fitz.Rect(m.ll_fz_bound_path(path, stroke, ctm))
+        if box.is_empty or not fitz.Rect(m.fz_device_current_scissor(self)).contains(box):
+            self.safe = False
+
+    def fill_text(self, ctx: Any, text: Any, ctm: Any, *args: Any) -> None:
+        self.stroke_text(ctx, text, None, ctm)
+
+    def stroke_text(self, ctx: Any, text: Any, stroke: Any, ctm: Any, *args: Any) -> None:
+        if not self.safe:
+            return
+        m = fitz.mupdf
+        try:
+            ink = fitz.Rect(m.ll_fz_bound_text(text, stroke, ctm))
+            frame = fitz.Rect(m.fz_device_current_scissor(self))
+            if not ink.is_empty and frame.contains(ink):
+                return
+            span = text.head
+            while span:
+                run = m.FzTextSpan(span)
+                font = run.font()
+                mat = run.trm()
+                for j in range(span.len):
+                    item = run.items(j)
+                    if item.ucs == 32 and ink.is_empty:
+                        self.has_empty_run = True
+                        continue
+                    if span.font.flags.ft_substitute or span.font.t3procs or item.gid <= 0:
+                        self.safe = False
+                        return
+                    pos = m.FzMatrix(mat.a, mat.b, mat.c, mat.d, item.x, item.y)
+                    path = m.fz_outline_glyph(font, item.gid, pos)
+                    if not path.m_internal:
+                        self.safe = False
+                        return
+                    bounds = fitz.Rect(m.ll_fz_bound_path(path.m_internal, stroke, ctm))
+                    if item.ucs == 32 and bounds.is_empty:
+                        continue
+                    if bounds.is_empty or not frame.contains(bounds):
+                        self.safe = False
+                        return
+                span = span.next
+        except Exception as exc:
+            self.safe = False
+            self.error = exc
+
+    @classmethod
+    def needs_direct(cls, page: Any) -> bool:
+        m = fitz.mupdf
+        check = cls()
+        try:
+            m.fz_run_page(page, check, m.FzMatrix(), m.FzCookie())
+        finally:
+            m.fz_close_device(check)
+        if check.error:
+            raise check.error
+        return check.safe and check.has_empty_run
+
+
+
 class _PageClipCheck(TextPaintDevice):
     """Inspect active clips in drawing order, including nested Forms."""
 
-    def __init__(self, frame: Optional[fitz.Rect], repeats: list[int], strokes: bool) -> None:
+    def __init__(self, frame: Optional[fitz.Rect], repeats: list[int], strokes: bool,
+                 spaces: list[int]) -> None:
         super().__init__()
         self.complex_depth = 0
         self.strokes = strokes
         self.pairs: list[tuple[int, int]] = []
         self.repeats = repeats
+        self.spaces = spaces
+        self.blank_glyphs: dict[tuple[int, int], tuple[Any, bool]] = {}
         self.tracked: dict[int, float] = {}
         self.offset = 0
         self.clipped_text = False
@@ -166,15 +267,40 @@ class _PageClipCheck(TextPaintDevice):
     def stroke_text(self, ctx: Any, text: Any, *args: Any) -> None:
         if self.paired(text):
             self.pairs.append((self.fill_start, self.offset))
-        self._paint(text)
+        self._paint(text, stroke=True)
 
-    def _paint(self, text: Any) -> None:
+    def spaces_are_blank(self) -> bool:
+        # Matching treats whitespace as a separator. Its glyph must not
+        # carry visible or recoverable ink, even beyond an active clip.
+        m = fitz.mupdf
+        identity = m.FzMatrix()
+        for (_, gid), (font, stroke) in self.blank_glyphs.items():
+            if gid <= 0 or font.m_internal.t3procs:
+                return False
+            path = m.fz_outline_glyph(font, gid, identity)
+            if not path.m_internal:
+                return False
+            if not path.fz_path_is_empty():
+                # Some spaces have a closed path at one point. It has no
+                # fill area, but a stroke can still paint a dot.
+                box = m.ll_fz_bound_path(path.m_internal, None, identity.internal())
+                if stroke or box.x0 != box.x1 or box.y0 != box.y1:
+                    return False
+        return not self.spaces
+
+    def _paint(self, text: Any, *, stroke: bool = False) -> None:
         if self.complex_depth:
             self.clipped_text = True
 
         span = text.head
-        while span and (self.strokes or self.repeats):
+        while span and (self.strokes or self.repeats or self.spaces):
             end = self.offset + span.len
+            while self.spaces and self.spaces[-1] < end:
+                run = fitz.mupdf.FzTextSpan(span)
+                gid = run.items(self.spaces.pop() - self.offset).gid
+                key = (int(span.font.this), gid)
+                if stroke or key not in self.blank_glyphs:
+                    self.blank_glyphs[key] = run.font(), stroke
             while self.repeats and self.repeats[-1] < end:
                 i = self.repeats.pop()
                 if not span.wmode and i + 1 < end:
@@ -265,6 +391,7 @@ class PageText:
     # Only for checking the two spacing transitions around existing redactions.
     # The original origins remain the reference for all integrity checks.
     before_prior: Optional[array] = None
+    clipped_spaces: dict[int, fitz.Rect] = field(default_factory=dict)
 
     @classmethod
     def read(cls, page: fitz.Page, *, check_images: bool = False, check_shades: bool = False,
@@ -273,6 +400,7 @@ class PageText:
         tracked: dict[int, float] = {}
         shades = []
         repeats: list[int] = []
+        spaces: list[int] = []
         letters: list[str] = []
         origins = array("f")
         glyphs = array("i")
@@ -287,6 +415,8 @@ class PageText:
                 if (source and span["type"] == 0 and len(letters) > start and glyphs[-1] == glyph
                         and not letters[-1].isspace()):
                     repeats.append(len(letters) - 1)
+                if chr(code).isspace():
+                    spaces.append(len(letters))
                 letters.append(chr(code))
                 origins.extend(origin)
                 glyphs.append(glyph)
@@ -294,7 +424,8 @@ class PageText:
         pairs: list[tuple[int, int]] = []
         if spans or check_images or check_shades:
             repeats.reverse()
-            clips = _PageClipCheck(page.rect if check_images else None, repeats, 1 in modes)
+            spaces.reverse()
+            clips = _PageClipCheck(page.rect if check_images else None, repeats, 1 in modes, spaces)
             mupdf = fitz.mupdf
             # get_texttrace includes visible annotation appearances. Use the
             # same draw order for text pairs, clip checks and image coverage.
@@ -305,12 +436,10 @@ class PageText:
             pairs = clips.pairs
             if clips.hidden_pixels or any(_fully_covered(box, covers) for box, covers in clips.images):
                 raise UserFacingError(f"第{page.number + 1}页图像含无法安全清除的裁剪或遮挡内容，已停止处理。")
-            if clips.clipped_text:
+            if clips.clipped_text or not clips.spaces_are_blank():
                 raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
         check_pdf_errors(page.number)
         result = cls("".join(letters), origins, glyphs, bytes(modes), shades, tracked)
-        if not pairs:
-            return result
         # The trace counts paint operations. Extraction and the removal
         # filter count encoded characters, including a fill/stroke only once.
         duplicates: set[int] = set()
@@ -324,8 +453,12 @@ class PageText:
                 raise UserFacingError(POSITION_ERROR.format(page.number + 1))
             modes[start:stroke] = bytes([2]) * (stroke - start)
             duplicates.update(range(stroke, end))
-        result.modes = bytes(modes)
-        return result.without(duplicates)
+        if duplicates:
+            result.modes = bytes(modes)
+            result = result.without(duplicates)
+        if source and " " in result.text:
+            result._index_clipped_spaces(page)
+        return result
 
     def without(self, selected: set[int], *, before_prior: Optional[array] = None) -> PageText:
         keep = [i for i in range(len(self.text)) if i not in selected]
@@ -340,6 +473,7 @@ class PageText:
             bytes(self.modes[i] for i in keep), self.shades,
             {j: self.tracked[i] for j, i in enumerate(keep) if i in self.tracked and i + 1 not in selected},
             retained(before_prior) if before_prior is not None else None,
+            {j: self.clipped_spaces[i] for j, i in enumerate(keep) if i in self.clipped_spaces},
         )
 
     def verify(self, page: fitz.Page) -> array:
@@ -356,11 +490,45 @@ class PageText:
             raise UserFacingError(POSITION_ERROR.format(page.number + 1))
         # Suppress inferred spacing only. Keep encoded spaces and exclude
         # clipped characters, without substituting CIDs for unknown Unicode.
-        extracted = page.get_text(flags=TEXT_FLAGS)
-        check_pdf_errors(page.number)
-        if extracted.replace("\n", "") != self.text:
+        actual._index_clipped_spaces(page)
+        if self.clipped_spaces.keys() != actual.clipped_spaces.keys():
             raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
         return actual.origins
+
+    def _index_clipped_spaces(self, page: fitz.Page) -> None:
+        # Visibility of an encoded separator changes native word boundaries
+        # even when both the glyph and its position remain identical.
+        extracted = page.get_text(flags=TEXT_FLAGS)
+        check_pdf_errors(page.number)
+        if extracted.replace("\n", "") == self.text:
+            return
+        error = CLIPPED_TEXT_ERROR.format(page.number + 1)
+        if " " not in self.text:
+            raise UserFacingError(error)
+
+        def chars(flags: int) -> Iterator[Any]:
+            for block in page.get_text("rawdict", flags=flags)["blocks"]:
+                for line in block.get("lines", []):
+                    for span in line["spans"]:
+                        yield from span["chars"]
+
+        visible = iter(chars(TEXT_FLAGS))
+        current = next(visible, None)
+        frame = page.rect * page.derotation_matrix
+        count = 0
+        for i, char in enumerate(chars(TEXT_FLAGS & ~fitz.TEXT_MEDIABOX_CLIP)):
+            if i >= len(self.text) or char["c"] != self.text[i]:
+                raise UserFacingError(error)
+            count += 1
+            if current and (char["c"], char["origin"]) == (current["c"], current["origin"]):
+                current = next(visible, None)
+            elif char["c"] == " " and frame.contains(char["origin"]):
+                self.clipped_spaces[i] = fitz.Rect(char["bbox"])
+            else:
+                raise UserFacingError(error)
+        check_pdf_errors(page.number)
+        if count != len(self.text) or current or not self.clipped_spaces:
+            raise UserFacingError(error)
 
 
 def check_pdf_errors(index: Optional[int] = None) -> None:
@@ -619,6 +787,15 @@ class TextSelection:
         native: list[Optional[Letter]] = []
         lines = []
         flags = TEXT_FLAGS & ~fitz.TEXT_INHIBIT_SPACES
+        hidden = expected.clipped_spaces if expected is not None else {}
+
+        def restore_indices() -> None:
+            while len(glyphs) in hidden:
+                # Preserve the removal filter's physical index, without
+                # inserting a word boundary or enlarging a visible mask.
+                i = len(glyphs)
+                glyphs.append(Letter(i, " ", hidden[i], (-1, -1), (1, 0)))
+
         textpage = page.get_textpage(flags=flags)
         for block in textpage.extractRAWDICT()["blocks"]:
             for n, line in enumerate(block.get("lines", [])):
@@ -629,6 +806,8 @@ class TextSelection:
                             native.append(None)
                         if char.get("synthetic") and char["c"] == " ":
                             continue
+                        if hidden:
+                            restore_indices()
                         g = Letter(len(glyphs), char["c"], fitz.Rect(char["bbox"]),
                                    (block["number"], n), line["dir"])
                         if expected is not None:
@@ -645,6 +824,7 @@ class TextSelection:
                     lines.append((fitz.Rect(line["bbox"]), row))
                     if native[-1] is not None:
                         native.append(None)
+        restore_indices()
         if expected is not None and len(glyphs) != len(expected.text):
             raise UserFacingError(POSITION_ERROR.format(page.number + 1))
         graphics = [fitz.Rect(box) for kind, box in page.get_bboxlog()
@@ -727,7 +907,8 @@ class TextSelection:
                 else:
                     for space in gap:
                         self.selected.add(space.index)
-                        regions[-1][0].include_rect(space.rect)
+                        if not self.source or space.index not in self.source.clipped_spaces:
+                            regions[-1][0].include_rect(space.rect)
                         regions[-1][1].append(space.index)
             self.selected.add(g.index)
             regions[-1][0].include_rect(g.rect)
@@ -1978,7 +2159,7 @@ class PDFProcessor:
         return False
 
     def _visible_page_copy(
-        self, source: fitz.Document,
+        self, source: fitz.Document, *, mappings: Optional[GeneratedMappings] = None,
     ) -> tuple[fitz.Document, list[list[fitz.Quad]], list[bool], dict[str, Any], list[PageText]]:
         """Rewrite visible drawing operations without grafting private objects."""
 
@@ -2060,7 +2241,7 @@ class PDFProcessor:
         # appearances, not the source's metadata, forms, Names/AF or actions.
         # Unlike bake(), it respects Invisible/Hidden/NoView annotations and
         # the active layer configuration. Restore the original page geometry.
-        encoded = self._render_visible_pdf(source, pages=enumerate(expected))
+        encoded = self._render_visible_pdf(source, pages=enumerate(expected), mappings=mappings)
         with fitz.open(stream=encoded, filetype="pdf") as visible, fitz.open() as clean:
             for page in visible:
                 self._clear_outside_image_pixels(page)
@@ -2084,12 +2265,13 @@ class PDFProcessor:
     @staticmethod
     def _render_visible_pdf(
         source: fitz.Document, *, pages: Iterable[tuple[int, PageText]],
-        prune_empty: bool = False,
+        prune_empty: bool = False, mappings: Optional[GeneratedMappings] = None,
     ) -> bytes:
         """Pinned MuPDF PDF-device conversion with invisible text disabled."""
 
         mupdf = fitz.mupdf
         output = mupdf.PdfDocument()
+        output_mappings = OutputMappings(mappings if mappings is not None else GeneratedMappings())
         for index, expected in pages:
             check_deadline()
             page = mupdf.fz_load_page(source.this, index)
@@ -2100,7 +2282,10 @@ class PDFProcessor:
             device.m_internal.ignore_text = None
             # The display list omits clips whose enclosed drawing operations
             # were all removed. The writer and observer need the same input.
-            display = mupdf.fz_new_display_list_from_page(page) if prune_empty else None
+            # Display lists also discard complete runs with no ink. Keep
+            # those spaces and the original clips only on verified viewports.
+            preserve_spaces = prune_empty and " " in expected.text and _StructuralClips.needs_direct(page)
+            display = mupdf.fz_new_display_list_from_page(page) if prune_empty and not preserve_spaces else None
 
             def run(target: Any) -> None:
                 try:
@@ -2115,6 +2300,8 @@ class PDFProcessor:
             run(device)
             if expected.text:
                 replay = TextReplay(POSITION_ERROR.format(index + 1))
+                replay.bind(output_mappings, resources,
+                            supplementary=any(ord(char) > 0xFFFF for char in expected.text))
                 run(replay)
                 replay.restore(output, resources, contents)
             if expected.shades:
@@ -2133,6 +2320,7 @@ class PDFProcessor:
             # reuse as recursion and drops the inner image reference.
             mupdf.pdf_dict_puts(obj, "Resources", resources)
             mupdf.pdf_insert_page(output, -1, obj)
+        output_mappings.finish(output)
         options = mupdf.PdfWriteOptions()
         options.do_garbage = 4
         options.do_compress = options.do_compress_images = options.do_compress_fonts = 1
@@ -2246,7 +2434,7 @@ class PDFProcessor:
         self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], source_inline: bool = False,
         *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
         expected: PageText, selected: Optional[set[int]] = None, prior: bool = False,
-        native_only: bool = False,
+        native_only: bool = False, mappings: Optional[GeneratedMappings] = None,
     ) -> PageText:
         if rects and not native_only:
             self._check_inline_overlap(page, rects, source_inline, page.get_image_info())
@@ -2266,7 +2454,8 @@ class PDFProcessor:
                 # Remove now-empty clip scopes before checking retained
                 # geometry. This also handles a Form viewport intersecting a
                 # padded keyword or entirely covered by an existing Redact.
-                encoded = self._render_visible_pdf(page.parent, pages=[(page.number, expected)], prune_empty=True)
+                encoded = self._render_visible_pdf(page.parent, pages=[(page.number, expected)], prune_empty=True,
+                                                   mappings=mappings)
                 with fitz.open(stream=encoded, filetype="pdf") as visible:
                     contents = page.parent.get_new_xref()
                     page.parent.update_object(contents, "<<>>")
@@ -2444,8 +2633,9 @@ class PDFProcessor:
         review_regions: list[dict[str, Any]] = []
 
         fitz.TOOLS.reset_mupdf_warnings()
+        mappings = GeneratedMappings()
         with fitz.open(normalized_path) as source:
-            clean_document, existing_redactions, source_inline, sanitization, expected = self._visible_page_copy(source)
+            clean_document, existing_redactions, source_inline, sanitization, expected = self._visible_page_copy(source, mappings=mappings)
         with ExitStack() as processing:
             # The serial worker can reuse the token across pages of this document.
             processing.callback(self._baidu_token_cache.clear)
@@ -2468,6 +2658,7 @@ class PDFProcessor:
                     expected[index] = self._apply_page_redactions(
                         page, prior_rects, source_inline[index], mask_rects=[],
                         expected=expected[index].without(removed, before_prior=cleaned_origins), prior=True,
+                        mappings=mappings,
                     )
                     for prior_rect in prior_rects:
                         region = self._review_region(document[index], prior_rect, "existing", [], f"r{len(review_regions) + 1}")
@@ -2510,6 +2701,7 @@ class PDFProcessor:
                 fd, ocr_path = tempfile.mkstemp(suffix=".pdf")
                 os.close(fd)
                 self._temp_files.append(ocr_path)
+                mappings.prune(document, "PDF文字映射无法安全保留，已停止处理。")
                 document.save(ocr_path, garbage=4, deflate=True)
                 with fitz.open(ocr_path) as upload:
                     if upload.page_count != len(expected):
@@ -2616,6 +2808,7 @@ class PDFProcessor:
                     page, plan.areas, source_inline[page_num],
                     mask_rects=[*existing_redactions[page_num], *page_redactions],
                     expected=expected[page_num], selected=plan.selected, native_only=plan.native_only,
+                    mappings=mappings,
                 )
                 check_pdf_errors(page_num)
                 for rect in page_redactions:
@@ -2639,6 +2832,7 @@ class PDFProcessor:
             # Redaction replaces page streams/images. Remove their discarded
             # originals from the file, not only from the visible page contents.
             report_progress('finalizing', '正在保存处理结果...')
+            mappings.prune(document, "PDF文字映射无法安全保留，已停止处理。")
             document.save(output_path, garbage=4, deflate=True)
 
         for keyword in _unique_in_order(keywords):
