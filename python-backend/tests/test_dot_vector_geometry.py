@@ -1,4 +1,5 @@
 """Vector clipping and physical crossing removal, using generated fixtures only."""
+from pathlib import Path
 import re
 from unittest.mock import patch
 
@@ -66,15 +67,15 @@ def test_hidden_vector_does_not_reach_delivery_or_request(processor, tmp_path, m
             inspect(result["output_path"])
 
 
-@pytest.mark.parametrize("kind", ["background", "rule"])
-def test_simple_crossing_splits_only_authorized_region(processor, tmp_path, kind):
+@pytest.mark.parametrize("kind,width", [("background", None), ("rule", .6), ("rule", .7)])
+def test_simple_crossing_splits_only_authorized_region(processor, tmp_path, kind, width):
     path = tmp_path / "source.pdf"
     with fitz.open() as doc:
         page = doc.new_page(width=300, height=200)
         if kind == "background":
             page.draw_rect((10, 35, 280, 95), color=None, fill=(1, 1, 1))
         else:
-            page.draw_line((10, 70), (280, 70), color=(0, 0, 0), width=.6)
+            page.draw_line((10, 70), (280, 70), color=(0, 0, 0), width=width)
         page.insert_text((100, 80), "TARGET", fontsize=16)
         page.insert_text((20, 120), "PUBLIC")
         doc.save(path)
@@ -91,8 +92,44 @@ def test_simple_crossing_splits_only_authorized_region(processor, tmp_path, kind
         drawings = p.get_drawings()
         mask = drawings[-1]["rect"]
         pieces = [item[1] for drawing in drawings[:-1] for item in drawing["items"] if item[0] == "re"]
-        assert len(pieces) == (4 if kind == "background" else 2)
-        assert all(not piece.intersects(mask) for piece in pieces)
+        if kind == "background":
+            assert len(pieces) == 4
+            assert all(not piece.intersects(mask) for piece in pieces)
+        else:
+            assert len(drawings) == 3
+            left, right = drawings[:2]
+            for stroke in (left, right):
+                assert stroke["type"] == "s" and stroke["width"] == pytest.approx(width)
+                assert stroke["lineCap"] == (0, 0, 0)
+            assert left["items"] == [("l", fitz.Point(10, 70), fitz.Point(mask.x0, 70))]
+            assert right["items"] == [("l", fitz.Point(mask.x1, 70), fitz.Point(280, 70))]
+
+
+def test_partial_rule_cut_keeps_only_the_uncovered_strip(processor, tmp_path):
+    path = tmp_path / "strip.pdf"
+    mark = fitz.Rect(40, 40, 80, 90)
+    with fitz.open() as doc:
+        page = doc.new_page(width=150, height=150)
+        page.draw_line((80, 10), (80, 140), width=1)
+        page.insert_text((10, 130), "PUBLIC")
+        # The centerline lies on the edge, but half the pen is inside.
+        with pytest.raises(UserFacingError, match="第1页图形"):
+            processor._check_redacted_vectors(page, [mark], after=True)
+        page.add_redact_annot(mark, fill=None)
+        doc.save(path)
+    result = processor.desensitize(str(path), ["ABSENT"])
+    with fitz.open(result["output_path"]) as doc:
+        drawings = doc[0].get_drawings()
+        assert drawings[-1]["rect"] == mark
+        lines = [d["items"] for d in drawings[:-1] if d["type"] == "s"]
+        assert lines == [[("l", fitz.Point(80, 10), fitz.Point(80, 40))],
+                         [("l", fitz.Point(80, 90), fitz.Point(80, 140))],
+                         [("l", fitz.Point(80.25, 40), fitz.Point(80.25, 90))]]
+        assert [d["width"] for d in drawings[:-1]] == [1, 1, .5]
+        from vector_geometry import rule_box
+        strips = [rule_box(*d["items"][0][1:], d["width"]) for d in drawings[:-1]]
+        assert strips[-1] == fitz.Rect(80, 40, 80.5, 90)
+        assert all(not part.intersects(mark) for part in strips)
 
 
 @pytest.mark.parametrize("geometry", [
@@ -134,3 +171,69 @@ def test_partial_compound_clip_blocks_before_request(processor, tmp_path, mode):
             processor.desensitize(str(path), ["ABSENT"], settings(mode))
         paddle.assert_not_called()
         baidu.assert_not_called()
+
+@pytest.mark.parametrize("scale,axis,partial", [
+    (1.2, "h", False), (1.2, "v", False),
+    (.75, "h", True), (1.2, "v", True),
+])
+def test_scaled_table_rule_fragments_preserve_native_pen(processor, tmp_path, scale, axis, partial):
+    """The same Form matrix must survive sequential stroke/partial-strip writes."""
+    import numpy as np
+    from vector_geometry import rule_box
+
+    path = tmp_path / "scaled.pdf"
+    with fitz.open() as doc, fitz.open() as form:
+        page = doc.new_page(width=300, height=480)
+        grid = form.new_page(width=300 / scale, height=480 / scale)
+        for i, width in enumerate([.1, .2, .3, .4, .5, .6, .7, .8, .9, 1, 1.25, 1.3, 1.5]):
+            y = 28 + 34 * i
+            page.insert_text((102, y), "TARGET", fontsize=14)
+            page.insert_text((205, y), "PUBLIC", fontsize=14)
+            if axis == "h":
+                t = y - (15.05 if partial else 5)
+                a, b = (10, t), (282, t)
+            else:
+                t = 102 if partial else 120
+                a, b = (t, y - 21), (t, y + 8)
+            grid.draw_line(fitz.Point(a) / scale, fitz.Point(b) / scale,
+                           color=(.3, .4, .5), width=width / scale)
+        page.show_pdf_page(page.rect, form, 0, overlay=False)
+        doc.save(path)
+    config = {"redaction_scope": "strict", "fuzzy_match_enabled": False}
+    clean = processor.desensitize(str(path), ["ABSENT"], config)
+    baseline = Path(clean["output_path"]).read_bytes()
+    result = processor.desensitize(str(path), ["TARGET"], config)
+    with fitz.open(stream=baseline, filetype="pdf") as src, fitz.open(result["output_path"]) as saved:
+        assert saved[0].get_text().split() == ["PUBLIC"] * 13
+        masks = [g["rect"] for g in saved[0].get_drawings() if g["type"] == "f" and g["rect"].width > 40]
+        assert len(masks) == 13
+        original = [rule_box(*g["items"][0][1:], g["width"]) for g in src[0].get_drawings() if g["type"] == "s"]
+        kept = [rule_box(*g["items"][0][1:], g["width"]) for g in saved[0].get_drawings() if g["type"] == "s"]
+        assert len(kept) == (39 if partial else 26)
+        assert all(not part.intersects(mask) for part in kept for mask in masks)
+        for dpi in (144, 288):
+            def pixels(doc):
+                p = doc[0].get_pixmap(dpi=dpi, colorspace=fitz.csGRAY)
+                return np.frombuffer(p.samples, np.uint8).reshape(p.height, p.width)
+
+            delta = pixels(src) != pixels(saved)
+            matrix = fitz.Matrix(dpi / 72, dpi / 72)
+
+            def exclude(r):
+                delta[max(0, r.y0 - 2):r.y1 + 2, max(0, r.x0 - 2):r.x1 + 2] = False
+
+            for mask in masks:
+                exclude((mask * matrix).irect)
+                if partial:
+                    # A narrower pen joins the original one at the cut ends;
+                    # allow only the antialias neighbourhood of those joins,
+                    # not a changed long edge or a displaced line.
+                    for line in original:
+                        if line.intersects(mask):
+                            if axis == "h":
+                                for x in (mask.x0, mask.x1):
+                                    exclude((fitz.Rect(x, line.y0, x, line.y1) * matrix).irect)
+                            else:
+                                for y in (mask.y0, mask.y1):
+                                    exclude((fitz.Rect(line.x0, y, line.x1, y) * matrix).irect)
+            assert not delta.any()

@@ -27,7 +27,7 @@ from request_context import check_deadline, report_progress, request_timeout, wa
 from diagnostics import UserFacingError, log_event
 from local_ocr import fit_local_span, read_ocr_data
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
-from vector_geometry import VectorRewrite, can_split_rules, has_clipped_vectors
+from vector_geometry import VectorRewrite, can_split_rules, has_clipped_vectors, drawing_rect, split_backgrounds
 
 
 CLIPPED_TEXT_ERROR = "第{}页文字被裁剪或无法可靠识别，已停止处理。"
@@ -2063,6 +2063,7 @@ class PDFProcessor:
     def _render_visible_pdf(
         source: fitz.Document, *, pages: Iterable[tuple[int, PageText]],
         prune_empty: bool = False, vector_areas: Sequence[fitz.Rect] = (),
+        backgrounds: Sequence[tuple[fitz.Rect, ...]] = (),
     ) -> bytes:
         """Pinned MuPDF PDF-device conversion with invisible text disabled."""
 
@@ -2077,7 +2078,7 @@ class PDFProcessor:
             # Disable that callback for page content AND nested appearances.
             device.m_internal.ignore_text = None
             clip_vectors = not prune_empty and expected.clipped_vectors
-            vector_device = (VectorRewrite(device, vector_areas, fitz.Rect(bounds) if clip_vectors else None)
+            vector_device = (VectorRewrite(device, vector_areas, fitz.Rect(bounds) if clip_vectors else None, backgrounds)
                              if vector_areas or clip_vectors else None)
             target_device = vector_device if vector_device is not None else device
             try:
@@ -2125,6 +2126,7 @@ class PDFProcessor:
     @staticmethod
     def _check_redacted_vectors(
         page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], *, after: bool = False,
+        previous_areas: Sequence[fitz.Rect] = (),
     ) -> bool:
         """Reject unsafe removal; identify the limited exact geometry split."""
         if not rects:
@@ -2148,6 +2150,7 @@ class PDFProcessor:
             return True
 
         drawings = page.get_drawings(extended=True)
+        backgrounds = split_backgrounds(drawings, envelopes, previous_areas) if not after and axis_aligned else {}
         simple_lines: dict[int, fitz.Rect] = {}
         splittable: set[int] = set()
         filled_rectangles: dict[int, list[fitz.Rect]] = {}
@@ -2196,10 +2199,10 @@ class PDFProcessor:
                             raise UserFacingError(f"第{page.number + 1}页裁剪图形与打码区域相交，已停止处理。")
                         split_clip_conflict = True
             seq = drawing.get("seqno")
-            if (drawing.get("type") == "f" and isinstance(seq, int) and items
-                    and all(item[0] == "re" for item in items)):
-                filled_rectangles[seq] = [item[1] for item in items]
-                if len(items) == 1 and drawing.get("fill_opacity") == 1:
+            if drawing.get("type") == "f" and isinstance(seq, int):
+                if items and all(item[0] == "re" for item in items):
+                    filled_rectangles[seq] = [item[1] for item in items]
+                if drawing.get("fill_opacity") == 1 and (drawing_rect(drawing) is not None or seq in backgrounds):
                     splittable.add(seq)
             if (drawing.get("type") == "s" and len(items) == 1 and items[0][0] == "l"
                     and not drawing.get("closePath") and isinstance(drawing.get("seqno"), int)):
@@ -2232,15 +2235,25 @@ class PDFProcessor:
             if not any(part.intersects(area) for part in parts for area in envelopes):
                 continue
             if after:
+                if kind == "stroke-path" and sequence in splittable:
+                    # The generic cap expansion reaches beyond a butt end.
+                    # Check the real stroke against all masks below.
+                    split_needed = True
+                    continue
                 raise UserFacingError(f"第{page.number + 1}页图形未能安全移除，已停止处理。")
             if kind == "fill-shade" or not any(covered(bounds, quad) for quad in quads):
                 if axis_aligned and sequence in splittable:
                     split_needed = True
                 else:
                     raise UserFacingError(f"第{page.number + 1}页图形跨越打码区域，已停止处理。")
-        if split_needed and (split_clip_conflict or not can_split_rules(page, envelopes)):
+        if split_needed and (split_clip_conflict or not can_split_rules(page, envelopes, after=after)):
             raise UserFacingError(f"第{page.number + 1}页图形跨越打码区域，已停止处理。")
         return split_needed
+
+    @staticmethod
+    def _rectangular_prior(rects: Sequence[fitz.Quad]) -> list[fitz.Rect]:
+        return [q.rect for q in rects if {(p.x, p.y) for p in (q.ul, q.ur, q.ll, q.lr)} ==
+                {(p.x, p.y) for p in (q.rect.tl, q.rect.tr, q.rect.bl, q.rect.br)}]
 
     def _check_inline_overlap(
         self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]],
@@ -2258,13 +2271,20 @@ class PDFProcessor:
         *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
         expected: PageText, selected: Optional[set[int]] = None, prior: bool = False,
         native_only: bool = False, split_vectors: Optional[bool] = None,
+        previous_areas: Sequence[fitz.Rect] = (),
     ) -> PageText:
         if rects and not native_only:
             self._check_inline_overlap(page, rects, source_inline, page.get_image_info())
         rotation = page.rotation
         try:
             page.set_rotation(0)
-            split_needed = self._check_redacted_vectors(page, rects) if split_vectors is None else split_vectors
+            split_needed = self._check_redacted_vectors(page, rects, previous_areas=previous_areas) if split_vectors is None else split_vectors
+            vector_areas = [r.rect if isinstance(r, fitz.Quad) else r for r in rects] if split_needed else []
+            # The authorized removal may delete an old black mask completely.
+            # Preserve its already proved partition, then require an exact
+            # match to the surviving raw path in the replay device.
+            backgrounds = (tuple(split_backgrounds(page.get_drawings(extended=True),
+                                                   vector_areas, previous_areas).values()) if split_needed else ())
             if selected:
                 expected = _TextRemovalFilter(page, expected, selected).apply(page)
             for rect in rects:
@@ -2278,7 +2298,7 @@ class PDFProcessor:
                 # padded keyword or entirely covered by an existing Redact.
                 encoded = self._render_visible_pdf(
                     page.parent, pages=[(page.number, expected)], prune_empty=True,
-                    vector_areas=[r.rect if isinstance(r, fitz.Quad) else r for r in rects] if split_needed else (),
+                    vector_areas=vector_areas, backgrounds=backgrounds,
                 )
                 with fitz.open(stream=encoded, filetype="pdf") as visible:
                     contents = page.parent.get_new_xref()
@@ -2516,7 +2536,8 @@ class PDFProcessor:
                                 page.set_rotation(0)
                                 outlines = self._has_outline_candidates(page)
                                 if not outlines or not self._fits_ocr_budget(page, normalized_settings.export_dpi):
-                                    plan.split_vectors = self._check_redacted_vectors(page, plan.areas)
+                                    plan.split_vectors = self._check_redacted_vectors(
+                                        page, plan.areas, previous_areas=self._rectangular_prior(prior_rects))
                                     # Oversized outline pages still need the skipped-OCR warning.
                                     plan.native_only = not outlines
                             finally:
@@ -2635,6 +2656,7 @@ class PDFProcessor:
                     mask_rects=[*existing_redactions[page_num], *page_redactions],
                     expected=expected[page_num], selected=plan.selected, native_only=plan.native_only,
                     split_vectors=plan.split_vectors if plan.native_only else None,
+                    previous_areas=self._rectangular_prior(existing_redactions[page_num]),
                 )
                 check_pdf_errors(page_num)
                 for rect in page_redactions:

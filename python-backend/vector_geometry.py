@@ -7,14 +7,14 @@ boundary. A clip is never treated as physical removal.
 from __future__ import annotations
 
 import math
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 import pymupdf as fitz
 
 m = fitz.mupdf
 
 
-def subtract(box: fitz.Rect, areas: Sequence[fitz.Rect]) -> list[fitz.Rect]:
+def subtract(box: fitz.Rect, areas: Sequence[fitz.Rect], *, columns: bool = False) -> list[fitz.Rect]:
     parts = [box]
     for area in areas:
         next_parts = []
@@ -23,14 +23,110 @@ def subtract(box: fitz.Rect, areas: Sequence[fitz.Rect]) -> list[fitz.Rect]:
             if hit.is_empty:
                 next_parts.append(part)
                 continue
-            next_parts.extend(p for p in (
-                fitz.Rect(part.x0, part.y0, part.x1, hit.y0),
-                fitz.Rect(part.x0, hit.y1, part.x1, part.y1),
-                fitz.Rect(part.x0, hit.y0, hit.x0, hit.y1),
-                fitz.Rect(hit.x1, hit.y0, part.x1, hit.y1),
-            ) if not p.is_empty)
+            # Separate untouched lengths of a rule first. Only the
+            # short section alongside a partial cut changes thickness.
+            if columns:
+                pieces = (
+                    fitz.Rect(part.x0, part.y0, hit.x0, part.y1),
+                    fitz.Rect(hit.x1, part.y0, part.x1, part.y1),
+                    fitz.Rect(hit.x0, part.y0, hit.x1, hit.y0),
+                    fitz.Rect(hit.x0, hit.y1, hit.x1, part.y1),
+                )
+            else:
+                pieces = (
+                    fitz.Rect(part.x0, part.y0, part.x1, hit.y0),
+                    fitz.Rect(part.x0, hit.y1, part.x1, part.y1),
+                    fitz.Rect(part.x0, hit.y0, hit.x0, hit.y1),
+                    fitz.Rect(hit.x1, hit.y0, part.x1, hit.y1),
+                )
+            next_parts.extend(p for p in pieces if not p.is_empty)
         parts = next_parts
     return parts
+
+
+def _plain_rect(points: Sequence[fitz.Point]) -> Optional[fitz.Rect]:
+    if len(points) == 5 and points[0] == points[-1]:
+        points = points[:-1]
+    if len(points) != 4:
+        return None
+    box = fitz.Rect(min(p.x for p in points), min(p.y for p in points),
+                    max(p.x for p in points), max(p.y for p in points))
+    if (box.is_empty or box.is_infinite or
+            not all(math.isfinite(v) for v in (box.x0, box.y0, box.x1, box.y1)) or
+            {(p.x, p.y) for p in points} != {(p.x, p.y) for p in _corners(box)} or
+            not all(a.x == b.x or a.y == b.y for a, b in _edges(points))):
+        return None
+    return box
+
+
+def drawing_rect(drawing: Mapping[str, Any]) -> Optional[fitz.Rect]:
+    items = drawing.get("items", [])
+    if len(items) == 1 and items[0][0] == "re":
+        return _plain_rect(_corners(items[0][1]))
+    if (len(items) == 4 and all(item[0] == "l" for item in items) and
+            all(a[2] == b[1] for a, b in zip(items, (*items[1:], items[0])))):
+        return _plain_rect([item[1] for item in items])
+    return None
+
+
+def split_backgrounds(drawings: Sequence[Mapping[str, Any]], areas: Sequence[fitz.Rect],
+                      prior: Sequence[fitz.Rect] = ()) -> dict[int, tuple[fitz.Rect, ...]]:
+    """Recognize an already cut rectangle by its actual visible complement.
+
+    A compound fill by itself may be a sensitive outline. Only disjoint,
+    equally wound rectangular pieces forming a solid rectangle together
+    with prior black regions qualify. No producer or private marker is used.
+    """
+    masks: list[tuple[int, fitz.Rect]] = []
+    candidates: dict[int, tuple[tuple[fitz.Rect, ...], bool]] = {}
+    scopes: list[tuple[int, Optional[fitz.Rect]]] = []
+    for drawing in drawings:
+        level = drawing.get("level", 0)
+        while scopes and scopes[-1][0] >= level:
+            scopes.pop()
+        kind = drawing.get("type")
+        if kind in ("clip", "group"):
+            scopes.append((level, drawing_rect(drawing) if kind == "clip" else None))
+            continue
+        if kind != "f" or drawing.get("fill_opacity") != 1:
+            continue
+        seq = drawing.get("seqno")
+        if not isinstance(seq, int):
+            continue
+        black = (drawing.get("fill") == (0, 0, 0) and
+                 all(clip is not None and clip.contains(drawing["rect"]) for _, clip in scopes))
+        if black:
+            rect = drawing_rect(drawing)
+            if rect is not None:
+                masks.append((seq, rect))
+        items = drawing.get("items", [])
+        if (len(items) < 2 or drawing.get("even_odd")
+                or (not black and not any(drawing["rect"].intersects(area) for area in areas))
+                or any(item[0] != "re" or item[2] != items[0][2] for item in items)):
+            continue
+        parts = tuple(item[1] for item in items)
+        if (any(_plain_rect(_corners(part)) is None for part in parts) or
+                any(a.intersects(b) for i, a in enumerate(parts) for b in parts[i+1:])):
+            continue
+        candidates[seq] = parts, black
+    result = {}
+    # Later black pieces may themselves be split by a subsequent mark.
+    # Certify those first before using their actual, non-overlapping paint
+    # as a part of an older background's geometric complement.
+    for seq, (parts, black) in sorted(candidates.items(), reverse=True):
+        box = fitz.Rect(parts[0])
+        for part in parts[1:]:
+            box |= part
+        # Only the portions inside the bounding rectangle are relevant;
+        # a black region must not cover retained paint from this compound.
+        covered = [rect & box for n, rect in masks if n > seq and rect.intersects(box)]
+        covered.extend(rect & box for rect in prior if rect.intersects(box))
+        covered = [rect for rect in covered if not any(part.intersects(rect) for part in parts)]
+        if covered and not subtract(box, [*parts, *covered]):
+            result[seq] = parts
+            if black:
+                masks.extend((seq, part) for part in parts)
+    return result
 
 
 class PathPoints(fitz.mupdf.FzPathWalker2):
@@ -78,6 +174,22 @@ class PathPoints(fitz.mupdf.FzPathWalker2):
                     return points if sign == 1 else list(reversed(points))
         return None
 
+    def rectangles(self) -> Optional[tuple[fitz.Rect, ...]]:
+        if self.curved:
+            return None
+        boxes: list[fitz.Rect] = []
+        winding: Optional[bool] = None
+        for points in self.parts:
+            rect = _plain_rect(points)
+            if rect is None:
+                return None
+            this_winding = _cross(points[0], points[1], points[2]) > 0
+            if winding is not None and this_winding != winding:
+                return None
+            winding = this_winding
+            boxes.append(rect)
+        return tuple(boxes)
+
     def line(self) -> Optional[tuple[fitz.Point, fitz.Point]]:
         if not self.curved and not self.closed and len(self.parts) == 1 and len(self.parts[0]) == 2:
             a, b = self.parts[0]
@@ -101,11 +213,15 @@ def native_rule(path: Any, stroke: Any, ctm: Any) -> Optional[tuple[fitz.Point, 
 
 
 def rule_box(a: fitz.Point, b: fitz.Point, width: float) -> fitz.Rect:
+    # Intersections use native single-precision page coordinates. Both
+    # operands must use the same representation to subtract a covered
+    # strip exactly, including the long edges of a fractional-width rule.
     half = width / 2
     if a.y == b.y:
-        return fitz.Rect(min(a.x, b.x), a.y-half, max(a.x, b.x), a.y+half)
-    return fitz.Rect(a.x-half, min(a.y, b.y), a.x+half, max(a.y, b.y))
-
+        bounds = min(a.x, b.x), a.y-half, max(a.x, b.x), a.y+half
+    else:
+        bounds = a.x-half, min(a.y, b.y), a.x+half, max(a.y, b.y)
+    return fitz.Rect(m.ll_fz_make_rect(*bounds))
 
 
 def _edges(points: Sequence[fitz.Point]) -> Iterable[tuple[fitz.Point, fitz.Point]]:
@@ -156,9 +272,7 @@ class ClipState:
     def classify(self, path: Any, ctm: Any, stroke: Any = None) -> tuple[bool, Optional[list[fitz.Point]]]:
         """Return (path extends outside clip, physically trimmed polygon if proven)."""
         line = native_rule(path, stroke, ctm) if stroke is not None else None
-        # MuPDF consumes single-precision page coordinates. Use that
-        # actual representation for the analytically computed butt cap.
-        box = (fitz.Rect(m.ll_fz_make_rect(*rule_box(*line))) if line is not None
+        box = (rule_box(*line) if line is not None
                else fitz.Rect(m.ll_fz_bound_path(path, stroke, ctm)))
         # Do not discard a hairline simply because its centreline has a
         # zero-area bounding box. Strict separation is enough to drop it.
@@ -229,10 +343,11 @@ def has_clipped_vectors(page: fitz.Page) -> bool:
 class RuleSplitProbe(fitz.mupdf.FzDevice2):
     """Confirm native stroke geometry before authorizing a new crossing split."""
 
-    def __init__(self, areas: Sequence[fitz.Rect]) -> None:
+    def __init__(self, areas: Sequence[fitz.Rect], after: bool) -> None:
         super().__init__()
         self.areas = areas
         self.supported = True
+        self.after = after
         self.use_virtual_stroke_path()
 
     def stroke_path(self, ctx: Any, path: Any, stroke: Any, ctm: Any, cs: Any,
@@ -241,16 +356,20 @@ class RuleSplitProbe(fitz.mupdf.FzDevice2):
             return
         # The high-level drawing width is a scalar approximation of a
         # potentially anisotropic stroke. Never authorize a split from it.
-        if alpha == 1 and native_rule(path, stroke, ctm) is not None:
+        line = native_rule(path, stroke, ctm) if alpha == 1 else None
+        if line is not None:
+            if self.after:
+                box = rule_box(*line)
+                self.supported = not any(box.intersects(area) for area in self.areas)
             return
         box = fitz.Rect(m.ll_fz_bound_path(path, stroke, ctm))
-        if any(box.intersects(area) for area in self.areas) and not any(
-                area.contains(box) for area in self.areas):
+        if any(box.intersects(area) for area in self.areas) and (self.after or not any(
+                area.contains(box) for area in self.areas)):
             self.supported = False
 
 
-def can_split_rules(page: fitz.Page, areas: Sequence[fitz.Rect]) -> bool:
-    probe = RuleSplitProbe(areas)
+def can_split_rules(page: fitz.Page, areas: Sequence[fitz.Rect], *, after: bool = False) -> bool:
+    probe = RuleSplitProbe(areas, after)
     m.fz_run_page(page.this, probe, m.FzMatrix(), m.FzCookie())
     m.fz_close_device(probe)
     return probe.supported
@@ -278,10 +397,12 @@ def _forward(name: str) -> Any:
 class VectorRewrite(fitz.mupdf.FzDevice2):
     """Use the existing PDF device, substituting only proven simple geometry."""
 
-    def __init__(self, writer: Any, areas: Sequence[fitz.Rect], frame: Optional[fitz.Rect] = None) -> None:
+    def __init__(self, writer: Any, areas: Sequence[fitz.Rect], frame: Optional[fitz.Rect] = None,
+                 backgrounds: Sequence[tuple[fitz.Rect, ...]] = ()) -> None:
         super().__init__()
         self.writer = writer
         self.areas = areas
+        self.backgrounds = backgrounds
         self.clips = ClipState(frame) if frame is not None else None
         self.clip_ops: list[tuple[int, Any, int, Any, Any]] = []
         for name in (*_FORWARD, "fill_path", "stroke_path", "begin_tile", "end_mask",
@@ -360,11 +481,28 @@ class VectorRewrite(fitz.mupdf.FzDevice2):
                     m.ll_fz_drop_path(replacement)
                 return
         box = fitz.Rect(m.ll_fz_bound_path(path, None, ctm))
-        if alpha == 1 and m.ll_fz_path_is_rect(path, ctm) and not box.is_empty:
-            parts = subtract(box, self.areas)
-            if parts != [box]:
-                self._fill(parts, cs, color, alpha, params)
-                return
+        if alpha == 1 and not box.is_empty and any(box.intersects(area) for area in self.areas):
+            boxes: Optional[tuple[fitz.Rect, ...]]
+            if m.ll_fz_path_is_rect(path, ctm):
+                boxes = (box,)
+            else:
+                boxes = PathPoints(path, ctm).rectangles()
+                if boxes is not None and len(boxes) != 1 and (even_odd or boxes not in self.backgrounds):
+                    boxes = None
+            if boxes is not None:
+                parts = [part for original in boxes for part in subtract(original, self.areas)]
+                if tuple(parts) != boxes:
+                    if parts:
+                        # A later edge cut can leave a plain rectangle. Do
+                        # not retain internal seams or a compound identity.
+                        if len(parts) > 1:
+                            bounds = fitz.Rect(parts[0])
+                            for part in parts[1:]:
+                                bounds |= part
+                            if bounds != box and not subtract(bounds, parts):
+                                parts = [bounds]
+                        self._fill(parts, cs, color, alpha, params)
+                    return
         m.ll_fz_fill_path(self.writer.m_internal, path, even_odd, ctm, cs, color, alpha, params)
 
     def _can_replace_clip(self) -> bool:
@@ -391,11 +529,97 @@ class VectorRewrite(fitz.mupdf.FzDevice2):
                 return
         line = native_rule(path, stroke, ctm) if alpha == 1 else None
         if line is not None:
+            a, b, width = line
+            horizontal = a.y == b.y
             box = rule_box(*line)
-            parts = subtract(box, self.areas)
+            parts = subtract(box, self.areas, columns=horizontal)
             if parts != [box]:
-                # A butt-ended straight segment is exactly this rectangle.
-                self._fill(parts, cs, color, alpha, params)
+                # Keep the original transformation for every fragment.
+                # Repeatedly switching between the source matrix and page
+                # coordinates accumulates rounding in the PDF device's cm
+                # operators. Full-width fragments also keep the original
+                # pen and transverse coordinate for thin-line rasterization.
+                import numpy as np
+
+                raw = PathPoints(path, m.fz_identity).parts[0]
+                source_axis = 0 if (ctm.a != 0) == horizontal else 1
+                start_axis, end_axis = (a.x, b.x) if horizontal else (a.y, b.y)
+
+                def coordinate(value: float, page_x: bool, lower: bool) -> tuple[int, float]:
+                    idx = 0 if (ctm.a != 0) == page_x else 1
+                    scale = (ctm.a or ctm.c) if page_x else (ctm.b or ctm.d)
+                    shift = ctm.e if page_x else ctm.f
+                    axis = np.float32((value - shift) / scale)
+                    q = m.ll_fz_transform_point_xy(float(axis) if idx == 0 else 0.,
+                                                  float(axis) if idx == 1 else 0., ctm)
+                    actual = q.x if page_x else q.y
+                    # Move to the next representable native coordinate on
+                    # the retained side only if nearest rounding enters
+                    # the selected area. The final native geometry check
+                    # still tests the actual written result.
+                    if (actual < value if lower else actual > value):
+                        axis = np.nextafter(axis, np.float32(math.inf if lower == (scale > 0) else -math.inf))
+                    return idx, float(axis)
+
+                def cut_point(value: float, lower: bool) -> tuple[float, float]:
+                    if value == start_axis:
+                        return raw[0].x, raw[0].y
+                    if value == end_axis:
+                        return raw[1].x, raw[1].y
+                    _, axis = coordinate(value, horizontal, lower)
+                    fixed = raw[0][1 - source_axis]
+                    return (axis, fixed) if source_axis == 0 else (fixed, axis)
+
+                def partial_point(x: float, y: float, lower: bool) -> tuple[float, float]:
+                    idx, px = coordinate(x, True, lower)
+                    _, py = coordinate(y, False, lower)
+                    return (px, py) if idx == 0 else (py, px)
+
+                for part in parts:
+                    segment = m.FzPath()
+                    if horizontal and part.y0 == box.y0 and part.y1 == box.y1:
+                        segment.fz_moveto(*cut_point(part.x0, True))
+                        segment.fz_lineto(*cut_point(part.x1, False))
+                    elif not horizontal and part.x0 == box.x0 and part.x1 == box.x1:
+                        segment.fz_moveto(*cut_point(part.y0, True))
+                        segment.fz_lineto(*cut_point(part.y1, False))
+                    else:
+                        u = partial_point(part.x0, part.y0, True)
+                        v = partial_point(part.x1, part.y1, False)
+                        # Keep one painted stroke instead of changing the
+                        # interpreter's thin-line rasterization into a fill.
+                        trans = 1 - source_axis
+                        center = float(np.float32((u[trans] + v[trans]) / 2))
+                        pen = m.FzStrokeState(m.ll_fz_clone_stroke_state(stroke))
+                        # Bound the pen by the nearest retained edge after
+                        # rounding the new centre to the native float.
+                        q = m.ll_fz_transform_point_xy(center if trans == 0 else 0.,
+                                                        center if trans == 1 else 0., ctm)
+                        page_center = q.y if horizontal else q.x
+                        lo, hi = (part.y0, part.y1) if horizontal else (part.x0, part.x1)
+                        scale = math.hypot(ctm.a, ctm.b)
+                        limit = 2 * min(page_center - lo, hi - page_center) / scale
+                        narrow_width = np.float32(limit)
+                        if float(narrow_width) > limit:
+                            narrow_width = np.nextafter(narrow_width, np.float32(0))
+                        if narrow_width <= 0:
+                            # Unable to represent the retained strip. Keep
+                            # the original path for the existing rejection
+                            # boundary instead of silently dropping paint.
+                            m.ll_fz_stroke_path(self.writer.m_internal, path, stroke,
+                                                 ctm, cs, color, alpha, params)
+                            return
+                        pen.m_internal.linewidth = float(narrow_width)
+
+                        def narrow_point(q: tuple[float, float]) -> tuple[float, float]:
+                            return (q[0], center) if source_axis == 0 else (center, q[1])
+                        segment.fz_moveto(*narrow_point(u))
+                        segment.fz_lineto(*narrow_point(v))
+                        m.ll_fz_stroke_path(self.writer.m_internal, segment.m_internal, pen.m_internal,
+                                            ctm, cs, color, alpha, params)
+                        continue
+                    m.ll_fz_stroke_path(self.writer.m_internal, segment.m_internal, stroke,
+                                        ctm, cs, color, alpha, params)
                 return
         m.ll_fz_stroke_path(self.writer.m_internal, path, stroke, ctm, cs, color, alpha, params)
 
