@@ -764,6 +764,9 @@ class Letter:
     direction: tuple[float, float]
 
 
+VectorSplit = tuple[bool, tuple[tuple[fitz.Rect, ...], ...]]
+
+
 @dataclass
 class NativeRedactions:
     """Keep the result of matching without retaining every page's glyphs."""
@@ -773,7 +776,7 @@ class NativeRedactions:
     details: list[tuple[str, fitz.Rect, bool]]
     warnings: list[WarningDict]
     native_only: bool = False
-    split_vectors: bool = False
+    split_vectors: VectorSplit = (False, ())
 
 
 @dataclass
@@ -2361,10 +2364,10 @@ class PDFProcessor:
     def _check_redacted_vectors(
         page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], *, after: bool = False,
         previous_areas: Sequence[fitz.Rect] = (),
-    ) -> bool:
-        """Reject unsafe removal; identify the limited exact geometry split."""
+    ) -> VectorSplit:
+        """Reject unsafe removal; return the proved geometry for the replay."""
         if not rects:
-            return False
+            return False, ()
         quads = [rect if isinstance(rect, fitz.Quad)
                  else fitz.Quad(rect.tl, rect.tr, rect.bl, rect.br) for rect in rects]
         envelopes = [quad.rect for quad in quads]
@@ -2482,7 +2485,7 @@ class PDFProcessor:
                     raise UserFacingError(f"第{page.number + 1}页图形跨越打码区域，已停止处理。")
         if split_needed and (split_clip_conflict or not can_split_rules(page, envelopes, after=after)):
             raise UserFacingError(f"第{page.number + 1}页图形跨越打码区域，已停止处理。")
-        return split_needed
+        return split_needed, tuple(backgrounds.values()) if split_needed else ()
 
     @staticmethod
     def _rectangular_prior(rects: Sequence[fitz.Quad]) -> list[fitz.Rect]:
@@ -2505,20 +2508,17 @@ class PDFProcessor:
         *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
         expected: PageText, selected: Optional[set[int]] = None, prior: bool = False,
         native_only: bool = False, mappings: Optional[GeneratedMappings] = None,
-        split_vectors: Optional[bool] = None, previous_areas: Sequence[fitz.Rect] = (),
+        split_vectors: Optional[VectorSplit] = None, previous_areas: Sequence[fitz.Rect] = (),
     ) -> PageText:
         if rects and not native_only:
             self._check_inline_overlap(page, rects, source_inline, page.get_image_info())
         rotation = page.rotation
         try:
             page.set_rotation(0)
-            split_needed = self._check_redacted_vectors(page, rects, previous_areas=previous_areas) if split_vectors is None else split_vectors
+            # Retain the proved partition before removal can delete an old mask.
+            split_needed, backgrounds = (self._check_redacted_vectors(page, rects, previous_areas=previous_areas)
+                                         if split_vectors is None else split_vectors)
             vector_areas = [r.rect if isinstance(r, fitz.Quad) else r for r in rects] if split_needed else []
-            # The authorized removal may delete an old black mask completely.
-            # Preserve its already proved partition, then require an exact
-            # match to the surviving raw path in the replay device.
-            backgrounds = (tuple(split_backgrounds(page.get_drawings(extended=True),
-                                                   vector_areas, previous_areas).values()) if split_needed else ())
             if selected:
                 expected = _TextRemovalFilter(page, expected, selected).apply(page)
             for rect in rects:
