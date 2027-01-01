@@ -1324,8 +1324,13 @@ class PDFProcessor:
                     image_width = float(pruned.get("width") or 0)
                     image_height = float(pruned.get("height") or 0)
                     tokens: list[dict[str, Any]] = []
-                    for block_index, block in enumerate(pruned.get("parsing_res_list", [])):
-                        content = str(block.get("block_content", "")).strip()
+                    blocks = pruned.get("parsing_res_list")
+                    if not isinstance(blocks, list):
+                        raise UserFacingError("PaddleOCR returned an incomplete page result")
+                    for block_index, block in enumerate(blocks):
+                        if not isinstance(block, dict) or not isinstance(block.get("block_content"), str):
+                            raise UserFacingError("PaddleOCR returned an incomplete page result")
+                        content = block["block_content"].strip()
                         if not content:
                             continue
                         bbox = block.get("block_bbox", [0, 0, 0, 0])
