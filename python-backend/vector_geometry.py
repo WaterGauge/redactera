@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
+from diagnostics import UserFacingError
+
 import pymupdf as fitz
 
 m = fitz.mupdf
@@ -310,9 +312,18 @@ class VectorScan(fitz.mupdf.FzDevice2):
         self.clips = ClipState(frame)
         self.clipped = False
         self.mask_depth = 0
+        self.unsupported_group = False
+        self.use_virtual_begin_group()
         for name in ("clip_path", "pop_clip", "clip_stroke_path", "clip_text", "clip_stroke_text",
                      "clip_image_mask", "end_mask", "fill_path", "stroke_path", "fill_shade"):
             getattr(self, "use_virtual_" + name)()
+
+    def begin_group(self, ctx: Any, rect: Any, cs: Any, isolated: int,
+                    knockout: int, blend: int, alpha: float) -> None:
+        # The pinned PDF writer omits group alpha and fails to restore
+        # non-normal blend mode after the Form; neither is safe to replay.
+        if alpha != 1 or blend != 0:
+            self.unsupported_group = True
 
     def clip_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, scissor: Any) -> None:
         self.clips.path(self.m_internal.container_len, path, ctm)
@@ -340,19 +351,23 @@ class VectorScan(fitz.mupdf.FzDevice2):
         if self.mask_depth:
             self.clipped = True
 
-    def fill_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, *args: Any) -> None:
+    def fill_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, cs: Any,
+                  color: Any, alpha: float, params: Any) -> None:
         if not self.clipped:
-            self.clipped = self.clips.classify(path, ctm)[0]
+            self.clipped = alpha == 0 or self.clips.classify(path, ctm)[0]
 
-    def stroke_path(self, ctx: Any, path: Any, stroke: Any, ctm: Any, *args: Any) -> None:
+    def stroke_path(self, ctx: Any, path: Any, stroke: Any, ctm: Any, cs: Any,
+                    color: Any, alpha: float, params: Any) -> None:
         if not self.clipped:
-            self.clipped = self.clips.classify(path, ctm, stroke)[0]
+            self.clipped = alpha == 0 or self.clips.classify(path, ctm, stroke)[0]
 
 
 def has_clipped_vectors(page: fitz.Page) -> bool:
     scan = VectorScan(page.rect)
     m.fz_run_page(page.this, scan, m.FzMatrix(), m.FzCookie())
     m.fz_close_device(scan)
+    if scan.unsupported_group:
+        raise UserFacingError(f"第{page.number + 1}页透明图层无法可靠保留，已停止处理。")
     return scan.clipped
 
 
@@ -472,8 +487,14 @@ class VectorRewrite(fitz.mupdf.FzDevice2):
             self.clips.push(self.m_internal.container_len, fitz.Rect(m.fz_device_current_scissor(self)), None)
         m.ll_fz_end_mask_tr(self.writer.m_internal, transfer)
 
+    def _plain_clip_stack(self) -> bool:
+        return (self.clips is not None and self.m_internal.container_len == len(self.clip_ops)
+                and len(self.clips.clips) == len(self.clip_ops) + 1)
+
     def fill_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, cs: Any,
                   color: Any, alpha: float, params: Any) -> None:
+        if alpha == 0 and self._plain_clip_stack():
+            return
         if self.clips:
             clipped, polygon = self.clips.classify(path, ctm)
             if clipped and polygon == []:
@@ -541,6 +562,8 @@ class VectorRewrite(fitz.mupdf.FzDevice2):
 
     def stroke_path(self, ctx: Any, path: Any, stroke: Any, ctm: Any, cs: Any,
                     color: Any, alpha: float, params: Any) -> None:
+        if alpha == 0 and self._plain_clip_stack():
+            return
         if self.clips:
             clipped, polygon = self.clips.classify(path, ctm, stroke)
             if clipped and polygon == []:
