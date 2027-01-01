@@ -453,7 +453,10 @@ def test_later_native_graphic_conflict_before_first_request(tmp_path, mode, grap
             page.draw_circle((40, 225), 10)  # Outline candidate beyond the 300 dpi limit.
         if graphic != "inline":
             y = 96 if overlap else 125
-            page.draw_line((45, y), (240, y), width=0.6)
+            # An anisotropic rule remains unsupported; ordinary uniformly
+            # scaled butt-ended rules now have exact physical splitting.
+            page.draw_line((22.5, y), (120, y), width=0.6,
+                           morph=(fitz.Point(0, 0), fitz.Matrix(2, 1)))
         else:
             x = 90 if overlap else 190
             stream = doc.get_new_xref()
