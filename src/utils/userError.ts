@@ -11,7 +11,7 @@ export function pdfIntegrityError(error: unknown): string | undefined {
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const message = raw.replace(/^Error invoking remote method 'pdf:process': (?:Error: )?/, '');
   if (message === 'PDF文字映射无法安全保留，已停止处理。') return message;
-  if (/^第[1-9]\d*页(?:(?:裁剪图形无法安全处理|裁剪图形与打码区域相交|(?:裁剪)?图形范围无效|图形未能安全移除|图形跨越打码区域|渐变范围无法可靠保留|文字重叠，无法可靠匹配)，已停止处理|图像无法安全地局部打码，本次未生成结果；请先转换该PDF|渐变跨越打码区域，无法安全保留其他内容)。$/.test(message)) return message;
+  if (/^第[1-9]\d*页(?:(?:裁剪图形无法安全处理|裁剪图形与打码区域相交|(?:裁剪)?图形范围无效|图形未能安全移除|图形跨越打码区域|渐变范围无法可靠保留|透明图层无法可靠保留|文字重叠，无法可靠匹配)，已停止处理|图像无法安全地局部打码，本次未生成结果；请先转换该PDF|渐变跨越打码区域，无法安全保留其他内容)。$/.test(message)) return message;
   return /^(?:第[1-9]\d*页|PDF)(?:内容解析失败|图像蒙版无法可靠保留|图像含无法安全清除的裁剪或遮挡内容|含不可见文字|文字或位置发生变化|文字被裁剪或无法可靠识别)，已停止处理。$/.test(message)
     ? message : undefined;
 }
