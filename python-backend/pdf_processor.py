@@ -246,6 +246,7 @@ class _PageClipCheck(TextPaintDevice):
         self.use_virtual_end_mask()
         if frame is not None:
             self.use_virtual_fill_image()
+            self.use_virtual_fill_image_mask()
             self.use_virtual_fill_path()
             self.use_virtual_clip_image_mask()
             self.use_virtual_clip_stroke_path()
@@ -362,6 +363,13 @@ class _PageClipCheck(TextPaintDevice):
         self.shades.append((fitz.Rect(shade.bbox), fitz.Rect(fitz.mupdf.ll_fz_bound_shade(shade, ctm))))
 
     def fill_image(self, ctx: Any, image: Any, ctm: Any, alpha: float, params: Any) -> None:
+        self._image(image, ctm, alpha, stencil=False)
+
+    def fill_image_mask(self, ctx: Any, image: Any, ctm: Any, cs: Any,
+                        color: Any, alpha: float, params: Any) -> None:
+        self._image(image, ctm, alpha, stencil=True)
+
+    def _image(self, image: Any, ctm: Any, alpha: float, *, stencil: bool) -> None:
         # Pixels beyond the viewport are removed separately. Within it, a
         # source image survives intact even when only part of it was painted.
         mupdf = fitz.mupdf
@@ -369,7 +377,7 @@ class _PageClipCheck(TextPaintDevice):
         clip = fitz.Rect(mupdf.fz_device_current_scissor(self))
         if self.complex_depth or not alpha or not clip.contains(box):
             self.hidden_pixels = True
-        if (alpha == 1 and not image.mask and not image.use_colorkey
+        if (not stencil and alpha == 1 and not image.mask and not image.use_colorkey
                 and mupdf.ll_fz_is_rectilinear(ctm)):
             self._check_cover(box)
         self.images.append((box, []))
@@ -2254,7 +2262,9 @@ class PDFProcessor:
                         summary["annotations"] += 1
             finally:
                 page.set_rotation(source_rotation)
-            expected.append(PageText.read(page, check_images=has_images, source=True))
+            # The image inventory skips zero-opacity paint. Observe actual
+            # image and stencil operations even on apparently empty pages.
+            expected.append(PageText.read(page, check_images=True, source=True))
             redactions.append(page_redactions)
             summary["applied_redactions"] += len(page_redactions)
 

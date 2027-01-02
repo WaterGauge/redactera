@@ -312,7 +312,7 @@ class VectorScan(fitz.mupdf.FzDevice2):
         self.clips = ClipState(frame)
         self.clipped = False
         self.mask_depth = 0
-        self.unsupported_group = False
+        self.unsupported_transparency = False
         self.use_virtual_begin_group()
         for name in ("clip_path", "pop_clip", "clip_stroke_path", "clip_text", "clip_stroke_text",
                      "clip_image_mask", "end_mask", "fill_path", "stroke_path", "fill_shade"):
@@ -323,7 +323,7 @@ class VectorScan(fitz.mupdf.FzDevice2):
         # The pinned PDF writer omits group alpha and fails to restore
         # non-normal blend mode after the Form; neither is safe to replay.
         if alpha != 1 or blend != 0:
-            self.unsupported_group = True
+            self.unsupported_transparency = True
 
     def clip_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, scissor: Any) -> None:
         self.clips.path(self.m_internal.container_len, path, ctm)
@@ -345,7 +345,9 @@ class VectorScan(fitz.mupdf.FzDevice2):
         if not self.mask_depth:
             self.mask_depth = self.m_internal.container_len
 
-    def fill_shade(self, ctx: Any, shade: Any, ctm: Any, *args: Any) -> None:
+    def fill_shade(self, ctx: Any, shade: Any, ctm: Any, alpha: float, params: Any) -> None:
+        if alpha == 0:
+            self.unsupported_transparency = True
         # As with filled paths, a gradient behind this mask still carries
         # its original paint. Its opacity cannot be proven from a scissor.
         if self.mask_depth:
@@ -366,7 +368,7 @@ def has_clipped_vectors(page: fitz.Page) -> bool:
     scan = VectorScan(page.rect)
     m.fz_run_page(page.this, scan, m.FzMatrix(), m.FzCookie())
     m.fz_close_device(scan)
-    if scan.unsupported_group:
+    if scan.unsupported_transparency:
         raise UserFacingError(f"第{page.number + 1}页透明图层无法可靠保留，已停止处理。")
     return scan.clipped
 
