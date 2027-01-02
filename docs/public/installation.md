@@ -25,7 +25,7 @@
 
 ### Windows 11 x64
 
-正式支持 Windows 11 x64。Windows 10 用户可自行验证现有安装包是否可用，但项目不保证其安装、运行、升级或功能兼容性。
+当前标准安装包要求原生 x64 的 Windows 11 客户端（21H2，系统内部版本号 22000 或更高），不支持 Windows Server、Windows 10 或 Windows on ARM（包括 x64 模拟运行）。Windows 10 不在正式支持范围；不建议降级至历史安装包绕过检查。
 
 运行离线 Setup。GitHub 提供的安装包未签名。安装向导默认只为当前用户安装。Microsoft Visual C++ 运行库随应用部署。选择全机安装时，请按系统提示授权。安装可能因系统策略耗时数分钟。需要计算文件摘要时，可在命令提示符中运行 `certutil -hashfile "安装包文件名.exe" SHA256`。
 
@@ -64,7 +64,7 @@ To upgrade from 2.1.2 to 2.2.0, download and install the new version manually fr
 
 For optional verification of a manual download, run `gh release verify-asset vVERSION FILE --repo WaterGauge/redactera` or compare the SHA-256 you calculate locally with the digest of the matching GitHub release asset. [GitHub verification guide](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity)
 
-On **Windows 11 x64**, run the offline Setup. Windows 10 users may test existing installers themselves, but installation, operation, upgrades, and feature compatibility are not guaranteed. The GitHub installer is unsigned. Setup defaults to your account. The Microsoft Visual C++ runtime is bundled with the app. Windows requests administrator approval for an all-users install. Some system policies can extend installation by several minutes. Use the same Setup for repair or uninstallation. To calculate the file digest, run `certutil -hashfile "installer.exe" SHA256`.
+On **Windows 11 x64**, run the offline Setup. The current standard installer requires native x64 Windows 11 client (21H2, OS build 22000 or later). It does not support Windows Server, Windows 10, or Windows on ARM (including x64 emulation). Windows 10 is outside the supported scope; do not downgrade to an older installer to bypass checks. The GitHub installer is unsigned. Setup defaults to your account. The Microsoft Visual C++ runtime is bundled with the app. Windows requests administrator approval for an all-users install. Some system policies can extend installation by several minutes. Use the same Setup for repair or uninstallation. To calculate the file digest, run `certutil -hashfile "installer.exe" SHA256`.
 
 To upgrade from 1.2.0, 2.0.0, or 2.0.1, first run the 2.1.2 setup wizard from the original Windows account. Follow the wizard to verify your settings and credentials and remove the old app, then install the latest version. [2.1.2 transition release](https://github.com/WaterGauge/redactera/releases/tag/v2.1.2)
 

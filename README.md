@@ -38,7 +38,7 @@
 
 ## 安装与更新
 
-- **Windows 11 x64** 使用离线安装程序，默认仅为当前账户安装。Windows 10 用户可自行验证现有安装包是否可用，项目不保证其兼容性。
+- **Windows 11 x64** 使用离线安装程序，默认仅为当前账户安装。Windows 10 不在正式支持范围。
 - **macOS 14.0 及以上版本** 支持 Apple Silicon 芯片的 Mac。打开 arm64 DMG，将页隐拖入「应用程序」。应用采用临时签名，首次打开请参阅 [macOS 安装说明](docs/handbook/mac-signing-notarization.md)。
 
 从 2.2.0 起，桌面版默认在启动时检查更新。也可以在「设置」的「更新」页手动检查。选择下载后，页隐会核验更新信息的签名和安装包的完整性。Windows 上可确认退出并安装，Mac 上请点击「显示安装文件」后手动安装。手动下载、旧版迁移和文件校验见[安装与升级指南](docs/public/installation.md)。
@@ -75,4 +75,4 @@ You can scroll continuously through the original or redacted PDF. Select **整�
 
 RapidOCR runs locally by default. Cloud OCR requires approval for the selected service. PaddleOCR receives a static copy of the original PDF. Baidu OCR receives images of pages that need recognition. Sensitive text that goes undetected or unmatched may remain in the output. Check the exported copy before sharing. [Privacy Notice](docs/legal/PRIVACY.en.md) · [Terms of Use](docs/legal/TERMS_OF_USE.en.md)
 
-Download the installer for Windows 11 x64 or macOS 14.0 and later on Apple Silicon from [GitHub](https://github.com/WaterGauge/redactera/releases) or the [Tencent mirror](https://cnb.cool/redactera/mirror/-/releases). Windows 10 users may test existing installers themselves, but compatibility is not guaranteed. Since version 2.2.0, the desktop app checks for updates at startup by default. It verifies signed update information and checks the integrity of the installer you choose to download. On Windows, confirm to quit and install. On Mac, reveal the downloaded disk image and install manually. See [Installation and upgrades](docs/public/installation.md).
+Download the installer for Windows 11 x64 or macOS 14.0 and later on Apple Silicon from [GitHub](https://github.com/WaterGauge/redactera/releases) or the [Tencent mirror](https://cnb.cool/redactera/mirror/-/releases). Windows 10 is outside the supported scope. Since version 2.2.0, the desktop app checks for updates at startup by default. It verifies signed update information and checks the integrity of the installer you choose to download. On Windows, confirm to quit and install. On Mac, reveal the downloaded disk image and install manually. See [Installation and upgrades](docs/public/installation.md).
