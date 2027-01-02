@@ -28,7 +28,7 @@ def test_paddle_page_result_contract(tmp_path, variant):
     last = {"width": 625, "height": 417}
     if variant != "missing_list":
         last["parsing_res_list"] = None if variant == "null_list" else (
-            [] if variant == "valid_empty" else [{"block_content": "TARGET", "block_bbox": [70, 150, 300, 210]}])
+            [] if variant == "valid_empty" else [{"block_content": "TARGET", "block_bbox": [70, 150, 335, 220]}])
         if variant == "missing_text":
             del last["parsing_res_list"][0]["block_content"]
         elif variant == "null_text":
@@ -54,6 +54,13 @@ def test_paddle_page_result_contract(tmp_path, variant):
                 assert len(result["review"]["regions"]) == (1 if variant == "valid_empty" else 2)
                 with fitz.open(result["output_path"]) as doc:
                     assert "TARGET" not in doc[0].get_text()
-                    assert (doc[1].get_pixmap(dpi=144).samples == before) == (variant == "valid_empty")
+                    page = doc[1]
+                    if variant == "valid_empty":
+                        assert page.get_pixmap(dpi=144).samples == before
+                    else:
+                        mask = page.get_contents()[-1]
+                        assert b"Do" not in doc.xref_stream(mask)
+                        doc.update_stream(mask, b"")
+                        assert min(page.get_pixmap(dpi=144).samples) >= 160
     finally:
         app.cleanup()
