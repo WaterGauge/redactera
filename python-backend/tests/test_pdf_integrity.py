@@ -673,3 +673,53 @@ def test_one_fill_stroke_object_can_span_multiple_lines_and_fonts(tmp_path, targ
                 assert page.get_pixmap(clip=fitz.Rect(0, 0, 300, 85), dpi=288).is_unicolor
     finally:
         processor.cleanup()
+
+
+@pytest.mark.parametrize("shape,mode", [("box", 0), ("point", 1), ("point", 2), ("point", 0), ("empty", 2)])
+def test_encoded_space_must_not_carry_ink(tmp_path, shape, mode):
+    # Matchers treat a space as a separator even if its embedded glyph
+    # contains a drawing. A zero-length stroke can paint a round dot.
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    with TTFont(io.BytesIO(private_font())) as font:
+        for table in font["cmap"].tables:
+            if ord("U") in table.cmap:
+                table.cmap[32] = table.cmap.pop(ord("U"))
+        if shape != "box":
+            pen = TTGlyphPen(None)
+            if shape == "point":
+                pen.moveTo((255, 440))
+                pen.lineTo((255, 440))
+                pen.lineTo((255, 440))
+                pen.closePath()
+            font["glyf"]["U"] = pen.glyph()
+        buf = io.BytesIO()
+        font.save(buf)
+
+    path = tmp_path / "space.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((20, 40), "TARGET")
+        page = doc.new_page(width=220, height=200)
+        page.insert_text((20, 35), "PUBLIC")
+        page.insert_font(fontname="F9", fontbuffer=buf.getvalue())
+        page.insert_text((65, 75), " ", fontname="F9", fontsize=16, render_mode=mode)
+        ref = page.get_contents()[-1]
+        clip = b"71 10 70 160 re W n" if shape == "box" else b"1 J"
+        doc.update_stream(ref, b"q " + clip + b" " + doc.xref_stream(ref) + b" Q")
+        assert page.get_text().replace("\n", "") == "PUBLIC "
+        doc.new_page()
+        doc.save(path)
+
+    processor = PDFProcessor()
+    try:
+        with patch.object(processor, "_fetch_paddle_all_pages") as upload:
+            if shape == "box" or (shape == "point" and mode):
+                with pytest.raises(UserFacingError, match="第2页文字"):
+                    processor.desensitize(str(path), ["TARGET"], settings("paddle"))
+                upload.assert_not_called()
+            else:
+                result = processor.desensitize(str(path), ["TARGET"])
+                with fitz.open(result["output_path"]) as out:
+                    assert out[1].get_text().replace("\n", "") == "PUBLIC "
+    finally:
+        processor.cleanup()
