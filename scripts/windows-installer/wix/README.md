@@ -24,6 +24,6 @@
 
 Windows 冻结后端从已获授权的 Visual Studio 工具链获取 [上游锁](../../release-upstream.json) 指定的三个原版 x64 VC++ DLL。构建核对归档实际 DLL 的摘要和随附声明。Setup 从含此运行库的普通应用包生成，只附带应用 MSI。
 
-构建使用 .NET Framework 4.8。`WIX_DOTNET` 可指定原生 `dotnet.exe`，默认从 `PATH` 读取。Forge 验证实际应用包，WiX 生成并回提核对 `Redactera-<version> Setup.exe` 中唯一的应用 MSI。对应源码归集时计算最终 Setup 的 SHA-256。
+WiX 构建使用 .NET SDK 10.0.404，定制 WPF 向导使用目标系统的 .NET Framework 4.8。`WIX_DOTNET` 可指定原生 `dotnet.exe`，默认从 `PATH` 读取。Forge 验证实际应用包，WiX 生成并回提核对 `Redactera-<version> Setup.exe` 中唯一的应用 MSI。对应源码归集时计算最终 Setup 的 SHA-256。
 
 WPF 自选位置使用本机现有 MSVC v143 14.44 和 Windows SDK 10.0.26100.0 构建的同一检查模块。向导选择本地固定磁盘的父文件夹，预览专用 `Redactera` 子目录。MSI 在写入文件前按实际安装范围复核目录，主要升级读取现有 MSI 登记的位置。
