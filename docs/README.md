@@ -1,6 +1,6 @@
 # 文档
 
-- [下载安装与首次打开](handbook/mac-signing-notarization.md)
+- [安装与升级](public/installation.md) · [macOS 首次打开](handbook/mac-signing-notarization.md)
 - [开发与构建](public/development.md)
 - [测试](public/testing.md)
 - [架构与数据处理](public/architecture.md)
