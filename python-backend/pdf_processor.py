@@ -29,6 +29,7 @@ from local_ocr import fit_local_span, read_ocr_data
 from pdf_text_replay import TextPaintDevice, TextReplay
 from pdf_unicode_replay import GeneratedMappings, OutputMappings
 from paddle_http import normalize_paddle_url, paddle_request, validate_paddle_api_url
+from vector_geometry import VectorRewrite, can_split_rules, has_clipped_vectors, drawing_rect, split_backgrounds
 
 
 CLIPPED_TEXT_ERROR = "第{}页文字被裁剪或无法可靠识别，已停止处理。"
@@ -242,8 +243,10 @@ class _PageClipCheck(TextPaintDevice):
         self.hidden_pixels = False
         self.use_virtual_clip_path()
         self.use_virtual_pop_clip()
+        self.use_virtual_end_mask()
         if frame is not None:
             self.use_virtual_fill_image()
+            self.use_virtual_fill_image_mask()
             self.use_virtual_fill_path()
             self.use_virtual_clip_image_mask()
             self.use_virtual_clip_stroke_path()
@@ -252,6 +255,12 @@ class _PageClipCheck(TextPaintDevice):
 
     def clip_path(self, ctx: Any, path: Any, even_odd: int, ctm: Any, scissor: Any) -> None:
         if not self.complex_depth and not fitz.mupdf.ll_fz_path_is_rect(path, ctm):
+            self.complex_depth = self.m_internal.container_len
+
+    def end_mask(self, ctx: Any, transfer: Any) -> None:
+        # After a soft mask is constructed, its paint coverage becomes an
+        # active complex clip. A rectangular scissor cannot prove opacity.
+        if not self.complex_depth:
             self.complex_depth = self.m_internal.container_len
 
     def pop_clip(self, ctx: Any) -> None:
@@ -354,6 +363,13 @@ class _PageClipCheck(TextPaintDevice):
         self.shades.append((fitz.Rect(shade.bbox), fitz.Rect(fitz.mupdf.ll_fz_bound_shade(shade, ctm))))
 
     def fill_image(self, ctx: Any, image: Any, ctm: Any, alpha: float, params: Any) -> None:
+        self._image(image, ctm, alpha, stencil=False)
+
+    def fill_image_mask(self, ctx: Any, image: Any, ctm: Any, cs: Any,
+                        color: Any, alpha: float, params: Any) -> None:
+        self._image(image, ctm, alpha, stencil=True)
+
+    def _image(self, image: Any, ctm: Any, alpha: float, *, stencil: bool) -> None:
         # Pixels beyond the viewport are removed separately. Within it, a
         # source image survives intact even when only part of it was painted.
         mupdf = fitz.mupdf
@@ -361,7 +377,7 @@ class _PageClipCheck(TextPaintDevice):
         clip = fitz.Rect(mupdf.fz_device_current_scissor(self))
         if self.complex_depth or not alpha or not clip.contains(box):
             self.hidden_pixels = True
-        if (alpha == 1 and not image.mask and not image.use_colorkey
+        if (not stencil and alpha == 1 and not image.mask and not image.use_colorkey
                 and mupdf.ll_fz_is_rectilinear(ctm)):
             self._check_cover(box)
         self.images.append((box, []))
@@ -392,6 +408,7 @@ class PageText:
     # The original origins remain the reference for all integrity checks.
     before_prior: Optional[array] = None
     clipped_spaces: dict[int, fitz.Rect] = field(default_factory=dict)
+    clipped_vectors: bool = False
 
     @classmethod
     def read(cls, page: fitz.Page, *, check_images: bool = False, check_shades: bool = False,
@@ -438,8 +455,10 @@ class PageText:
                 raise UserFacingError(f"第{page.number + 1}页图像含无法安全清除的裁剪或遮挡内容，已停止处理。")
             if clips.clipped_text or not clips.spaces_are_blank():
                 raise UserFacingError(CLIPPED_TEXT_ERROR.format(page.number + 1))
+        clipped_vectors = source and has_clipped_vectors(page)
         check_pdf_errors(page.number)
-        result = cls("".join(letters), origins, glyphs, bytes(modes), shades, tracked)
+        result = cls("".join(letters), origins, glyphs, bytes(modes), shades, tracked,
+                     clipped_vectors=clipped_vectors)
         # The trace counts paint operations. Extraction and the removal
         # filter count encoded characters, including a fill/stroke only once.
         duplicates: set[int] = set()
@@ -474,6 +493,7 @@ class PageText:
             {j: self.tracked[i] for j, i in enumerate(keep) if i in self.tracked and i + 1 not in selected},
             retained(before_prior) if before_prior is not None else None,
             {j: self.clipped_spaces[i] for j, i in enumerate(keep) if i in self.clipped_spaces},
+            self.clipped_vectors,
         )
 
     def verify(self, page: fitz.Page) -> array:
@@ -752,6 +772,9 @@ class Letter:
     direction: tuple[float, float]
 
 
+VectorSplit = tuple[bool, tuple[tuple[fitz.Rect, ...], ...]]
+
+
 @dataclass
 class NativeRedactions:
     """Keep the result of matching without retaining every page's glyphs."""
@@ -761,6 +784,7 @@ class NativeRedactions:
     details: list[tuple[str, fitz.Rect, bool]]
     warnings: list[WarningDict]
     native_only: bool = False
+    split_vectors: VectorSplit = (False, ())
 
 
 @dataclass
@@ -2238,7 +2262,9 @@ class PDFProcessor:
                         summary["annotations"] += 1
             finally:
                 page.set_rotation(source_rotation)
-            expected.append(PageText.read(page, check_images=has_images, source=True))
+            # The image inventory skips zero-opacity paint. Observe actual
+            # image and stencil operations even on apparently empty pages.
+            expected.append(PageText.read(page, check_images=True, source=True))
             redactions.append(page_redactions)
             summary["applied_redactions"] += len(page_redactions)
 
@@ -2271,6 +2297,7 @@ class PDFProcessor:
     def _render_visible_pdf(
         source: fitz.Document, *, pages: Iterable[tuple[int, PageText]],
         prune_empty: bool = False, mappings: Optional[GeneratedMappings] = None,
+        vector_areas: Sequence[fitz.Rect] = (), backgrounds: Sequence[tuple[fitz.Rect, ...]] = (),
     ) -> bytes:
         """Pinned MuPDF PDF-device conversion with invisible text disabled."""
 
@@ -2302,7 +2329,18 @@ class PDFProcessor:
                     mupdf.fz_close_device(target)
                 check_pdf_errors(index)
 
-            run(device)
+            clip_vectors = not prune_empty and expected.clipped_vectors
+            vector_device = (VectorRewrite(device, vector_areas, fitz.Rect(bounds) if clip_vectors else None, backgrounds)
+                             if vector_areas or clip_vectors else None)
+            if vector_device is None:
+                run(device)
+            else:
+                try:
+                    run(vector_device)
+                finally:
+                    vector_device.release_clips()
+                    mupdf.fz_close_device(device)
+                check_pdf_errors(index)
             if expected.text:
                 replay = TextReplay(POSITION_ERROR.format(index + 1))
                 replay.bind(output_mappings, resources,
@@ -2340,13 +2378,19 @@ class PDFProcessor:
     @staticmethod
     def _check_redacted_vectors(
         page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]], *, after: bool = False,
-    ) -> None:
-        """Reject vector removal that would also erase unselected content."""
+        previous_areas: Sequence[fitz.Rect] = (),
+    ) -> VectorSplit:
+        """Reject unsafe removal; return the proved geometry for the replay."""
         if not rects:
-            return
+            return False, ()
         quads = [rect if isinstance(rect, fitz.Quad)
                  else fitz.Quad(rect.tl, rect.tr, rect.bl, rect.br) for rect in rects]
         envelopes = [quad.rect for quad in quads]
+        axis_aligned = all({(p.x, p.y) for p in (q.ul, q.ur, q.ll, q.lr)} ==
+                           {(p.x, p.y) for p in (r.tl, r.tr, r.bl, r.br)}
+                           for q, r in zip(quads, envelopes))
+        split_needed = False
+        split_clip_conflict = False
 
         def covered(bounds: fitz.Rect, quad: fitz.Quad) -> bool:
             polygon = (quad.ul, quad.ur, quad.lr, quad.ll)
@@ -2358,15 +2402,21 @@ class PDFProcessor:
             return True
 
         drawings = page.get_drawings(extended=True)
+        backgrounds = split_backgrounds(drawings, envelopes, previous_areas) if not after and axis_aligned else {}
         simple_lines: dict[int, fitz.Rect] = {}
+        splittable: set[int] = set()
+        filled_rectangles: dict[int, list[fitz.Rect]] = {}
         for drawing in drawings:
             check_deadline()
             items = drawing.get("items", [])
-            if drawing.get("type") == "clip" and after:
+            if drawing.get("type") == "clip" and (after or axis_aligned):
                 points = []
                 for item in items:
                     if item[0] not in ("l", "c", "re", "qu"):
-                        raise UserFacingError(f"第{page.number + 1}页裁剪图形无法安全处理，已停止处理。")
+                        if after:
+                            raise UserFacingError(f"第{page.number + 1}页裁剪图形无法安全处理，已停止处理。")
+                        split_clip_conflict = True
+                        continue
                     for value in item[1:]:
                         if isinstance(value, fitz.Point):
                             points.append(value)
@@ -2375,7 +2425,10 @@ class PDFProcessor:
                         elif isinstance(value, fitz.Quad):
                             points.extend((value.ul, value.ur, value.lr, value.ll))
                 if not points or not all(math.isfinite(value) for point in points for value in (point.x, point.y)):
-                    raise UserFacingError(f"第{page.number + 1}页裁剪图形范围无效，已停止处理。")
+                    if after:
+                        raise UserFacingError(f"第{page.number + 1}页裁剪图形范围无效，已停止处理。")
+                    split_clip_conflict = True
+                    continue
                 bounds = fitz.Rect(min(point.x for point in points), min(point.y for point in points),
                                    max(point.x for point in points), max(point.y for point in points))
                 overlaps = [area for area in envelopes if bounds.intersects(area)]
@@ -2394,12 +2447,25 @@ class PDFProcessor:
                     )
                     if not (rectangular and (bounds.contains(page.rect)
                             or all(bounds.contains(area) for area in overlaps))):
-                        raise UserFacingError(f"第{page.number + 1}页裁剪图形与打码区域相交，已停止处理。")
+                        if after:
+                            raise UserFacingError(f"第{page.number + 1}页裁剪图形与打码区域相交，已停止处理。")
+                        split_clip_conflict = True
+            seq = drawing.get("seqno")
+            if drawing.get("type") == "f" and isinstance(seq, int):
+                if items and all(item[0] == "re" for item in items):
+                    filled_rectangles[seq] = [item[1] for item in items]
+                if drawing.get("fill_opacity") == 1 and (drawing_rect(drawing) is not None or seq in backgrounds):
+                    splittable.add(seq)
             if (drawing.get("type") == "s" and len(items) == 1 and items[0][0] == "l"
                     and not drawing.get("closePath") and isinstance(drawing.get("seqno"), int)):
                 width = float(drawing.get("width", 0))
                 if math.isfinite(width) and width > 0:
                     a, b = items[0][1:]
+                    if (a != b and (a.x == b.x or a.y == b.y)
+                            and drawing.get("stroke_opacity") == 1
+                            and drawing.get("lineCap") == (0, 0, 0)
+                            and drawing.get("dashes") == "[] 0"):
+                        splittable.add(drawing["seqno"])
                     # A single segment has no miter join. One line width
                     # conservatively contains every cap style without MuPDF's
                     # unrelated 10x miter expansion into nearby selected text.
@@ -2417,12 +2483,29 @@ class PDFProcessor:
             if bounds.is_empty:
                 bounds = fitz.Rect(bounds.x0 - 0.001, bounds.y0 - 0.001,
                                    bounds.x1 + 0.001, bounds.y1 + 0.001)
-            if not any(bounds.intersects(area) for area in envelopes):
+            parts = filled_rectangles.get(sequence, [bounds]) if kind == "fill-path" else [bounds]
+            if not any(part.intersects(area) for part in parts for area in envelopes):
                 continue
             if after:
+                if kind == "stroke-path" and sequence in splittable:
+                    # The generic cap expansion reaches beyond a butt end.
+                    # Check the real stroke against all masks below.
+                    split_needed = True
+                    continue
                 raise UserFacingError(f"第{page.number + 1}页图形未能安全移除，已停止处理。")
             if kind == "fill-shade" or not any(covered(bounds, quad) for quad in quads):
-                raise UserFacingError(f"第{page.number + 1}页图形跨越打码区域，已停止处理。")
+                if axis_aligned and sequence in splittable:
+                    split_needed = True
+                else:
+                    raise UserFacingError(f"第{page.number + 1}页图形跨越打码区域，已停止处理。")
+        if split_needed and (split_clip_conflict or not can_split_rules(page, envelopes, after=after)):
+            raise UserFacingError(f"第{page.number + 1}页图形跨越打码区域，已停止处理。")
+        return split_needed, tuple(backgrounds.values()) if split_needed else ()
+
+    @staticmethod
+    def _rectangular_prior(rects: Sequence[fitz.Quad]) -> list[fitz.Rect]:
+        return [q.rect for q in rects if {(p.x, p.y) for p in (q.ul, q.ur, q.ll, q.lr)} ==
+                {(p.x, p.y) for p in (q.rect.tl, q.rect.tr, q.rect.bl, q.rect.br)}]
 
     def _check_inline_overlap(
         self, page: fitz.Page, rects: Sequence[Union[fitz.Rect, fitz.Quad]],
@@ -2440,14 +2523,17 @@ class PDFProcessor:
         *, mask_rects: Optional[Sequence[Union[fitz.Rect, fitz.Quad]]] = None,
         expected: PageText, selected: Optional[set[int]] = None, prior: bool = False,
         native_only: bool = False, mappings: Optional[GeneratedMappings] = None,
+        split_vectors: Optional[VectorSplit] = None, previous_areas: Sequence[fitz.Rect] = (),
     ) -> PageText:
         if rects and not native_only:
             self._check_inline_overlap(page, rects, source_inline, page.get_image_info())
         rotation = page.rotation
         try:
             page.set_rotation(0)
-            if not native_only:
-                self._check_redacted_vectors(page, rects)
+            # Retain the proved partition before removal can delete an old mask.
+            split_needed, backgrounds = (self._check_redacted_vectors(page, rects, previous_areas=previous_areas)
+                                         if split_vectors is None else split_vectors)
+            vector_areas = [r.rect if isinstance(r, fitz.Quad) else r for r in rects] if split_needed else []
             if selected:
                 expected = _TextRemovalFilter(page, expected, selected).apply(page)
             for rect in rects:
@@ -2459,8 +2545,10 @@ class PDFProcessor:
                 # Remove now-empty clip scopes before checking retained
                 # geometry. This also handles a Form viewport intersecting a
                 # padded keyword or entirely covered by an existing Redact.
-                encoded = self._render_visible_pdf(page.parent, pages=[(page.number, expected)], prune_empty=True,
-                                                   mappings=mappings)
+                encoded = self._render_visible_pdf(
+                    page.parent, pages=[(page.number, expected)], prune_empty=True,
+                    mappings=mappings, vector_areas=vector_areas, backgrounds=backgrounds,
+                )
                 with fitz.open(stream=encoded, filetype="pdf") as visible:
                     contents = page.parent.get_new_xref()
                     page.parent.update_object(contents, "<<>>")
@@ -2669,6 +2757,9 @@ class PDFProcessor:
                         region = self._review_region(document[index], prior_rect, "existing", [], f"r{len(review_regions) + 1}")
                         if region is not None:
                             review_regions.append(region)
+                if (normalized_settings.ocr_mode != "local" and expected[index].clipped_vectors
+                        and has_clipped_vectors(page)):
+                    raise UserFacingError(f"第{index + 1}页裁剪图形无法安全处理，已停止处理。")
                 images = page.get_image_info()
                 if not expected[index].text.strip() or images:
                     ocr_pages.add(index)
@@ -2696,7 +2787,8 @@ class PDFProcessor:
                                 page.set_rotation(0)
                                 outlines = self._has_outline_candidates(page)
                                 if not outlines or not self._fits_ocr_budget(page, normalized_settings.export_dpi):
-                                    self._check_redacted_vectors(page, plan.areas)
+                                    plan.split_vectors = self._check_redacted_vectors(
+                                        page, plan.areas, previous_areas=self._rectangular_prior(prior_rects))
                                     # Oversized outline pages still need the skipped-OCR warning.
                                     plan.native_only = not outlines
                             finally:
@@ -2714,6 +2806,8 @@ class PDFProcessor:
                     for page in upload:
                         check_deadline()
                         expected[page.number].verify(page)
+                        if expected[page.number].clipped_vectors and has_clipped_vectors(page):
+                            raise UserFacingError(f"第{page.number + 1}页裁剪图形无法安全处理，已停止处理。")
                 all_pages = self._fetch_paddle_all_pages(
                     ocr_path,
                     normalized_settings.paddle_api_url,
@@ -2813,6 +2907,8 @@ class PDFProcessor:
                     page, plan.areas, source_inline[page_num],
                     mask_rects=[*existing_redactions[page_num], *page_redactions],
                     expected=expected[page_num], selected=plan.selected, native_only=plan.native_only,
+                    split_vectors=plan.split_vectors if plan.native_only else None,
+                    previous_areas=self._rectangular_prior(existing_redactions[page_num]),
                     mappings=mappings,
                 )
                 check_pdf_errors(page_num)
@@ -2876,6 +2972,8 @@ class PDFProcessor:
                     if not all(math.isfinite(value) and value > 0 for value in (page.rect.width, page.rect.height)):
                         raise ValueError(invalid)
                     expected[page.number].verify(page)
+                    if expected[page.number].clipped_vectors and has_clipped_vectors(page):
+                        raise UserFacingError(f"第{page.number + 1}页裁剪图形无法安全处理，已停止处理。")
         except UserFacingError:
             raise
         except (RuntimeError, fitz.FileDataError, fitz.EmptyFileError) as error:
